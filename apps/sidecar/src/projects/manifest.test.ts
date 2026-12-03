@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,61 @@ describe('core and contracts agree on the manifest', () => {
   });
 });
 
+describe('a core ok always means contract valid', () => {
+  const T = '2026-12-03T09:00:00.000Z';
+  const good: core.ProjectManifest = {
+    version: 1,
+    id: 'p1',
+    name: 'Probe',
+    createdAt: T,
+    updatedAt: T,
+    stage: 'references',
+    providerId: 'claude',
+    sessionId: null,
+    templateId: 'vite-react',
+    devices: [{ id: 'mobile', label: 'Mobile', width: 390, height: 844 }],
+  };
+  const device = good.devices[0] ?? core.DEFAULT_PROOF_DEVICES[0];
+  const variants: Partial<Record<keyof core.ProjectManifest, readonly unknown[]>> = {
+    id: ['../../x', 'a/b', '', 'a'.repeat(64), 'a'.repeat(65), '-lead', 'ok_id-1'],
+    name: ['', ' x', 'x'.repeat(120), 'x'.repeat(121), 'a\u202Eb', 'Fine name'],
+    providerId: ['Bad Provider', 'claude', 'codex-cli', '1abc', 'a'.repeat(33)],
+    templateId: ['', '../t', 'vite-react', 'Vite', 'a'.repeat(65)],
+    sessionId: [null, '', '../../etc/x', '8f2c6f0e-4c1b', 'a'.repeat(129)],
+    createdAt: ['not a date', '2026-12-01', '2026-12-01T10:00:00+01:00', '2026-12-01T10:00:00Z'],
+    updatedAt: ['2026-13-40T99:00:00.000Z', T],
+    devices: [
+      [],
+      [{ ...device, label: 'x'.repeat(41) }],
+      [{ ...device, width: 10_001 }],
+      [{ ...device, id: 'Phone' }],
+      [device, device],
+      [device],
+    ],
+  };
+
+  it.each(
+    Object.entries(variants).flatMap(([key, values]) => values.map((v) => [key, v] as const)),
+  )('%s = %j', (key, value) => {
+    const candidate = { ...good, [key]: value } as core.ProjectManifest;
+    const coreOk = core.validateManifest(candidate).ok;
+    const contractOk = contracts.ProjectManifestSchema.safeParse(candidate).success;
+    // Core may be stricter than the contract (a blank name), never looser.
+    expect(!coreOk || contractOk).toBe(true);
+  });
+
+  it('refuses the review probe in core', () => {
+    const result = core.createProjectManifest({
+      id: '../../x',
+      name: 'Probe',
+      providerId: 'Bad Provider',
+      templateId: '',
+      now: 'not a date',
+    });
+    expect(result.ok).toBe(false);
+  });
+});
+
 describe('the fixture project', () => {
   it('has the documented folder layout', () => {
     for (const segments of Object.values(core.PROJECT_LAYOUT)) {
@@ -75,6 +130,60 @@ describe('readProjectManifest', () => {
   afterEach(async () => {
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
     dir = undefined;
+  });
+
+  it('reports a folder named project.json as unreadable with its errno', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'frisket-manifest-'));
+    await mkdir(join(dir, 'project.json'));
+    expect(await readProjectManifest(dir)).toMatchObject({
+      ok: false,
+      code: 'unreadable',
+      errno: 'EISDIR',
+    });
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'reports a file without read permission as unreadable',
+    async () => {
+      dir = await mkdtemp(join(tmpdir(), 'frisket-manifest-'));
+      const file = join(dir, 'project.json');
+      await writeFile(file, '{}');
+      await chmod(file, 0o000);
+      expect(await readProjectManifest(dir)).toMatchObject({
+        ok: false,
+        code: 'unreadable',
+        errno: 'EACCES',
+      });
+      await chmod(file, 0o600);
+    },
+  );
+
+  it.each(['EACCES', 'EPERM', 'EBUSY', 'EMFILE'])(
+    'maps a read failing with %s to unreadable instead of throwing',
+    async (errno) => {
+      const readFile = () =>
+        Promise.reject(Object.assign(new Error(`${errno}: denied`), { code: errno }));
+      expect(await readProjectManifest('/projects/x', { readFile })).toMatchObject({
+        ok: false,
+        code: 'unreadable',
+        errno,
+      });
+    },
+  );
+
+  it('maps a read failure without an errno', async () => {
+    const readFile = () => Promise.reject(new Error('odd'));
+    expect(await readProjectManifest('/projects/x', { readFile })).toMatchObject({
+      ok: false,
+      code: 'unreadable',
+    });
+  });
+
+  it('reads a manifest that starts with a byte order mark', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'frisket-manifest-'));
+    const text = await readFile(join(fixture('ledgerly'), 'project.json'), 'utf8');
+    await writeFile(join(dir, 'project.json'), `\uFEFF${text}`);
+    expect(await readProjectManifest(dir)).toMatchObject({ ok: true });
   });
 
   it('reports a folder without project.json as missing', async () => {
