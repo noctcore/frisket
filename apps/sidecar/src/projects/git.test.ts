@@ -1,11 +1,19 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { createGitRunner, type ExecFile, GitError, gitEnvironment } from './git.ts';
+import {
+  createGitRunner,
+  type ExecFile,
+  execFileWith,
+  GitError,
+  gitEnvironment,
+  type RawExecFile,
+  type SpawnOptions,
+} from './git.ts';
 
 const errorWith = (fields: object): Error => Object.assign(new Error('spawn failed'), fields);
 
@@ -107,6 +115,36 @@ describe.runIf(hasGit)('the real git', () => {
     const dir = await mkdtemp(join(tmpdir(), 'frisket git $(x) & y '));
     try {
       await createGitRunner().init(dir);
+      expect((await stat(join(dir, '.git'))).isDirectory()).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the spawn options', () => {
+  it('always pass shell: false to child_process.execFile', async () => {
+    const seen: SpawnOptions[] = [];
+    const raw: RawExecFile = (_file, _args, options, callback) => {
+      seen.push(options);
+      callback(null);
+    };
+    await createGitRunner({ execFile: execFileWith(raw) }).init('/projects/a');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.shell).toBe(false);
+    expect(seen[0]?.cwd).toBe('/projects/a');
+  });
+
+  it.runIf(hasGit)('reach the real execFile and initialise a repository', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'frisket git spawn '));
+    const seen: SpawnOptions[] = [];
+    const spy: RawExecFile = (file, args, options, callback) => {
+      seen.push(options);
+      return execFile(file, args, options, callback);
+    };
+    try {
+      await createGitRunner({ execFile: execFileWith(spy) }).init(dir);
+      expect(seen.map((options) => options.shell)).toEqual([false]);
       expect((await stat(join(dir, '.git'))).isDirectory()).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
