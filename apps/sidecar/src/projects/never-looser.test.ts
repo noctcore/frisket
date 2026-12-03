@@ -51,8 +51,8 @@ function cases(count: number) {
   const often = <V>(valid: V, misses: readonly V[]): V => (next() < 0.88 ? valid : pick(misses));
 
   const device = (id: string): Record<string, unknown> => ({
-    id: often(id, [word(lower, 34), 'Phone', '']),
-    label: often('Mobile', [' ', word(mixed, 42), 'x'.repeat(41)]),
+    id: often(id, [word(lower, 34), 'Phone', '', 'd'.repeat(32), 'd'.repeat(33)]),
+    label: often('Mobile', [' ', word(mixed, 42), 'x'.repeat(40), 'x'.repeat(41)]),
     width: often(int(1, 10_000), [0, 10_001, 1.5, int(1, 12_000)]),
     height: often(844, [0, -1, 10_001, int(1, 12_000)]),
     ...(next() < 0.04 ? { color: 'red' } : {}),
@@ -60,14 +60,31 @@ function cases(count: number) {
 
   return Array.from({ length: count }, () => ({
     version: 1,
-    id: often('p1', [word(mixed, 66), 'a/b', '']),
-    name: often(word(mixed, 30) || 'x', [` ${word(mixed, 10)}`, word(mixed, 122), '']),
+    id: often('p1', [word(mixed, 66), 'a/b', '', 'p'.repeat(64), 'p'.repeat(65)]),
+    name: often(word(mixed, 30) || 'x', [
+      ` ${word(mixed, 10)}`,
+      word(mixed, 122),
+      '',
+      'n'.repeat(120),
+      'n'.repeat(121),
+    ]),
     createdAt: often('2026-01-01T00:00:00.000Z', [timestamp(), timestamp()]),
     updatedAt: often(T, [timestamp(), timestamp()]),
     stage: often('design', ['shipping']),
-    providerId: often('claude', [word(lower, 34), 'Bad Provider', '']),
-    sessionId: often(pick([null, '8f2c6f0e-4c1b']), [word(mixed, 130), '']),
-    templateId: often('vite-react', ['', word(lower, 66), 'Vite']),
+    providerId: often('claude', [
+      word(lower, 34),
+      'Bad Provider',
+      '',
+      'c'.repeat(32),
+      'c'.repeat(33),
+    ]),
+    sessionId: often(pick([null, '8f2c6f0e-4c1b']), [
+      word(mixed, 130),
+      '',
+      's'.repeat(128),
+      's'.repeat(129),
+    ]),
+    templateId: often('vite-react', ['', word(lower, 66), 'Vite', 't'.repeat(64), 't'.repeat(65)]),
     devices: often([device('mobile'), device('tablet')], [[], [device('a'), device('a')]]),
     ...(next() < 0.03 ? { extra: true } : {}),
   })) as unknown as core.ProjectManifest[];
@@ -104,6 +121,42 @@ const contractAccepts = (value: unknown): boolean =>
   contracts.ProjectManifestSchema.safeParse(value).success;
 
 describe('core is never looser than the contract', () => {
+  it.each([
+    ['a 64 character id', { id: 'p'.repeat(64) }, true],
+    ['a 65 character id', { id: 'p'.repeat(65) }, false],
+    ['a 120 character name', { name: 'n'.repeat(120) }, true],
+    ['a 121 character name', { name: 'n'.repeat(121) }, false],
+    ['a 32 character provider id', { providerId: 'c'.repeat(32) }, true],
+    ['a 128 character session id', { sessionId: 's'.repeat(128) }, true],
+    ['a 129 character session id', { sessionId: 's'.repeat(129) }, false],
+    ['a 64 character template id', { templateId: 't'.repeat(64) }, true],
+    ['a 65 character template id', { templateId: 't'.repeat(65) }, false],
+    [
+      'a 32 character device id',
+      { devices: [{ id: 'd'.repeat(32), label: 'A', width: 1, height: 1 }] },
+      true,
+    ],
+    [
+      'a 33 character device id',
+      { devices: [{ id: 'd'.repeat(33), label: 'A', width: 1, height: 1 }] },
+      false,
+    ],
+    [
+      'a 40 character label',
+      { devices: [{ id: 'a', label: 'x'.repeat(40), width: 1, height: 1 }] },
+      true,
+    ],
+    [
+      'a 41 character label',
+      { devices: [{ id: 'a', label: 'x'.repeat(41), width: 1, height: 1 }] },
+      false,
+    ],
+  ] as const)('both sides agree on %s', (_label, change, accepted) => {
+    const candidate = { ...BASE, ...change };
+    expect(core.validateManifest(candidate).ok).toBe(accepted);
+    expect(contractAccepts(candidate)).toBe(accepted);
+  });
+
   it.each(REVIEW_CASES)('core refuses $label', ({ change }) => {
     const candidate = { ...BASE, ...change } as core.ProjectManifest;
     expect(contractAccepts(candidate)).toBe(false);
