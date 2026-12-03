@@ -8,7 +8,8 @@ standards gate to a properly built Figma file or a code handoff.
 Frisket runs on your machine and drives the `claude` CLI you are already signed in to. It never asks
 for an API key and never stores credentials. An `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in
 your shell is not passed to the CLI, so it cannot override your login and bill an API account; set
-`FRISKET_ALLOW_API_KEY=1` if you want that.
+`FRISKET_ALLOW_API_KEY=1` if you want that. See [docs/claude-login.md](docs/claude-login.md) for
+what Frisket runs, what it does not store, and what Anthropic's terms say.
 
 ## Status: foundation, pre-alpha
 
