@@ -1,0 +1,64 @@
+import type { ProviderDetection } from '@frisket/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { type BootSettings, bootRoute, bootState } from './boot.ts';
+
+const READY_CLI: ProviderDetection = {
+  providerId: 'claude',
+  displayName: 'Claude Code',
+  installed: true,
+  executablePath: '/usr/local/bin/claude',
+  version: '2.1.4',
+  auth: 'logged-in',
+  authMethod: 'claude.ai',
+  problems: [],
+};
+const ONBOARDED: BootSettings = {
+  projectsFolder: '/Users/ada/Projects',
+  defaultProviderId: 'claude',
+};
+
+describe('bootState', () => {
+  it('CLI missing: not installed, failed detection, or not detected at all goes to first boot', () => {
+    const missing = { ...READY_CLI, installed: false, version: undefined };
+    expect(bootState({ providers: [missing], settings: ONBOARDED })).toBe('cli-missing');
+    expect(bootState({ providers: null, settings: ONBOARDED })).toBe('cli-missing');
+    expect(bootState({ providers: [], settings: ONBOARDED })).toBe('cli-missing');
+    expect(bootRoute({ providers: null, settings: ONBOARDED })).toBe('/first-boot');
+  });
+
+  it('a CLI that reports a problem (too old) counts as missing', () => {
+    const old = { ...READY_CLI, version: '1.0.2', problems: ['Claude Code 1.0.2 is below 2.0.0'] };
+    expect(bootState({ providers: [old], settings: ONBOARDED })).toBe('cli-missing');
+  });
+
+  it('signed out: installed but logged out goes to first boot, even when onboarded', () => {
+    const out = { ...READY_CLI, auth: 'logged-out' as const, authMethod: undefined };
+    expect(bootState({ providers: [out], settings: ONBOARDED })).toBe('signed-out');
+    expect(bootRoute({ providers: [out], settings: ONBOARDED })).toBe('/first-boot');
+  });
+
+  it('not onboarded: a usable CLI with no settings or no projects folder goes to onboarding', () => {
+    expect(bootState({ providers: [READY_CLI], settings: null })).toBe('not-onboarded');
+    const noFolder = { ...ONBOARDED, projectsFolder: null };
+    expect(bootState({ providers: [READY_CLI], settings: noFolder })).toBe('not-onboarded');
+    expect(bootRoute({ providers: [READY_CLI], settings: null })).toBe('/onboarding');
+  });
+
+  it('ready: a usable CLI and a projects folder goes home', () => {
+    expect(bootState({ providers: [READY_CLI], settings: ONBOARDED })).toBe('ready');
+    expect(bootRoute({ providers: [READY_CLI], settings: ONBOARDED })).toBe('/home');
+  });
+
+  it('an unknown login does not lock the person out', () => {
+    const unknown = { ...READY_CLI, auth: 'unknown' as const };
+    expect(bootState({ providers: [unknown], settings: ONBOARDED })).toBe('ready');
+  });
+
+  it('reads the provider the settings name, not the first one listed', () => {
+    const codex = { ...READY_CLI, providerId: 'codex', displayName: 'Codex', installed: false };
+    const settings = { ...ONBOARDED, defaultProviderId: 'codex' };
+    expect(bootState({ providers: [READY_CLI, codex], settings })).toBe('cli-missing');
+    expect(bootState({ providers: [codex, READY_CLI], settings: ONBOARDED })).toBe('ready');
+  });
+});
