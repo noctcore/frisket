@@ -20,10 +20,19 @@ export const ProvidersDetectResultSchema = z.object({
 export const ProvidersModelsParamsSchema = z.object({ providerId: ProviderIdSchema });
 export const ProvidersModelsResultSchema = z.object({ models: z.array(ModelDescriptorSchema) });
 
+/**
+ * An absolute path on macOS, Linux or Windows: `/...`, a drive path `C:\...` or `C:/...`, or a
+ * UNC path `\\server\share`. A relative path would resolve against whatever directory the
+ * sidecar happens to run in. Checked by shape, since contracts do no IO.
+ */
+export const AbsolutePathSchema = z
+  .string()
+  .regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\])/, 'must be an absolute path');
+
 export const SessionStartParamsSchema = z.object({
   providerId: ProviderIdSchema,
   /** Absolute working directory the agent runs in. */
-  cwd: z.string().min(1),
+  cwd: AbsolutePathSchema,
   model: z.string().optional(),
   systemPrompt: z.string().optional(),
 });

@@ -1,4 +1,5 @@
 export {
+  AbsolutePathSchema,
   AckResultSchema,
   isMethodName,
   METHOD_NAMES,

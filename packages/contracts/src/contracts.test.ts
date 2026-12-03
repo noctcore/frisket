@@ -86,3 +86,21 @@ describe('isTerminalEvent', () => {
     expect([done, error, text].map(isTerminalEvent)).toEqual([true, true, false]);
   });
 });
+
+describe('session.start params', () => {
+  const params = (cwd: string) => ({ providerId: 'claude', cwd });
+
+  it.each(['/work/site', 'C:\\Users\\me\\site', 'd:/site', '\\\\server\\share\\site'])(
+    'accepts the absolute working directory %s',
+    (cwd) => {
+      expect(METHODS['session.start'].params.safeParse(params(cwd)).success).toBe(true);
+    },
+  );
+
+  it.each(['site', './site', '../site', 'C:site', '~/site', ''])(
+    'rejects the relative working directory %s',
+    (cwd) => {
+      expect(METHODS['session.start'].params.safeParse(params(cwd)).success).toBe(false);
+    },
+  );
+});
