@@ -1,13 +1,18 @@
-import { ClaudeProvider, ProviderRegistry } from '@frisket/providers';
+import { ClaudeProvider, type ClaudeProviderDeps, ProviderRegistry } from '@frisket/providers';
 
 import type { SettingsHost } from './handlers.ts';
 
 /**
  * The providers this build ships. A new provider is registered here and nowhere else. Providers
  * read the settings they need through getters, so a change applies without a restart.
+ * `claudeDeps` exists for tests (a fake runner or env); the API key opt-in always comes from the
+ * settings.
  */
-export function createDefaultRegistry(settings: Pick<SettingsHost, 'current'>): ProviderRegistry {
+export function createDefaultRegistry(
+  settings: Pick<SettingsHost, 'current'>,
+  claudeDeps: Omit<ClaudeProviderDeps, 'allowApiKey'> = {},
+): ProviderRegistry {
   return new ProviderRegistry().register(
-    new ClaudeProvider({ allowApiKey: () => settings.current().allowApiKey }),
+    new ClaudeProvider({ ...claudeDeps, allowApiKey: () => settings.current().allowApiKey }),
   );
 }
