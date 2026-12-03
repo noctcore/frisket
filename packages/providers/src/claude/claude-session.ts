@@ -5,7 +5,6 @@ import {
   type TurnInput,
   type TurnOutcome,
 } from '../provider-session.ts';
-import { buildSubprocessEnv } from '../process/subprocess-env.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
 import type { Options, query as sdkQuery } from './sdk.ts';
@@ -15,7 +14,8 @@ export type QueryFn = typeof sdkQuery;
 export type ClaudeSessionInit = SessionInit & {
   readonly launch: Launch;
   readonly query: QueryFn;
-  readonly env: NodeJS.ProcessEnv;
+  /** The curated environment for the CLI, already filtered by the provider. */
+  readonly env: Readonly<Record<string, string>>;
 };
 
 /**
@@ -26,7 +26,7 @@ export type ClaudeSessionInit = SessionInit & {
 export class ClaudeSession extends ProviderSession {
   private readonly launch: Launch;
   private readonly queryFn: QueryFn;
-  private readonly env: NodeJS.ProcessEnv;
+  private readonly env: Readonly<Record<string, string>>;
   private sdkSessionId: string | null = null;
 
   constructor(init: ClaudeSessionInit) {
@@ -64,7 +64,7 @@ export class ClaudeSession extends ProviderSession {
       abortController,
       pathToClaudeCodeExecutable: this.launch.path,
       ...(this.launch.runtime === null ? {} : { executable: this.launch.runtime }),
-      env: buildSubprocessEnv(this.env),
+      env: { ...this.env },
       includePartialMessages: true,
       settingSources: [],
       permissionMode: 'default',

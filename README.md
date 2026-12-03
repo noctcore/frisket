@@ -6,7 +6,9 @@ live device previews and click-to-command edits, then export through a standards
 code handoff.
 
 Frisket runs on your machine and drives the `claude` CLI you are already signed in to. It never asks
-for an API key and never stores credentials.
+for an API key and never stores credentials. An `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` in
+your shell is not passed to the CLI, so it cannot override your login and bill an API account; set
+`FRISKET_ALLOW_API_KEY=1` if you want that.
 
 ## Status: foundation
 
