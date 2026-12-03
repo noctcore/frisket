@@ -13,11 +13,11 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 const TS = ['**/*.{ts,tsx,mts}'];
-const JS = ['**/*.{js,mjs}'];
+const JS = ['**/*.{js,mjs,cjs}'];
 const DESKTOP_SRC_ROOT = path.resolve(import.meta.dirname, 'apps', 'desktop', 'src');
-const DESKTOP_SRC_FILES = ['apps/desktop/src/**/*.{ts,tsx,mts,cts,js,mjs,jsx}'];
+const DESKTOP_SRC_FILES = ['apps/desktop/src/**/*.{ts,tsx,mts,cts,js,mjs,cjs,jsx}'];
 const DESKTOP_TEST_FILES = [
-  'apps/desktop/src/**/*.test.{ts,tsx,mts,cts,js,mjs,jsx}',
+  'apps/desktop/src/**/*.test.{ts,tsx,mts,cts,js,mjs,cjs,jsx}',
   'apps/desktop/src/test-setup.ts',
 ];
 
@@ -55,6 +55,7 @@ export const DESKTOP_TEST_ALLOWED_IMPORTS = [
  * @param {readonly string[]} allowlist
  */
 export function isDesktopImportAllowed(specifier, allowlist) {
+  if (specifier.split(/[\\/]/).includes('..')) return false;
   return allowlist.some((entry) => {
     if (entry.endsWith('/*')) {
       const prefix = entry.slice(0, -1);
@@ -111,6 +112,9 @@ const desktopImportAllowlistRule = {
         'Relative import `{{source}}` escapes apps/desktop/src; import shared code through an allowlisted package.',
       dynamicImport:
         'Dynamic import() in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
+      dynamicRequire:
+        'require() in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
+      noCreateRequire: 'createRequire() is not allowed in apps/desktop/src.',
     },
   },
   /** @param {import('eslint').Rule.RuleContext} context */
@@ -156,6 +160,37 @@ const desktopImportAllowlistRule = {
           return;
         }
         check(node.source, source);
+      },
+      CallExpression(node) {
+        const { callee } = node;
+        const isDirectRequire = callee.type === 'Identifier' && callee.name === 'require';
+        const isMemberRequire =
+          callee.type === 'MemberExpression' &&
+          !callee.computed &&
+          callee.property.type === 'Identifier' &&
+          (callee.property.name === 'require' ||
+            (callee.object.type === 'Identifier' &&
+              callee.object.name === 'require' &&
+              callee.property.name === 'resolve'));
+        if (isDirectRequire || isMemberRequire) {
+          const arg = node.arguments[0];
+          const source = arg && arg.type !== 'SpreadElement' ? staticStringValue(arg) : null;
+          if (source === null) {
+            context.report({ node: arg ?? node, messageId: 'dynamicRequire' });
+            return;
+          }
+          check(arg, source);
+          return;
+        }
+        const isCreateRequire =
+          (callee.type === 'Identifier' && callee.name === 'createRequire') ||
+          (callee.type === 'MemberExpression' &&
+            !callee.computed &&
+            callee.property.type === 'Identifier' &&
+            callee.property.name === 'createRequire');
+        if (isCreateRequire) {
+          context.report({ node, messageId: 'noCreateRequire' });
+        }
       },
       TSImportEqualsDeclaration(/** @type {any} */ node) {
         if (node.moduleReference?.type === 'TSExternalModuleReference') {
