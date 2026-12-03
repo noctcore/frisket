@@ -10,8 +10,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "codegen": "node --experimental-strip-types scripts/codegen.ts",
-    "codegen:check": "node --experimental-strip-types scripts/codegen.ts --check"
+    "codegen": "node --experimental-strip-types scripts/codegen-main.ts",
+    "codegen:check": "node --experimental-strip-types scripts/codegen-main.ts --check"
   },
   "dependencies": {
     "zod": "4.6.7"
