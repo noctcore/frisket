@@ -106,6 +106,9 @@ export default tseslint.config(
       '**/coverage/**',
       'apps/desktop/src-tauri/target/**',
       'apps/desktop/src-tauri/gen/**',
+      // The starter templates are standalone apps with their own dependencies and tsconfig; they
+      // are type checked and built by the template smoke job, not linted with the repo's rules.
+      'templates/**',
     ],
   },
 
