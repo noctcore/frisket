@@ -1,0 +1,179 @@
+import type { SessionEvent } from '@frisket/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { ClaudeProvider } from './claude-provider.ts';
+import type { QueryFn } from './claude-session.ts';
+import type { Options, SDKMessage } from './sdk.ts';
+
+const SDK_SESSION = 'sdk-session-1';
+
+/** Builds SDK messages with only the fields the mapper reads, cast to the SDK's union. */
+const sdk = {
+  init: (): SDKMessage => ({ type: 'system', subtype: 'init', session_id: SDK_SESSION }) as never,
+  delta: (text: string): SDKMessage =>
+    ({
+      type: 'stream_event',
+      session_id: SDK_SESSION,
+      event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
+    }) as never,
+  assistant: (content: unknown[], error?: string): SDKMessage =>
+    ({
+      type: 'assistant',
+      session_id: SDK_SESSION,
+      message: { content },
+      ...(error === undefined ? {} : { error }),
+    }) as never,
+  toolResult: (toolUseId: string, toolResult?: unknown): SDKMessage =>
+    ({
+      type: 'user',
+      session_id: SDK_SESSION,
+      message: { content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'ok' }] },
+      tool_use_result: toolResult,
+    }) as never,
+  success: (result: string): SDKMessage =>
+    ({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result,
+      session_id: SDK_SESSION,
+      total_cost_usd: 0.01,
+      usage: {
+        input_tokens: 3,
+        output_tokens: 5,
+        cache_read_input_tokens: 1,
+        cache_creation_input_tokens: 2,
+      },
+    }) as never,
+  failure: (errors: string[]): SDKMessage =>
+    ({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      errors,
+      session_id: SDK_SESSION,
+      total_cost_usd: 0,
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+      },
+    }) as never,
+};
+
+function scriptedQuery(turns: SDKMessage[][]): { query: QueryFn; calls: Options[] } {
+  const calls: Options[] = [];
+  const query = ((params: { prompt: unknown; options?: Options }) => {
+    calls.push(params.options ?? {});
+    const messages = turns[calls.length - 1] ?? [];
+    return (async function* () {
+      for (const message of messages) {
+        await Promise.resolve();
+        yield message;
+      }
+    })();
+  }) as unknown as QueryFn;
+  return { query, calls };
+}
+
+async function runTurns(turns: SDKMessage[][], prompts: string[]) {
+  const scripted = scriptedQuery(turns);
+  const provider = new ClaudeProvider({
+    query: scripted.query,
+    locate: () => '/bin/claude',
+    runner: (_program, args) =>
+      Promise.resolve({
+        exitCode: 0,
+        stdout: args[0] === '--version' ? '2.1.334' : '{"loggedIn":true}',
+        stderr: '',
+      }),
+    env: { PATH: '/bin', SOME_TOKEN: 'dropped' },
+  });
+  const session = await provider.startSession({ cwd: '/work', model: 'sonnet' });
+  const events: SessionEvent[] = [];
+  session.onEvent((event) => events.push(event));
+  for (const text of prompts) await session.send({ text }).finished;
+  await session.close();
+  return { events, calls: scripted.calls };
+}
+
+describe('ClaudeSession', () => {
+  it('maps a streamed turn with a file write into session events', async () => {
+    const { events } = await runTurns(
+      [
+        [
+          sdk.init(),
+          sdk.delta('Hel'),
+          sdk.delta('lo'),
+          sdk.assistant([{ type: 'text', text: 'Hello' }]),
+          sdk.assistant([
+            { type: 'tool_use', id: 't1', name: 'Write', input: { file_path: 'index.html' } },
+          ]),
+          sdk.toolResult('t1', { type: 'create' }),
+          sdk.success('Hello'),
+        ],
+      ],
+      ['make a page'],
+    );
+    expect(events.map((event) => event.type)).toEqual([
+      'started',
+      'text',
+      'text',
+      'tool-use',
+      'tool-result',
+      'file-edit',
+      'usage',
+      'done',
+    ]);
+    expect(events.find((event) => event.type === 'file-edit')).toMatchObject({
+      path: 'index.html',
+      operation: 'create',
+    });
+    expect(events.find((event) => event.type === 'usage')).toMatchObject({
+      inputTokens: 3,
+      cacheWriteTokens: 2,
+      costUsd: 0.01,
+    });
+    expect(events.at(-1)).toMatchObject({ type: 'done', reason: 'completed', result: 'Hello' });
+  });
+
+  it('falls back to the assistant text when nothing streamed', async () => {
+    const { events } = await runTurns(
+      [[sdk.assistant([{ type: 'text', text: 'whole reply' }]), sdk.success('whole reply')]],
+      ['hi'],
+    );
+    expect(events.filter((event) => event.type === 'text')).toHaveLength(1);
+  });
+
+  it('resumes the SDK session on the next turn and passes isolated options', async () => {
+    const { calls } = await runTurns(
+      [[sdk.init(), sdk.success('one')], [sdk.success('two')]],
+      ['first', 'second'],
+    );
+    expect(calls[0]).toMatchObject({
+      cwd: '/work',
+      model: 'sonnet',
+      pathToClaudeCodeExecutable: '/bin/claude',
+      settingSources: [],
+      includePartialMessages: true,
+    });
+    expect(calls[0]?.resume).toBeUndefined();
+    expect(calls[0]?.env).toEqual({ PATH: '/bin' });
+    expect(calls[1]?.resume).toBe(SDK_SESSION);
+  });
+
+  it('ends a failed turn with a typed error after reporting usage', async () => {
+    const { events } = await runTurns(
+      [[sdk.assistant([], 'authentication_failed'), sdk.failure(['Invalid login'])]],
+      ['hi'],
+    );
+    expect(events.map((event) => event.type)).toEqual(['started', 'usage', 'error']);
+    expect(events.at(-1)).toMatchObject({ code: 'not-authenticated', message: 'Invalid login' });
+  });
+
+  it('errors when the stream ends without a result', async () => {
+    const { events } = await runTurns([[sdk.init()]], ['hi']);
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'provider-failure' });
+  });
+});

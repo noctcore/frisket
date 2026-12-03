@@ -1,0 +1,157 @@
+import {
+  ModelDescriptorSchema,
+  ProviderCapabilitiesSchema,
+  ProviderDetectionSchema,
+  ProviderIdSchema,
+  type SessionEvent,
+  SessionEventSchema,
+} from '@frisket/contracts';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import type { AgentProvider } from '../agent-provider.ts';
+import type { ProviderSession } from '../provider-session.ts';
+
+export interface ConformanceTarget {
+  readonly createProvider: () => AgentProvider;
+  /** A prompt that finishes in one short turn. */
+  readonly prompt: string;
+  /** A prompt that keeps the provider busy long enough to interrupt it. */
+  readonly longPrompt: string;
+  readonly cwd: string;
+  /** Per-test timeout. Real CLIs need tens of seconds. */
+  readonly timeoutMs?: number;
+}
+
+function captureError(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  return null;
+}
+
+function collect(session: ProviderSession): SessionEvent[] {
+  const events: SessionEvent[] = [];
+  session.onEvent((event) => events.push(event));
+  return events;
+}
+
+/**
+ * The behaviour every provider must show, as a reusable vitest suite. Call it from a provider's
+ * own test file with a factory; a new provider is not done until this suite passes against it.
+ */
+export function describeProviderConformance(name: string, target: ConformanceTarget): void {
+  const timeout = target.timeoutMs ?? 5_000;
+
+  describe(`${name} provider conformance`, () => {
+    const open: ProviderSession[] = [];
+    const start = async (): Promise<ProviderSession> => {
+      const session = await target.createProvider().startSession({ cwd: target.cwd });
+      open.push(session);
+      return session;
+    };
+
+    afterEach(async () => {
+      await Promise.all(open.splice(0).map((session) => session.close()));
+    });
+
+    it('has a valid id that matches its summary and capabilities', () => {
+      const provider = target.createProvider();
+      expect(ProviderIdSchema.safeParse(provider.id).success).toBe(true);
+      expect(provider.displayName.length).toBeGreaterThan(0);
+      expect(provider.summary().providerId).toBe(provider.id);
+      expect(ProviderCapabilitiesSchema.parse(provider.capabilities())).toEqual(
+        provider.capabilities(),
+      );
+    });
+
+    it(
+      'detects with a schema-valid result for its own id',
+      async () => {
+        const provider = target.createProvider();
+        const detection = ProviderDetectionSchema.parse(await provider.detect());
+        expect(detection.providerId).toBe(provider.id);
+      },
+      timeout,
+    );
+
+    it('lists schema-valid models with at most one default', async () => {
+      const models = ModelDescriptorSchema.array().parse(
+        await target.createProvider().listModels(),
+      );
+      expect(models.filter((model) => model.isDefault).length).toBeLessThanOrEqual(1);
+    });
+
+    it(
+      'runs a turn that opens with started and closes with exactly one terminal event',
+      async () => {
+        const session = await start();
+        expect(session.state).toBe('idle');
+        const events = collect(session);
+        const handle = session.send({ text: target.prompt });
+        expect(session.state).toBe('running');
+        const terminal = await handle.finished;
+        expect(terminal).toMatchObject({ type: 'done', reason: 'completed' });
+        expect(session.state).toBe('idle');
+        for (const event of events) SessionEventSchema.parse(event);
+        expect(events[0]?.type).toBe('started');
+        expect(events.at(-1)).toEqual(terminal);
+        const terminals = events.filter((event) => event.type === 'done' || event.type === 'error');
+        expect(terminals).toHaveLength(1);
+        expect(events.every((event) => event.sessionId === session.id)).toBe(true);
+        expect(events.every((event) => event.turnId === handle.turnId)).toBe(true);
+      },
+      timeout,
+    );
+
+    it(
+      'refuses a second turn while one is running',
+      async () => {
+        const session = await start();
+        const handle = session.send({ text: target.longPrompt });
+        expect(captureError(() => session.send({ text: target.prompt }))).toMatchObject({
+          code: 'session-busy',
+        });
+        await session.interrupt();
+        await handle.finished;
+      },
+      timeout,
+    );
+
+    it('refuses an empty turn', async () => {
+      const session = await start();
+      expect(captureError(() => session.send({ text: '   ' }))).toMatchObject({
+        code: 'invalid-input',
+      });
+    });
+
+    it(
+      'interrupts a running turn and ends it as interrupted',
+      async () => {
+        const session = await start();
+        const handle = session.send({ text: target.longPrompt });
+        await session.interrupt();
+        expect(await handle.finished).toMatchObject({ type: 'done', reason: 'interrupted' });
+        expect(session.state).toBe('idle');
+      },
+      timeout,
+    );
+
+    it(
+      'closes: refuses new turns and ends the event stream',
+      async () => {
+        const session = await start();
+        const iterator = session.events()[Symbol.asyncIterator]();
+        const pending = iterator.next();
+        await session.close();
+        expect(session.state).toBe('closed');
+        expect(await pending).toEqual({ done: true, value: undefined });
+        expect(captureError(() => session.send({ text: target.prompt }))).toMatchObject({
+          code: 'session-closed',
+        });
+      },
+      timeout,
+    );
+  });
+}
