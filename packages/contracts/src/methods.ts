@@ -1,11 +1,20 @@
 import { z } from 'zod';
 
+import { AbsolutePathSchema } from './paths.ts';
 import {
   ModelDescriptorSchema,
   ProviderDetectionSchema,
   ProviderIdSchema,
   ProviderSummarySchema,
 } from './provider.ts';
+import {
+  SettingsGetParamsSchema,
+  SettingsGetResultSchema,
+  SettingsUpdateParamsSchema,
+  SettingsUpdateResultSchema,
+} from './settings.ts';
+
+export { AbsolutePathSchema } from './paths.ts';
 
 const EmptySchema = z.object({});
 
@@ -19,15 +28,6 @@ export const ProvidersDetectResultSchema = z.object({
 
 export const ProvidersModelsParamsSchema = z.object({ providerId: ProviderIdSchema });
 export const ProvidersModelsResultSchema = z.object({ models: z.array(ModelDescriptorSchema) });
-
-/**
- * An absolute path on macOS, Linux or Windows: `/...`, a drive path `C:\...` or `C:/...`, or a
- * UNC path `\\server\share`. A relative path would resolve against whatever directory the
- * sidecar happens to run in. Checked by shape, since contracts do no IO.
- */
-export const AbsolutePathSchema = z
-  .string()
-  .regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\])/, 'must be an absolute path');
 
 export const SessionStartParamsSchema = z.object({
   providerId: ProviderIdSchema,
@@ -60,6 +60,8 @@ export const METHODS = {
   'session.send': { params: SessionSendParamsSchema, result: SessionSendResultSchema },
   'session.interrupt': { params: SessionRefParamsSchema, result: AckResultSchema },
   'session.close': { params: SessionRefParamsSchema, result: AckResultSchema },
+  'settings.get': { params: SettingsGetParamsSchema, result: SettingsGetResultSchema },
+  'settings.update': { params: SettingsUpdateParamsSchema, result: SettingsUpdateResultSchema },
 } as const;
 
 export type MethodName = keyof typeof METHODS;

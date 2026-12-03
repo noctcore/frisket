@@ -76,6 +76,26 @@ export {
 } from './provider.ts';
 export { RUST_EXPORTS } from './rust-exports.ts';
 export {
+  DEFAULT_SETTINGS,
+  type PermissionMode,
+  PermissionModeSchema,
+  type Settings,
+  SETTINGS_VERSION,
+  SettingsGetParamsSchema,
+  SettingsGetResultSchema,
+  type SettingsPatch,
+  SettingsPatchSchema,
+  type SettingsRecovery,
+  type SettingsRecoveryReason,
+  SettingsRecoveryReasonSchema,
+  SettingsRecoverySchema,
+  SettingsSchema,
+  SettingsUpdateParamsSchema,
+  SettingsUpdateResultSchema,
+  type Theme,
+  ThemeSchema,
+} from './settings.ts';
+export {
   type FileEditOperation,
   FileEditOperationSchema,
   isTerminalEvent,

@@ -18,6 +18,13 @@ export const WIRE_SAMPLES: {
       method: 'session.start',
       params: { providerId: 'claude', cwd: '/tmp/project' },
     },
+    {
+      v: 1,
+      kind: 'request',
+      id: 'r4',
+      method: 'settings.update',
+      params: { theme: 'dark', claudePath: null },
+    },
   ],
   outbound: [
     {
@@ -42,6 +49,24 @@ export const WIRE_SAMPLES: {
             problems: [],
           },
         ],
+      },
+    },
+    {
+      v: 1,
+      kind: 'response',
+      id: 'r5',
+      result: {
+        settings: {
+          version: 1,
+          projectsFolder: 'C:\\Users\\me\\Frisket',
+          defaultProviderId: 'claude',
+          defaultModel: null,
+          permissionMode: 'ask-before-shell',
+          allowApiKey: false,
+          theme: 'system',
+          claudePath: null,
+        },
+        recovery: null,
       },
     },
     {

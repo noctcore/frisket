@@ -1,0 +1,98 @@
+import { z } from 'zod';
+
+import { AbsolutePathSchema } from './paths.ts';
+import { ProviderIdSchema } from './provider.ts';
+
+/**
+ * The settings file format this build reads and writes. A change that an older file cannot be
+ * read into (a renamed or removed field, a new value with no default) bumps it and adds a
+ * migration from the previous version in the sidecar.
+ */
+export const SETTINGS_VERSION = 1;
+
+/** The app theme. `system` follows the OS; the others pin `[data-theme]` on the root. */
+export const ThemeSchema = z.enum(['system', 'light', 'dark']);
+export type Theme = z.infer<typeof ThemeSchema>;
+
+/**
+ * Which agent tool uses wait for the person's answer. Reading files never asks, and nothing
+ * outside the project folder is ever approved without asking, whatever the mode.
+ *
+ * - `always-ask`: every tool that writes a file or runs a command asks first (the strict mode).
+ * - `ask-before-shell`: file edits inside the project run (they become proposals); shell
+ *   commands such as installs, builds and git ask first. The default.
+ * - `trust-project`: tools acting inside the project folder run without asking.
+ */
+export const PermissionModeSchema = z.enum(['always-ask', 'ask-before-shell', 'trust-project']);
+export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+
+/** Durable app settings, stored by the sidecar as `settings.json` in the app config dir. */
+export const SettingsSchema = z.object({
+  version: z.literal(SETTINGS_VERSION),
+  /** Where new projects are created. Null until onboarding picks one. */
+  projectsFolder: AbsolutePathSchema.nullable(),
+  defaultProviderId: ProviderIdSchema,
+  /** The model new sessions use, or null for the provider's default. */
+  defaultModel: z.string().min(1).nullable(),
+  permissionMode: PermissionModeSchema,
+  /**
+   * Forward `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` to the agent CLI. Off by default, so a
+   * key in the environment never overrides the subscription login and bills an API account.
+   * The `FRISKET_ALLOW_API_KEY` environment variable wins over this when it is set.
+   */
+  allowApiKey: z.boolean(),
+  theme: ThemeSchema,
+  /** The `claude` executable to use instead of the one found on PATH, or null to search. */
+  claudePath: AbsolutePathSchema.nullable(),
+});
+export type Settings = z.infer<typeof SettingsSchema>;
+
+/** What a fresh install starts with, and what an unreadable settings file falls back to. */
+export const DEFAULT_SETTINGS: Settings = {
+  version: SETTINGS_VERSION,
+  projectsFolder: null,
+  defaultProviderId: 'claude',
+  defaultModel: null,
+  permissionMode: 'ask-before-shell',
+  allowApiKey: false,
+  theme: 'system',
+  claudePath: null,
+};
+
+/**
+ * A partial update: only the fields present change, and `null` clears a nullable field. Unknown
+ * fields are refused, so a typo fails loudly instead of being dropped. The version is the
+ * sidecar's to set.
+ */
+export const SettingsPatchSchema = SettingsSchema.omit({ version: true }).partial().strict();
+export type SettingsPatch = z.infer<typeof SettingsPatchSchema>;
+
+/** Why the settings file could not be used. */
+export const SettingsRecoveryReasonSchema = z.enum([
+  'unreadable',
+  'not-json',
+  'invalid',
+  'newer-version',
+  'migration-failed',
+]);
+export type SettingsRecoveryReason = z.infer<typeof SettingsRecoveryReasonSchema>;
+
+/**
+ * Set when the settings file could not be used at startup: the sidecar moved it aside to
+ * `backupPath` (null when even that failed) and runs on the defaults, so the UI can say so.
+ */
+export const SettingsRecoverySchema = z.object({
+  reason: SettingsRecoveryReasonSchema,
+  message: z.string(),
+  backupPath: z.string().nullable(),
+});
+export type SettingsRecovery = z.infer<typeof SettingsRecoverySchema>;
+
+export const SettingsGetParamsSchema = z.object({});
+export const SettingsGetResultSchema = z.object({
+  settings: SettingsSchema,
+  recovery: SettingsRecoverySchema.nullable(),
+});
+
+export const SettingsUpdateParamsSchema = SettingsPatchSchema;
+export const SettingsUpdateResultSchema = z.object({ settings: SettingsSchema });
