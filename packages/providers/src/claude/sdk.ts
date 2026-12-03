@@ -3,4 +3,4 @@
  * goes through these re-exports, so an SDK upgrade touches one file. Lint enforces the boundary.
  */
 export { query } from '@anthropic-ai/claude-agent-sdk';
-export type { Options, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+export type { Options, PermissionResult, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';

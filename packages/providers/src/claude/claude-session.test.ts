@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { isProcessAlive, waitForExit } from '../testing/processes.ts';
 import { ClaudeProvider, type ClaudeProviderDeps } from './claude-provider.ts';
-import { ClaudeSession, type QueryFn } from './claude-session.ts';
-import type { Options, SDKMessage } from './sdk.ts';
+import { ClaudeSession, type QueryFn, toolPaths } from './claude-session.ts';
+import type { Options, PermissionResult, SDKMessage } from './sdk.ts';
 
 const SDK_SESSION = 'sdk-session-1';
 
@@ -144,6 +144,61 @@ describe('ClaudeSession', () => {
 
   afterEach(() => {
     for (const child of spawned.splice(0)) if (child.exitCode === null) child.kill('SIGKILL');
+  });
+
+  it('routes canUseTool through the permission broker and denies paths outside the project', async () => {
+    const answers: (PermissionResult | null)[] = [];
+    const calls: Options[] = [];
+    const query = ((params: { options?: Options }) => {
+      const options = params.options ?? {};
+      calls.push(options);
+      return (async function* () {
+        yield sdk.init();
+        const ask = options.canUseTool;
+        if (ask === undefined) throw new Error('canUseTool is not set');
+        const call = { signal: new AbortController().signal, toolUseID: 't', requestId: 'q' };
+        answers.push(await ask('Write', { file_path: '/elsewhere/a.txt' }, call));
+        answers.push(
+          await ask('Bash', { command: 'cat x' }, { ...call, blockedPath: '/etc/passwd' }),
+        );
+        answers.push(await ask('Write', { file_path: 'index.html' }, call));
+        yield sdk.success('done');
+      })();
+    }) as unknown as QueryFn;
+    const session = new ClaudeSession({
+      id: 'perm-claude',
+      providerId: 'claude',
+      options: { cwd: '/work' },
+      launch: { path: '/bin/claude', runtime: null },
+      query,
+      env: {},
+    });
+    const events: SessionEvent[] = [];
+    session.onEvent((event) => {
+      events.push(event);
+      if (event.type === 'permission-request')
+        session.replyPermission(event.requestId, 'allow-once');
+    });
+    expect(await session.send({ text: 'go' }).finished).toMatchObject({ type: 'done' });
+    await session.close();
+    expect(calls[0]?.additionalDirectories).toEqual([]);
+    expect(answers).toEqual([
+      { behavior: 'deny', message: '/elsewhere/a.txt is outside the project folder' },
+      { behavior: 'deny', message: '/etc/passwd is outside the project folder' },
+      { behavior: 'allow', updatedInput: { file_path: 'index.html' } },
+    ]);
+    const requests = events.filter((event) => event.type === 'permission-request');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ toolName: 'Write', projectPath: '/work' });
+  });
+
+  it('reads the paths a file tool names', () => {
+    expect(toolPaths({ file_path: 'a', path: 'b', notebook_path: 'c', other: 'd' })).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
+    expect(toolPaths({ file_path: '', path: 3 })).toEqual([]);
   });
 
   it('kills the CLI child and ends with one interrupt-timeout error when it ignores the abort', async () => {

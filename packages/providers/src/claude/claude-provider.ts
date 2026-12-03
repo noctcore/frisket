@@ -127,6 +127,7 @@ export class ClaudeProvider extends AgentProvider {
       fileEdits: true,
       costReporting: true,
       images: false,
+      permissions: true,
     };
   }
 
