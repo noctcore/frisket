@@ -12,6 +12,8 @@ export class EventChannelOverflowError extends Error {
 export interface EventChannelOptions {
   /** Values one iterator may hold before it fails. Default 10,000. */
   readonly maxBuffered?: number;
+  /** Receives what a listener threw. Listeners never affect the producer or each other. */
+  readonly onListenerError?: (error: unknown) => void;
 }
 
 const DEFAULT_MAX_BUFFERED = 10_000;
@@ -27,10 +29,12 @@ export class EventChannel<T> {
   private readonly listeners = new Set<(value: T) => void>();
   private readonly closers = new Set<() => void>();
   private readonly maxBuffered: number;
+  private readonly onListenerError: (error: unknown) => void;
   private closed = false;
 
   constructor(options: EventChannelOptions = {}) {
     this.maxBuffered = options.maxBuffered ?? DEFAULT_MAX_BUFFERED;
+    this.onListenerError = options.onListenerError ?? (() => undefined);
   }
   get isClosed(): boolean {
     return this.closed;
@@ -38,7 +42,13 @@ export class EventChannel<T> {
 
   push(value: T): void {
     if (this.closed) return;
-    for (const listener of this.listeners) listener(value);
+    for (const listener of this.listeners) {
+      try {
+        listener(value);
+      } catch (error) {
+        this.onListenerError(error);
+      }
+    }
   }
 
   subscribe(listener: (value: T) => void): () => void {

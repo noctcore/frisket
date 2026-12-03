@@ -64,6 +64,8 @@ export interface SessionInit {
   readonly options: SessionOptions;
   readonly now?: () => number;
   readonly timeouts?: SessionTimeouts;
+  /** Receives what an event listener threw. A throwing listener never affects the turn. */
+  readonly onListenerError?: (error: unknown) => void;
 }
 
 /** The running turn. `end` settles it once; later calls are ignored. */
@@ -95,7 +97,7 @@ export abstract class ProviderSession {
   readonly id: string;
   readonly providerId: ProviderId;
   protected readonly options: SessionOptions;
-  private readonly channel = new EventChannel<SessionEvent>();
+  private readonly channel: EventChannel<SessionEvent>;
   private readonly now: () => number;
   private turnCounter = 0;
   private readonly timeouts: Required<SessionTimeouts>;
@@ -108,6 +110,9 @@ export abstract class ProviderSession {
     this.options = init.options;
     this.now = init.now ?? (() => performance.now());
     this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...init.timeouts };
+    this.channel = new EventChannel<SessionEvent>(
+      init.onListenerError === undefined ? {} : { onListenerError: init.onListenerError },
+    );
   }
 
   get state(): SessionState {
@@ -143,8 +148,11 @@ export abstract class ProviderSession {
     this.turnCounter += 1;
     const turnId = this.turnCounter;
     const turn = this.createTurn(turnId);
-    void this.drive(turn, input);
+    // The turn is current before `started` goes out, so listeners already see `running`.
     this.current = turn;
+    this.drive(turn, input).catch((error: unknown) => {
+      turn.end(this.errorEvent(turn.ids, error));
+    });
     return { turnId, finished: turn.finished };
   }
 
