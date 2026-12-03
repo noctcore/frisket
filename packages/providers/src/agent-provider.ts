@@ -11,6 +11,11 @@ import type { ProviderSession, SessionOptions } from './provider-session.ts';
 
 export interface DetectOptions {
   readonly signal?: AbortSignal;
+  /**
+   * An executable path to test instead of the configured one, without remembering it. Providers
+   * without a path override ignore it.
+   */
+  readonly candidatePath?: string;
 }
 
 /**

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { ALLOW_API_KEY_ENV, apiKeyAllowed, ClaudeProvider } from './claude-provider.ts';
+import type { CommandRunner } from '../process/command-runner.ts';
+import type { ExecutableCheck, ExecutablePathIssue } from '../process/check-executable.ts';
+import {
+  ALLOW_API_KEY_ENV,
+  apiKeyAllowed,
+  CLAUDE_PATH_ENV,
+  ClaudeProvider,
+} from './claude-provider.ts';
 
 describe('apiKeyAllowed', () => {
   it.each([
@@ -58,5 +65,85 @@ describe('ClaudeProvider API key opt-in from settings', () => {
     await provider.detect();
     expect(seen.length).toBeGreaterThan(0);
     for (const passed of seen) expect(passed).not.toHaveProperty('ANTHROPIC_API_KEY');
+  });
+});
+
+describe('ClaudeProvider path override from settings', () => {
+  const run: CommandRunner = (_program, args) =>
+    Promise.resolve({
+      exitCode: 0,
+      stdout: args[0] === '--version' ? '2.1.334' : '{"loggedIn":true}',
+      stderr: '',
+    });
+
+  /** A check that accepts only the paths in `good`, and says why for the rest. */
+  function checkWith(good: Record<string, string>, bad: Record<string, ExecutablePathIssue>) {
+    return (path: string): ExecutableCheck => {
+      const resolved = good[path];
+      if (resolved !== undefined) return { ok: true, path: resolved };
+      return { ok: false, issue: bad[path] ?? 'not-found' };
+    };
+  }
+
+  function provider(override: { current: string | null }, env: NodeJS.ProcessEnv = {}) {
+    return new ClaudeProvider({
+      env,
+      runner: run,
+      locate: () => '/usr/local/bin/claude',
+      claudePath: () => override.current,
+      checkExecutable: checkWith(
+        { '/opt/claude/bin/claude': '/opt/claude/bin/claude' },
+        { '/opt/claude/bin': 'not-a-file', claude: 'not-absolute' },
+      ),
+    });
+  }
+
+  it('searches as before when no override is set', async () => {
+    const detection = await provider({ current: null }).detect();
+    expect(detection.executablePath).toBe('/usr/local/bin/claude');
+    expect(detection).not.toHaveProperty('pathOverrideIssue');
+  });
+
+  it('uses a valid override', async () => {
+    const detection = await provider({ current: '/opt/claude/bin/claude' }).detect();
+    expect(detection.executablePath).toBe('/opt/claude/bin/claude');
+    expect(detection).not.toHaveProperty('pathOverrideIssue');
+  });
+
+  it('keeps the last working path and reports why when the override turns bad', async () => {
+    const override = { current: '/opt/claude/bin/claude' as string | null };
+    const claude = provider(override);
+    await claude.detect();
+    override.current = '/opt/claude/bin';
+    const detection = await claude.detect();
+    expect(detection.executablePath).toBe('/opt/claude/bin/claude');
+    expect(detection.installed).toBe(true);
+    expect(detection.pathOverrideIssue).toBe('not-a-file');
+  });
+
+  it('falls back to the search when a bad override is the first one seen', async () => {
+    const detection = await provider({ current: 'claude' }).detect();
+    expect(detection.executablePath).toBe('/usr/local/bin/claude');
+    expect(detection.pathOverrideIssue).toBe('not-absolute');
+  });
+
+  it('tests a candidate without remembering it', async () => {
+    const claude = provider({ current: null });
+    const tested = await claude.detect({ candidatePath: '/opt/claude/bin/claude' });
+    expect(tested.executablePath).toBe('/opt/claude/bin/claude');
+    const after = await claude.detect();
+    expect(after.executablePath).toBe('/usr/local/bin/claude');
+    const bad = await claude.detect({ candidatePath: '/opt/claude/bin' });
+    expect(bad.pathOverrideIssue).toBe('not-a-file');
+    expect(bad.executablePath).toBe('/usr/local/bin/claude');
+  });
+
+  it('lets FRISKET_CLAUDE_PATH win over the override and says so', async () => {
+    const detection = await provider(
+      { current: '/opt/claude/bin/claude' },
+      { [CLAUDE_PATH_ENV]: '/env/claude' },
+    ).detect();
+    expect(detection.executablePath).toBe('/usr/local/bin/claude');
+    expect(detection.pathOverrideIssue).toBe('env-override');
   });
 });

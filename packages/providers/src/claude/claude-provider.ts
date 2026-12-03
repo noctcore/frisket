@@ -1,8 +1,14 @@
-import type { ModelDescriptor, ProviderCapabilities, ProviderDetection } from '@frisket/contracts';
+import type {
+  ModelDescriptor,
+  PathOverrideIssue,
+  ProviderCapabilities,
+  ProviderDetection,
+} from '@frisket/contracts';
 
 import { AgentProvider, type DetectOptions } from '../agent-provider.ts';
 import { ProviderError } from '../errors.ts';
 import { type CommandRunner, nodeCommandRunner } from '../process/command-runner.ts';
+import { checkExecutable } from '../process/check-executable.ts';
 import { findExecutable, isFile } from '../process/find-executable.ts';
 import { buildSubprocessEnv } from '../process/subprocess-env.ts';
 import type { ProviderSession, SessionOptions } from '../provider-session.ts';
@@ -24,6 +30,20 @@ export interface ClaudeProviderDeps {
    * applies without a restart. `FRISKET_ALLOW_API_KEY` wins when it is set. Off when omitted.
    */
   readonly allowApiKey?: () => boolean;
+  /**
+   * The CLI path override from the app settings, read on every detect and session start, or null
+   * to search. `FRISKET_CLAUDE_PATH` wins when it is set. A path that fails `checkExecutable` is
+   * not used: the provider keeps the last path that worked and reports `pathOverrideIssue`.
+   */
+  readonly claudePath?: () => string | null;
+  /** Validates an override before use. For tests; the real check reads the file system. */
+  readonly checkExecutable?: typeof checkExecutable;
+}
+
+/** Which executable to use, and why the override was not, when it was not. */
+interface ExecutableChoice {
+  readonly locate: () => string | null;
+  readonly issue?: PathOverrideIssue;
 }
 
 /** Env override for the CLI path, for machines where `claude` lives somewhere unusual. */
@@ -63,6 +83,8 @@ export class ClaudeProvider extends AgentProvider {
   private readonly env: NodeJS.ProcessEnv;
   private readonly resolveLaunch: (executable: string) => Launch | null;
   private readonly allowApiKey: () => boolean;
+  private readonly claudePath: () => string | null;
+  private readonly check: typeof checkExecutable;
   private executablePath: string | null = null;
 
   constructor(deps: ClaudeProviderDeps = {}) {
@@ -73,17 +95,28 @@ export class ClaudeProvider extends AgentProvider {
     this.locate = deps.locate ?? (() => this.locateDefault());
     this.resolveLaunch = deps.resolveLaunch ?? ((executable) => resolveLaunch(executable));
     this.allowApiKey = deps.allowApiKey ?? (() => false);
+    this.claudePath = deps.claudePath ?? (() => null);
+    this.check = deps.checkExecutable ?? checkExecutable;
   }
 
+  /**
+   * With `candidatePath`, detects with that path without remembering it, so Settings can test a
+   * path before saving it. A candidate that fails the check reports why, alongside the detection
+   * of the path still in use.
+   */
   override async detect(options: DetectOptions = {}): Promise<ProviderDetection> {
+    const candidate = options.candidatePath;
+    const choice = this.chooseExecutable(candidate);
     const detection = await detectClaude({
       runner: this.runner,
-      locate: this.locate,
+      locate: choice.locate,
       env: this.subprocessEnv(),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
-    this.executablePath = detection.executablePath ?? null;
-    return detection;
+    if (candidate === undefined) this.executablePath = detection.executablePath ?? null;
+    return choice.issue === undefined
+      ? detection
+      : { ...detection, pathOverrideIssue: choice.issue };
   }
 
   override capabilities(): ProviderCapabilities {
@@ -102,7 +135,8 @@ export class ClaudeProvider extends AgentProvider {
   }
 
   protected override createSession(id: string, options: SessionOptions): ProviderSession {
-    const executablePath = this.executablePath ?? this.locate();
+    // Chosen again here so a saved override applies to the next session without a re-detect.
+    const executablePath = this.chooseExecutable().locate();
     if (executablePath === null) {
       throw new ProviderError('not-installed', 'the claude CLI is not installed', {
         providerId: this.id,
@@ -130,6 +164,27 @@ export class ClaudeProvider extends AgentProvider {
     return buildSubprocessEnv(this.env, {
       allowApiCredentials: apiKeyAllowed(this.env, this.allowApiKey()),
     });
+  }
+
+  /**
+   * The override (a candidate under test, else the saved one) when it passes the check. When it
+   * does not, the last path that worked, else the usual search, so a bad override never takes a
+   * working CLI away. The env variable wins over both.
+   */
+  private chooseExecutable(candidate?: string): ExecutableChoice {
+    const requested = candidate ?? this.claudePath();
+    if (requested === null) return { locate: this.locate };
+    const envOverride = this.env[CLAUDE_PATH_ENV];
+    if (envOverride !== undefined && envOverride.length > 0) {
+      return { locate: this.locate, issue: 'env-override' };
+    }
+    const checked = this.check(requested, { env: this.env });
+    if (checked.ok) return { locate: () => checked.path };
+    const previous = this.executablePath;
+    return {
+      locate: previous === null ? this.locate : () => previous,
+      issue: checked.issue,
+    };
   }
 
   private locateDefault(): string | null {
