@@ -171,7 +171,14 @@ It runs against `FakeProvider` in every test run and against `ClaudeProvider` wh
 `packages/tokens/src/tokens.css` defines colours (each with `light-dark()`), type, spacing, radii,
 shadow and motion as CSS variables; `tailwind.css` maps them onto Tailwind v4 theme keys so the UI
 writes `bg-surface`, `text-ink-2`, `rounded-panel`. The theme follows the system and can be pinned
-with `data-theme` on the root. A test keeps the CSS and the exported token names in sync.
+with `data-theme` on the root or on any subtree. `values.ts` lists every colour value for code
+(contrast checks, exports) and a test keeps it equal to the CSS.
+
+The shared components live in `apps/desktop/src/components` and are imported from its `index.ts`.
+State and effects sit in colocated `*.hooks.ts` files; behaviour CSS that utilities cannot express
+(press feedback, the switch, reduced motion and forced colors) is in `src/styles/components.css`.
+In a dev build, `?kit` on the dev server opens the component kit (`src/kit`), every component in a
+light and a dark pane; release builds drop it.
 
 ## The gate
 
