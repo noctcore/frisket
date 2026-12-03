@@ -2,7 +2,7 @@ import type { ProviderDetection } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { canContinue, cliStatus } from './cli-status.ts';
-import DETECTED from './fixtures/claude-detections.json';
+import { DETECTED } from './fixtures/claude-detections.ts';
 import { detectOs } from './install-commands.ts';
 
 const READY: ProviderDetection = {
@@ -37,8 +37,7 @@ describe('cliStatus', () => {
     ['outdatedSignedOut', 'outdated'],
     ['versionUnreadable', 'outdated'],
   ] as const)('the real detector output %s reads as %s', (name, expected) => {
-    const detection: ProviderDetection = DETECTED[name];
-    expect(cliStatus(detection)).toBe(expected);
+    expect(cliStatus(DETECTED[name])).toBe(expected);
   });
 
   it('lets the person continue only when the CLI can run prompts or nobody can tell', () => {

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../components/index.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../../lib/transport.ts';
-import DETECTED from './fixtures/claude-detections.json';
+import { DETECTED } from './fixtures/claude-detections.ts';
 import { FirstBoot } from './FirstBoot.tsx';
 
 const { openUrl } = vi.hoisted(() => ({
@@ -16,8 +16,8 @@ const { openUrl } = vi.hoisted(() => ({
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl }));
 
 // What the real detector returns for each CLI state (kept in step with it by the providers tests).
-const READY: ProviderDetection = DETECTED.ready;
-const MISSING: ProviderDetection = DETECTED.missing;
+const READY = DETECTED.ready;
+const MISSING = DETECTED.missing;
 
 /** A client whose detection answers come from `answers`, one per request, the last repeating. */
 function clientFor(...answers: (readonly ProviderDetection[] | Error)[]) {
