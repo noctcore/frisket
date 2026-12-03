@@ -327,6 +327,23 @@ impl Supervisor {
                 return;
             }
         };
+        let (version, id) = match &message {
+            SidecarOutbound::Response(response) => (response.v, Some(response.id.clone())),
+            SidecarOutbound::Error(envelope) => (envelope.v, envelope.id.clone()),
+            SidecarOutbound::Event(envelope) => (envelope.v, None),
+        };
+        if version != PROTOCOL_VERSION {
+            tracing::warn!(target: "sidecar", version, "dropping an envelope of another protocol version");
+            if let Some(id) = id {
+                self.complete(
+                    &id,
+                    Err(SidecarError::Io(format!(
+                        "the sidecar replied in protocol version {version}, this app speaks {PROTOCOL_VERSION}"
+                    ))),
+                );
+            }
+            return;
+        }
         match message {
             SidecarOutbound::Response(response) => self.complete(&response.id, Ok(response.result)),
             SidecarOutbound::Error(envelope) => match envelope.id {

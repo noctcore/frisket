@@ -22,6 +22,8 @@ enum Behaviour {
     WrongProtocol,
     /// Announces readiness and never exits, even when its stdin closes.
     IgnoresStdinClose,
+    /// Announces readiness, then answers with an envelope of another protocol version.
+    WrongEnvelopeVersion,
 }
 
 struct FakeLauncher {
@@ -38,7 +40,7 @@ async fn fake_sidecar(behaviour: Behaviour, stdin: DuplexStream, mut stdout: Dup
             let line = READY.replace("\"protocolVersion\":1", "\"protocolVersion\":99");
             let _ = stdout.write_all(format!("{line}\n").as_bytes()).await;
         }
-        Behaviour::Echo | Behaviour::CrashOnFirstRequest => {
+        Behaviour::Echo | Behaviour::CrashOnFirstRequest | Behaviour::WrongEnvelopeVersion => {
             let _ = stdout.write_all(format!("{READY}\n").as_bytes()).await;
         }
         Behaviour::IgnoresStdinClose => {
@@ -55,8 +57,13 @@ async fn fake_sidecar(behaviour: Behaviour, stdin: DuplexStream, mut stdout: Dup
             return;
         }
         let request: Value = serde_json::from_str(&line).unwrap();
+        let version = if matches!(behaviour, Behaviour::WrongEnvelopeVersion) {
+            2
+        } else {
+            1
+        };
         let reply = json!({
-            "v": 1,
+            "v": version,
             "kind": "response",
             "id": request["id"],
             "result": { "method": request["method"] },
@@ -260,4 +267,18 @@ async fn shutdown_kills_a_sidecar_that_ignores_stdin_closing() {
         *status == SidecarStatus::Stopped
     })
     .await;
+}
+
+#[tokio::test]
+async fn refuses_a_reply_in_another_protocol_version() {
+    let harness = start(Behaviour::WrongEnvelopeVersion, 0);
+    wait_for(&harness.supervisor, is_ready).await;
+    let reply = harness
+        .supervisor
+        .request(MethodName::ProvidersList, json!({}), Duration::from_secs(2))
+        .await;
+    match reply {
+        Err(SidecarError::Io(message)) => assert!(message.contains("protocol version 2")),
+        other => panic!("expected a protocol error, got {other:?}"),
+    }
 }
