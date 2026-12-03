@@ -11,14 +11,21 @@ const delay = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-async function renameWithRetry(from: string, to: string): Promise<void> {
+/** True for the errors Windows raises while another process briefly holds a file. */
+export function isTransientFsError(error: unknown): boolean {
+  return TRANSIENT_RENAME_ERRORS.has((error as NodeJS.ErrnoException | null)?.code ?? '');
+}
+
+/**
+ * Run a file operation, retrying with a short backoff while it fails with a transient Windows
+ * lock error (an indexer or antivirus holding the file). Any other error is thrown at once.
+ */
+export async function retryTransient<T>(operation: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await rename(from, to);
-      return;
+      return await operation();
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? '';
-      if (attempt >= RENAME_ATTEMPTS || !TRANSIENT_RENAME_ERRORS.has(code)) throw error;
+      if (attempt >= RENAME_ATTEMPTS || !isTransientFsError(error)) throw error;
       await delay(20 * attempt);
     }
   }
@@ -41,7 +48,7 @@ export async function writeFileAtomic(path: string, contents: string): Promise<v
     } finally {
       await handle.close();
     }
-    await renameWithRetry(temp, path);
+    await retryTransient(() => rename(temp, path));
   } catch (error) {
     await rm(temp, { force: true });
     throw error;

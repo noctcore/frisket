@@ -1,4 +1,14 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  constants,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +22,9 @@ import {
   SETTINGS_FILE,
   SETTINGS_FORMAT,
   type SettingsFormat,
+  SettingsFileBlockedError,
+  type SettingsFs,
+  SETTINGS_MAX_BYTES,
   SettingsStore,
 } from './settings-store.ts';
 
@@ -34,13 +47,32 @@ afterEach(async () => {
 
 function store<S extends { readonly version: number } = Settings>(
   format: SettingsFormat<S> = SETTINGS_FORMAT as unknown as SettingsFormat<S>,
+  options: { fs?: SettingsFs; now?: () => Date } = {},
 ): SettingsStore<S> {
   return new SettingsStore<S>({
     path,
     format,
     log: (message) => logs.push(message),
-    now: () => CLOCK,
+    now: options.now ?? (() => CLOCK),
+    ...(options.fs === undefined ? {} : { fs: options.fs }),
   });
+}
+
+const errno = (code: string): Error => Object.assign(new Error(`${code}: busy`), { code });
+
+/** Real file operations, with a rename that fails while `failing` returns true. */
+function flakyFs(failing: () => string | null): SettingsFs & { renames: number } {
+  const fs = {
+    renames: 0,
+    rename: async (from: string, to: string) => {
+      fs.renames += 1;
+      const code = failing();
+      if (code !== null) throw errno(code);
+      await rename(from, to);
+    },
+    copyFileExclusive: (from: string, to: string) => copyFile(from, to, constants.COPYFILE_EXCL),
+  };
+  return fs;
 }
 
 async function loaded(): Promise<SettingsStore> {
@@ -150,6 +182,69 @@ describe('an unusable settings file', () => {
   });
 });
 
+describe('a bad file that cannot be moved aside', () => {
+  const BAD = '{ not json';
+
+  it.each(['EPERM', 'EACCES', 'EBUSY'])('retries a rename failing with %s', async (code) => {
+    await writeFile(path, BAD);
+    let failures = 2;
+    const fs = flakyFs(() => (failures-- > 0 ? code : null));
+    const settings = store(SETTINGS_FORMAT, { fs });
+    await settings.load();
+    expect(fs.renames).toBe(3);
+    expect(settings.recovery()?.backupPath).not.toBeNull();
+    expect(await files()).toEqual([`${SETTINGS_FILE}.not-json-2026-12-03T09-15-30-123Z.bak`]);
+  });
+
+  it('refuses every update while the bad file is still in place, leaving it untouched', async () => {
+    await writeFile(path, BAD);
+    const fs = flakyFs(() => 'EPERM');
+    const settings = store(SETTINGS_FORMAT, { fs });
+    await settings.load();
+    expect(settings.recovery()).toMatchObject({ reason: 'not-json', backupPath: null });
+    expect(settings.current()).toEqual(DEFAULT_SETTINGS);
+
+    await expect(settings.update({ theme: 'dark' })).rejects.toBeInstanceOf(
+      SettingsFileBlockedError,
+    );
+    expect(await readFile(path, 'utf8')).toBe(BAD);
+    expect(await files()).toEqual([SETTINGS_FILE]);
+  });
+
+  it('backs the file up and saves once the lock is gone', async () => {
+    await writeFile(path, BAD);
+    let locked = true;
+    const fs = flakyFs(() => (locked ? 'EBUSY' : null));
+    const settings = store(SETTINGS_FORMAT, { fs });
+    await settings.load();
+    await expect(settings.update({ theme: 'dark' })).rejects.toThrow(SettingsFileBlockedError);
+
+    locked = false;
+    await expect(settings.update({ theme: 'dark' })).resolves.toMatchObject({ theme: 'dark' });
+    const backup = `${SETTINGS_FILE}.not-json-2026-12-03T09-15-30-123Z.bak`;
+    expect(await readFile(join(dir, backup), 'utf8')).toBe(BAD);
+    expect(settings.recovery()?.backupPath).toBe(join(dir, backup));
+    expect(await readJson(SETTINGS_FILE)).toMatchObject({ theme: 'dark' });
+  });
+
+  it('does not retry an error that is not a lock', async () => {
+    await writeFile(path, BAD);
+    const fs = flakyFs(() => 'EXDEV');
+    await store(SETTINGS_FORMAT, { fs }).load();
+    expect(fs.renames).toBe(1);
+  });
+});
+
+describe('a settings file over the size cap', () => {
+  it('falls back to the defaults and is backed up', async () => {
+    await writeFile(path, ' '.repeat(SETTINGS_MAX_BYTES + 1));
+    const settings = await loaded();
+    expect(settings.recovery()).toMatchObject({ reason: 'unreadable' });
+    expect(settings.recovery()?.message).toMatch(/larger than/);
+    expect(settings.current()).toEqual(DEFAULT_SETTINGS);
+  });
+});
+
 describe('the shipped format', () => {
   it('reads a file that starts with a byte order mark', async () => {
     await writeFile(path, `\uFEFF${await readFile(FIXTURE_V1, 'utf8')}`);
@@ -207,7 +302,43 @@ describe('a version bump', () => {
     expect(settings.current()).not.toHaveProperty('theme');
     expect(settings.recovery()).toBeNull();
     expect(await readJson(SETTINGS_FILE)).toEqual(settings.current());
-    expect(await readFile(join(dir, `${SETTINGS_FILE}.v1.bak`), 'utf8')).toBe(original);
+    const backup = `${SETTINGS_FILE}.v1-2026-12-03T09-15-30-123Z.bak`;
+    expect(await readFile(join(dir, backup), 'utf8')).toBe(original);
+  });
+
+  it('keeps the backup of an earlier migration from the same version', async () => {
+    const original = await readFile(FIXTURE_V1, 'utf8');
+    for (const iso of ['2026-12-03T09:00:00.000Z', '2026-12-04T09:00:00.000Z']) {
+      await writeFile(path, original);
+      await store(format(renameTheme), { now: () => new Date(iso) }).load();
+    }
+    expect((await files()).filter((name) => name.includes('.v1-'))).toHaveLength(2);
+  });
+
+  it('does not write the new version when the backup copy fails', async () => {
+    const original = await readFile(FIXTURE_V1, 'utf8');
+    await writeFile(path, original);
+    const fs: SettingsFs = {
+      rename,
+      copyFileExclusive: () => Promise.reject(errno('ENOSPC')),
+    };
+    const settings = store(format(renameTheme), { fs });
+    await settings.load();
+    expect(settings.current()).toMatchObject({ version: 2, appearance: 'dark' });
+    expect(await readFile(path, 'utf8')).toBe(original);
+    expect(await files()).toEqual([SETTINGS_FILE]);
+  });
+
+  it.each([
+    ['null', null],
+    ['an array', []],
+    ['a string', 'v2'],
+  ])('falls back instead of crashing when a step returns %s', async (_label, value) => {
+    await writeFile(path, await readFile(FIXTURE_V1));
+    const settings = store(format({ 1: () => value as never }));
+    await settings.load();
+    expect(settings.recovery()).toMatchObject({ reason: 'migration-failed' });
+    expect(settings.recovery()?.message).toMatch(/did not return an object/);
   });
 
   it('falls back to the defaults when a step throws', async () => {

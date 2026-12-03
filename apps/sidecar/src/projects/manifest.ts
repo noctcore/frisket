@@ -1,4 +1,3 @@
-import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { type ManifestErrorCode, parseProjectManifest } from '@frisket/contracts';
@@ -8,6 +7,8 @@ import {
   type ProjectManifest,
   validateManifest,
 } from '@frisket/core';
+
+import { type BoundedRead, readBounded } from '../fs/bounded-read.ts';
 
 /**
  * Why a project folder's manifest could not be used. `missing`: no file or no folder.
@@ -33,36 +34,12 @@ export type ReadManifestResult =
  */
 export const MANIFEST_MAX_BYTES = 1024 * 1024;
 
-/** What a bounded read found: the text, or that the file is over the cap. */
-export type BoundedRead = { readonly text: string } | { readonly tooLarge: true };
+const BYTE_ORDER_MARK = '\uFEFF';
 
 export interface ReadManifestDeps {
   /** Reads at most `maxBytes` of a file as UTF-8. Injected so tests can raise any errno. */
   readonly readFile?: (path: string, maxBytes: number) => Promise<BoundedRead>;
 }
-
-/**
- * Read up to `maxBytes + 1` bytes and report a file over the cap without reading the rest, so
- * the limit holds even if the file grows between a size check and the read.
- */
-export async function readBounded(path: string, maxBytes: number): Promise<BoundedRead> {
-  const handle = await open(path, 'r');
-  try {
-    const buffer = Buffer.alloc(maxBytes + 1);
-    let filled = 0;
-    while (filled < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled);
-      if (bytesRead === 0) break;
-      filled += bytesRead;
-    }
-    if (filled > maxBytes) return { tooLarge: true };
-    return { text: buffer.subarray(0, filled).toString('utf8') };
-  } finally {
-    await handle.close();
-  }
-}
-
-const BYTE_ORDER_MARK = '\uFEFF';
 
 /**
  * A manifest already parsed from JSON: the contract checks the version and the shape, then the
