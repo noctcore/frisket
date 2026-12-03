@@ -47,31 +47,28 @@ provider uses its re-exports, so an SDK upgrade touches one file.
 
 **Enforced by:** `noctcore-architecture/no-restricted-imports-layered` (the package and sidecar ban
 sets in `eslint.config.js`), `frisket/desktop-import-allowlist` (a fail-closed allowlist for
-`apps/desktop/src`: desktop `src` is TypeScript only, so `.js`, `.mjs`, `.cjs`, and `.jsx` files
-are rejected outright while still matched by the rule globs as belt and braces; allowed packages
-come from `DESKTOP_ALLOWED_IMPORTS` in `eslint.config.js`, plus `DESKTOP_TEST_ALLOWED_IMPORTS` for
-`*.test.*` and `test-setup.ts`, checking static imports, re-exports, dynamic `import()` with
-non-static arguments rejected, TS `import = require`, `..` traversal segments in bare specifiers,
-relative escapes out of `apps/desktop/src`, and any global reference or `globalThis`/`window`/`self`
-access to `require`, `module`, `exports`, `__dirname`, `__filename`, `process`, or `createRequire`),
-`desktop-deps-allowlisted` in lint-meta (every dependency in `apps/desktop/package.json` under
-`dependencies`, `optionalDependencies`, or `peerDependencies` must be listed in
-`DESKTOP_ALLOWED_IMPORTS` on purpose), `noctcore-monorepo/no-deep-package-imports` and
-`no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
+`apps/desktop/src`: desktop `src` is `.ts`/`.tsx` only, so `.js`, `.mjs`, `.cjs`, `.jsx`, `.mts`,
+and `.cts` files are rejected outright while still matched by the rule globs as belt and braces;
+exact allowed packages come from `DESKTOP_ALLOWED_IMPORTS` in `eslint.config.js`, plus
+`DESKTOP_TEST_ALLOWED_IMPORTS` for `*.test.*` and `test-setup.ts`, checking static imports,
+re-exports, dynamic `import()` with non-static arguments rejected, `import.meta.glob` /
+`import.meta.globEager`, TS `import = require`, `..` traversal segments in bare specifiers,
+relative escapes out of `apps/desktop/src`, `no-eval` / `no-new-func`, any reference, call, or
+declaration named `require`, `module`, `exports`, `__dirname`, `__filename`, `process`,
+`createRequire`, `Buffer`, `global`, `setImmediate`, or `clearImmediate`, and static/computed
+access, destructuring, or aliasing of `globalThis`/`window`/`self` through TypeScript casts and
+non-null assertions), `desktop-deps-allowlisted` in lint-meta (every dependency in
+`apps/desktop/package.json` under `dependencies`, `optionalDependencies`, or `peerDependencies`
+must be listed in `DESKTOP_ALLOWED_IMPORTS` on purpose), `noctcore-monorepo/no-deep-package-imports`
+and `no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
 `workspace-deps-declared` lint-meta rule (every `@frisket/*` import is a declared `workspace:*`
 dependency). Apps are leaves: neither app imports the other, by name or by relative path, and the
 `apps-not-importable` rule fails if an app declares an entry point or anything depends on one. The
-`boundary-probe` rule lints a list of forbidden imports and patterns (desktop to sidecar, desktop to
-providers, core to `node:fs`, plain `.js`/`.mjs`/`.cjs`/`.jsx` files, test-only packages in plain
-`src` files, dynamic non-literal imports, aliased `require`, `globalThis['require']` and computed
-`globalThis[key]`, `process`, `createRequire`, bare specifier `..` traversal, and a fixture package
-that re-exports a banned Node builtin across `.ts`, `.tsx`, `.test.ts`, `.mts`, and `.cts`) through
-the real ESLint config and fails the gate if any of them passes, so a config edit cannot drop a
-boundary silently.
+`boundary-probe` rule lints a list of forbidden imports and patterns through the real ESLint config
+and fails the gate if any of them passes, so a config edit cannot drop a boundary silently.
 
-Known gaps not covered by `frisket/desktop-import-allowlist`: `import.meta.glob`,
-`new Worker(new URL(...))`, `new URL(...)` asset paths, CSS `@import`, and the `@tauri-apps/*`
-wildcard.
+Known gaps not covered by `frisket/desktop-import-allowlist`: `new Worker(new URL(...))`,
+`new URL(...)` asset paths, and CSS `@import`.
 
 ## Process model
 
