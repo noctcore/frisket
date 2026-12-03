@@ -222,13 +222,19 @@ interleave index writes.
 - **Create** makes a folder named after the project (lowercase ASCII, safe on every OS, `-2`,
   `-3` when taken) inside the configured projects folder, runs `git init` in it, writes the
   template into `app/`, creates the `.frisket/` folders and writes `project.json` last, so a folder
-  without a manifest is never listed. Any failure removes only what create made. The template step
-  is a `TemplateWriter` interface; until the templates package is bundled the sidecar ships with
-  one that knows no template, so create refuses every template id with `invalid-input`.
-- **git** runs without a shell (the folder is an argument, never parsed), with an environment
-  reduced to what git needs (no provider keys, no `GIT_DIR` or other `GIT_*` overrides),
-  `GIT_TERMINAL_PROMPT=0` and a 15 second timeout. A missing git is `git-missing`; create fails
-  rather than leaving a project without history.
+  without a manifest is never listed. Any failure removes only what create made: a folder it
+  created is removed whole, and a picked folder that already existed (and was empty) is emptied of
+  the entries create added and kept. The template step is a `TemplateWriter` (`find` a template by
+  id, then `write` it, which returns a result instead of throwing), the shape of the templates
+  package's `findTemplate` and `writeTemplate`. Until that package is bundled the sidecar ships
+  with a writer that knows no template, so create refuses every template id with `invalid-input`.
+  A failed write is a `template-failed` error; the writer's own message names paths, so it goes to
+  the log only.
+- **git** runs without a shell, in the new folder as its working directory (the path is never part
+  of a command line), with an environment reduced to what git needs (no provider keys, no
+  `GIT_DIR` or other `GIT_*` overrides), `GIT_TERMINAL_PROMPT=0` and a 15 second timeout. A test
+  watches the options handed to `child_process.execFile` and fails if `shell` is not off. A
+  missing git is `git-missing`; create fails rather than leaving a project without history.
 - **Remove forgets.** It drops the project from the recent list and records its id as forgotten so
   a scan does not bring it back; the folder is never touched. Moving a folder to the trash is a
   destructive act the person can do in their file manager, and forgetting is safe to undo by
@@ -244,23 +250,46 @@ and names changed by hand are refreshed. A missing, unreadable, oversized or mal
 rebuilt from that scan. A project that cannot be opened is listed as `unavailable` with a reason
 (`folder-missing`, `manifest-missing`, `manifest-unreadable`, `manifest-invalid`, `newer-version`,
 `id-mismatch`) instead of failing the list; opening it fails with `folder-missing` or
-`manifest-unusable`. The scan skips links and hidden folders and reads at most 500 folders.
+`manifest-unusable`. The scan skips links and hidden folders and reads at most 500 folders. A save
+keeps the 500 most recently opened projects and the last 1000 forgotten ids and refuses to write a
+file over the read cap, so the index never grows into one the next load would throw away (which
+would rebuild it and lose the forgotten ids).
 
 **Where a project may be created.** The webview never sends a path for the default location: the
-folder is always a new child of the projects folder, its real path checked to be inside it. A
-`picked` location carries an absolute path, and the sidecar resolves `..` and links (the real path
-of the nearest existing part) before checking it: never a filesystem root (`/`, `C:\`, a UNC share
-root), never the home folder, never the projects folder or a folder that contains it, and an
-existing folder must be empty. Paths compare case-insensitively on Windows and macOS.
+folder is always a new direct child of the projects folder. A `picked` location carries an
+absolute path, and the sidecar resolves `..` and links (the real path of the nearest existing
+part) before checking it. It refuses a filesystem root (`/`, `C:\`), the home folder, the projects
+folder or a folder that contains it, anything inside the projects folder other than a direct
+child, and anything at or inside a project the sidecar knows (the recents index plus the scan of
+the projects folder), so a project is never nested in another project's `app/` or `.frisket/`.
+An existing folder must be empty. `settings.update` refuses a projects folder at or inside a known
+project, and a default create checks the configured folder again (a hand edited settings file).
+Paths compare case-insensitively on Windows and macOS.
+
+**Network paths.** On Windows the sidecar refuses UNC and device paths (`\\server\share`,
+`\\?\...`) as a picked location and as the projects folder, before any disk access: resolving or
+reading one makes Windows connect to that server over SMB and offer the user's credentials (an
+NTLM hash) to whoever runs it. A recents entry on such a path is listed as unavailable without
+being touched. On macOS and Linux a Windows drive or UNC path is refused too, since it would
+otherwise resolve as a relative name inside the sidecar's working directory. A drive letter mapped
+to a share, or a share mounted under `/Volumes`, is a local path to the sidecar and is allowed: the
+OS connected it on the person's behalf.
 
 Residual risk, stated plainly: the sidecar cannot tell a folder the person picked in a dialog from
-a path the webview made up, because the webview sends both. Script running in the webview could
-therefore create a project (an empty folder filled with the template, `.frisket/` and a git
-repository) at any path that passes the checks above, such as a new folder inside Documents. It
-cannot overwrite or write into a non-empty folder, take over home, a root or the projects folder,
-or touch an existing project. The fix is a shell-side folder grant: a Rust command opens the native
-dialog and hands the chosen path to the sidecar over a shell-only method that the shell never
-relays from the webview. That is tracked as a follow-up and is needed by onboarding anyway.
+a path the webview made up, because the webview sends both, and it cannot tell a projects folder
+the person chose from one script set. Script running in a compromised webview could therefore:
+
+- create a new project (an empty or missing folder filled with the template, `.frisket/` and a git
+  repository) at any writable local path that passes the checks above, such as a new folder inside
+  Documents;
+- change the projects folder with `settings.update` to any local folder that is not inside a known
+  project, so later default creates land there.
+
+It cannot write into a non-empty folder, take over home, a root or the projects folder, create a
+project inside a known project, or reach a network path. The fix is a shell-side folder grant: a
+Rust command opens the native dialog and hands the chosen path to the sidecar over a shell-only
+method that the shell never relays from the webview, used for picked locations and for the
+projects folder. That is tracked as a follow-up and is needed by onboarding anyway.
 
 ## Settings
 
