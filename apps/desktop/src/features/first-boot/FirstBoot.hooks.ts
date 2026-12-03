@@ -62,15 +62,21 @@ export function useCopyCommand(): (command: string) => void {
   const toast = useToast();
   return useCallback(
     (command: string) => {
-      navigator.clipboard.writeText(command).then(
-        () => toast.show({ title: 'Command copied', tone: 'pass' }),
-        () =>
-          toast.show({
-            title: 'Could not copy',
-            description: 'Select the command and copy it by hand.',
-            tone: 'warn',
-          }),
-      );
+      const failed = () =>
+        toast.show({
+          title: 'Could not copy',
+          description: 'Select the command and copy it by hand.',
+          tone: 'warn',
+        });
+      // `clipboard` is missing outside a secure context; typed as always present, so check it.
+      const clipboard = navigator.clipboard as Clipboard | undefined;
+      if (clipboard === undefined) {
+        failed();
+        return;
+      }
+      clipboard
+        .writeText(command)
+        .then(() => toast.show({ title: 'Command copied', tone: 'pass' }), failed);
     },
     [toast],
   );
