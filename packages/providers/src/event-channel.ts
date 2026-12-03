@@ -1,13 +1,37 @@
+/** Thrown to an iterator whose consumer fell more than `maxBuffered` values behind. */
+export class EventChannelOverflowError extends Error {
+  readonly maxBuffered: number;
+
+  constructor(maxBuffered: number) {
+    super(`event consumer fell more than ${String(maxBuffered)} events behind`);
+    this.name = 'EventChannelOverflowError';
+    this.maxBuffered = maxBuffered;
+  }
+}
+
+export interface EventChannelOptions {
+  /** Values one iterator may hold before it fails. Default 10,000. */
+  readonly maxBuffered?: number;
+}
+
+const DEFAULT_MAX_BUFFERED = 10_000;
+
 /**
  * A small push-to-pull bridge: producers `push` values, any number of consumers either subscribe
  * with a listener or iterate with `for await`. Iterators only see values pushed after they start,
- * buffer while the consumer is busy, and finish when the channel closes.
+ * buffer up to `maxBuffered` values while the consumer is busy (then fail with
+ * {@link EventChannelOverflowError} rather than grow without bound), and finish when the channel
+ * closes. Concurrent `next()` calls are served in order.
  */
 export class EventChannel<T> {
   private readonly listeners = new Set<(value: T) => void>();
   private readonly closers = new Set<() => void>();
+  private readonly maxBuffered: number;
   private closed = false;
 
+  constructor(options: EventChannelOptions = {}) {
+    this.maxBuffered = options.maxBuffered ?? DEFAULT_MAX_BUFFERED;
+  }
   get isClosed(): boolean {
     return this.closed;
   }
@@ -34,37 +58,43 @@ export class EventChannel<T> {
 
   [Symbol.asyncIterator](): AsyncIterator<T> {
     const buffer: T[] = [];
-    let wake: (() => void) | null = null;
+    const waiters: ((result: IteratorResult<T>) => void)[] = [];
     let done = this.closed;
-    const notify = (): void => {
-      const resolve = wake;
-      wake = null;
-      resolve?.();
-    };
+    let overflow: EventChannelOverflowError | null = null;
     const unsubscribe = this.subscribe((value) => {
+      const waiter = waiters.shift();
+      if (waiter !== undefined) {
+        waiter({ done: false, value });
+        return;
+      }
+      if (buffer.length >= this.maxBuffered) {
+        overflow = new EventChannelOverflowError(this.maxBuffered);
+        unsubscribe();
+        return;
+      }
       buffer.push(value);
-      notify();
     });
-    const onClose = (): void => {
-      done = true;
-      notify();
-    };
-    this.closers.add(onClose);
     const finish = (): IteratorReturnResult<undefined> => {
       unsubscribe();
       this.closers.delete(onClose);
       return { done: true, value: undefined };
     };
+    const onClose = (): void => {
+      done = true;
+      for (const waiter of waiters.splice(0)) waiter(finish());
+    };
+    this.closers.add(onClose);
     return {
-      next: async (): Promise<IteratorResult<T>> => {
-        for (;;) {
-          const value = buffer.shift();
-          if (value !== undefined) return { done: false, value };
-          if (done) return finish();
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-          });
+      next: (): Promise<IteratorResult<T>> => {
+        if (buffer.length > 0) return Promise.resolve({ done: false, value: buffer.shift() as T });
+        if (overflow !== null) {
+          finish();
+          return Promise.reject(overflow);
         }
+        if (done) return Promise.resolve(finish());
+        return new Promise((resolve) => {
+          waiters.push(resolve);
+        });
       },
       return: () => Promise.resolve(finish()),
     };
