@@ -1,0 +1,120 @@
+import {
+  encodeLine,
+  PROTOCOL_VERSION,
+  RequestEnvelopeSchema,
+  type SessionEvent,
+  type SidecarOutbound,
+  type WireError,
+} from '@frisket/contracts';
+import { isProviderError, type ProviderRegistry, type ProviderSession } from '@frisket/providers';
+import { ZodError } from 'zod';
+
+import { createHandlers, dispatch } from './handlers.ts';
+import { SIDECAR_VERSION } from './version.ts';
+
+export interface SidecarIo {
+  /** Writes one already-encoded NDJSON line to the shell. */
+  readonly write: (line: string) => void;
+  /** Writes a human-readable log line. Never part of the protocol. */
+  readonly log: (message: string) => void;
+}
+
+export interface Sidecar {
+  /** Announce readiness. Call once, after stdin is being read. */
+  ready(): void;
+  /** Handle one inbound line. Never throws: every failure becomes an error envelope. */
+  handleLine(line: string): Promise<void>;
+  /** Close every open session. */
+  shutdown(): Promise<void>;
+}
+
+function wireErrorOf(error: unknown): WireError {
+  if (error instanceof ZodError) {
+    return {
+      code: 'invalid-params',
+      message: error.issues.map((issue) => issue.message).join('; '),
+    };
+  }
+  if (isProviderError(error)) {
+    return { code: 'provider-error', message: error.message, providerCode: error.code };
+  }
+  return {
+    code: 'internal-error',
+    message: error instanceof Error ? error.message : String(error),
+  };
+}
+
+/**
+ * The sidecar's protocol core, free of process globals so tests can drive it over fake stdio.
+ * It reads request envelopes, answers each with a response or error envelope carrying the same
+ * id, and forwards every session event as an event envelope.
+ */
+export function createSidecar(registry: ProviderRegistry, io: SidecarIo): Sidecar {
+  const send = (message: SidecarOutbound): void => {
+    io.write(encodeLine(message));
+  };
+  const sessions = new Map<string, ProviderSession>();
+  const handlers = createHandlers({
+    registry,
+    sessions,
+    onSessionEvent: (event: SessionEvent) => {
+      send({ v: PROTOCOL_VERSION, kind: 'event', event: { type: 'session.event', event } });
+    },
+  });
+
+  const fail = (id: string | null, error: WireError): void => {
+    send({ v: PROTOCOL_VERSION, kind: 'error', id, error });
+  };
+
+  return {
+    ready() {
+      send({
+        v: PROTOCOL_VERSION,
+        kind: 'event',
+        event: {
+          type: 'sidecar.ready',
+          protocolVersion: PROTOCOL_VERSION,
+          sidecarVersion: SIDECAR_VERSION,
+        },
+      });
+    },
+
+    async handleLine(line) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(line);
+      } catch {
+        fail(null, { code: 'parse-error', message: 'the line is not valid JSON' });
+        return;
+      }
+      const request = RequestEnvelopeSchema.safeParse(raw);
+      if (!request.success) {
+        const id = (raw as { id?: unknown } | null)?.id;
+        const method = (raw as { method?: unknown } | null)?.method;
+        const unknownMethod =
+          typeof method === 'string' &&
+          request.error.issues.some((issue) => issue.path[0] === 'method');
+        fail(typeof id === 'string' ? id : null, {
+          code: unknownMethod ? 'unknown-method' : 'invalid-request',
+          message: unknownMethod ? `unknown method "${method}"` : request.error.message,
+        });
+        return;
+      }
+      const { id, method, params } = request.data;
+      try {
+        const result = await dispatch(handlers, method, params);
+        send({ v: PROTOCOL_VERSION, kind: 'response', id, result });
+      } catch (error) {
+        const wire = wireErrorOf(error);
+        if (wire.code === 'internal-error') io.log(`sidecar: ${method} failed: ${wire.message}`);
+        fail(id, wire);
+      }
+    },
+
+    async shutdown() {
+      const open = [...sessions.values()];
+      sessions.clear();
+      await Promise.allSettled(open.map((session) => session.close()));
+    },
+  };
+}
