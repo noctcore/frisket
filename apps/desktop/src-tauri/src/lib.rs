@@ -24,7 +24,13 @@ pub fn run() {
         .init();
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+        // Links open only through `openExternal` (https, guarded). The plugin's default also opens
+        // any clicked `target="_blank"` link outside that guard, so that is switched off.
+        .plugin(
+            tauri_plugin_opener::Builder::default()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(|app| {
             let handle = app.handle().clone();
             let sink = Arc::new(move |event: SupervisorEvent| {
