@@ -1,4 +1,6 @@
 // @ts-check
+import path from 'node:path';
+
 import js from '@eslint/js';
 import architecture from '@noctcore/eslint-plugin-architecture';
 import asyncSafety from '@noctcore/eslint-plugin-async-safety';
@@ -12,6 +14,153 @@ import tseslint from 'typescript-eslint';
 
 const TS = ['**/*.{ts,tsx,mts}'];
 const JS = ['**/*.{js,mjs}'];
+
+/**
+ * Packages that `apps/desktop/src` may import. The desktop UI layer fails closed: any new UI
+ * dependency must be added here on purpose (one entry per package or scope). Keep this list in
+ * sync with runtime `dependencies` in `apps/desktop/package.json`.
+ */
+export const DESKTOP_ALLOWED_IMPORTS = [
+  '@frisket/contracts',
+  '@frisket/core',
+  '@frisket/tokens',
+  '@tauri-apps/*',
+  'react',
+  'react-dom',
+  'lucide-react',
+  '@fontsource-variable/geist',
+  '@fontsource-variable/geist-mono',
+];
+
+/** Extra packages allowed only in `apps/desktop/src` test files (`*.test.{ts,tsx}`). */
+export const DESKTOP_TEST_ALLOWED_IMPORTS = [
+  'vitest',
+  '@testing-library/react',
+  '@testing-library/user-event',
+  '@testing-library/dom',
+  'happy-dom',
+];
+
+/**
+ * Match a bare package specifier against an allowlist entry: exact package name (plus subpaths) or
+ * a scope wildcard like `@tauri-apps/*`.
+ *
+ * @param {string} specifier
+ * @param {readonly string[]} allowlist
+ */
+export function isDesktopImportAllowed(specifier, allowlist) {
+  return allowlist.some((entry) => {
+    if (entry.endsWith('/*')) {
+      const prefix = entry.slice(0, -1);
+      return specifier.startsWith(prefix) && specifier.length > prefix.length;
+    }
+    return specifier === entry || specifier.startsWith(`${entry}/`);
+  });
+}
+
+/** @param {string} specifier */
+function isRelativeSpecifier(specifier) {
+  return (
+    specifier === '.' ||
+    specifier === '..' ||
+    specifier.startsWith('./') ||
+    specifier.startsWith('../')
+  );
+}
+
+/** @param {import('estree').Node | null | undefined} node */
+function staticStringValue(node) {
+  if (!node) return null;
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0) {
+    return node.quasis[0]?.value.cooked ?? null;
+  }
+  return null;
+}
+
+/**
+ * Fail-closed import allowlist for `apps/desktop/src`. Covers static imports, re-exports, dynamic
+ * `import()` and TS `import = require(...)`. Relative imports must stay inside `apps/desktop/src`.
+ */
+const desktopImportAllowlistRule = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description: 'Allow only listed packages and intra-src relative imports in apps/desktop/src.',
+    },
+    schema: [
+      {
+        type: 'object',
+        additionalProperties: false,
+        required: ['allow'],
+        properties: {
+          allow: { type: 'array', items: { type: 'string' }, uniqueItems: true },
+        },
+      },
+    ],
+    messages: {
+      notAllowed:
+        '`{{source}}` is not in the desktop UI import allowlist (DESKTOP_ALLOWED_IMPORTS in eslint.config.js).',
+      escapesSrc:
+        'Relative import `{{source}}` escapes apps/desktop/src; import shared code through an allowlisted package.',
+    },
+  },
+  /** @param {import('eslint').Rule.RuleContext} context */
+  create(context) {
+    const option = /** @type {{ allow?: readonly string[] } | undefined} */ (context.options[0]);
+    const allow = option?.allow ?? [];
+    const desktopSrcRoot = path.resolve(context.cwd, 'apps', 'desktop', 'src');
+
+    /**
+     * @param {import('estree').Node} node
+     * @param {string} source
+     */
+    function check(node, source) {
+      if (isRelativeSpecifier(source)) {
+        const resolved = path.resolve(path.dirname(context.filename), source);
+        const rel = path.relative(desktopSrcRoot, resolved);
+        if (rel.startsWith('..') || path.isAbsolute(rel)) {
+          context.report({ node, messageId: 'escapesSrc', data: { source } });
+        }
+        return;
+      }
+      if (!isDesktopImportAllowed(source, allow)) {
+        context.report({ node, messageId: 'notAllowed', data: { source } });
+      }
+    }
+
+    return {
+      ImportDeclaration(node) {
+        const source = staticStringValue(node.source);
+        if (source !== null) check(node.source, source);
+      },
+      ExportNamedDeclaration(node) {
+        const source = staticStringValue(node.source);
+        if (source !== null && node.source) check(node.source, source);
+      },
+      ExportAllDeclaration(node) {
+        const source = staticStringValue(node.source);
+        if (source !== null) check(node.source, source);
+      },
+      ImportExpression(node) {
+        const source = staticStringValue(node.source);
+        if (source !== null) check(node.source, source);
+      },
+      TSImportEqualsDeclaration(/** @type {any} */ node) {
+        if (node.moduleReference?.type === 'TSExternalModuleReference') {
+          const source = staticStringValue(node.moduleReference.expression);
+          if (source !== null) check(node.moduleReference.expression, source);
+        }
+      },
+    };
+  },
+};
+
+const frisketPlugin = {
+  rules: {
+    'desktop-import-allowlist': desktopImportAllowlistRule,
+  },
+};
 
 /** Spread a noctcore preset onto the TypeScript files with the typescript-eslint parser. */
 const onTs = (/** @type {Record<string, unknown>} */ preset) => ({
@@ -44,12 +193,6 @@ const layers = {
       {
         modules: ['@frisket/desktop', '@frisket/desktop/*', '**/apps/**', '**/desktop/**'],
         message: 'Apps never import each other; shared code belongs in a package.',
-      },
-    ],
-    noProviders: [
-      {
-        modules: ['@frisket/providers', '@frisket/providers/*', '@anthropic-ai/*'],
-        message: 'The UI talks to providers only through the sidecar and the contracts.',
       },
     ],
     noUi: [
@@ -92,7 +235,6 @@ const layers = {
     { files: ['packages/providers/src/**'], bans: ['noUi'] },
     { files: ['apps/sidecar/**'], bans: ['noUi', 'noPackageSources', 'notDesktop'] },
     { files: ['apps/desktop/**'], bans: ['notSidecar'] },
-    { files: ['apps/desktop/src/**'], bans: ['noProviders', 'noIo', 'noPackageSources'] },
     { files: ['packages/providers/src/**', 'apps/**'], bans: ['noAgentSdk'] },
   ],
 };
@@ -158,6 +300,25 @@ export default tseslint.config(
         { scopes: ['@frisket'], allowedSubpaths: ['testing', 'tokens.css', 'tailwind.css'] },
       ],
       'noctcore-monorepo/no-unexported-subpath-import': ['error', { scopes: ['@frisket'] }],
+    },
+  },
+  // Fail-closed import allowlist for the desktop UI layer.
+  {
+    files: ['apps/desktop/src/**/*.{ts,tsx}'],
+    ignores: ['apps/desktop/src/**/*.test.{ts,tsx}'],
+    plugins: { frisket: frisketPlugin },
+    rules: {
+      'frisket/desktop-import-allowlist': ['error', { allow: DESKTOP_ALLOWED_IMPORTS }],
+    },
+  },
+  {
+    files: ['apps/desktop/src/**/*.test.{ts,tsx}'],
+    plugins: { frisket: frisketPlugin },
+    rules: {
+      'frisket/desktop-import-allowlist': [
+        'error',
+        { allow: [...DESKTOP_ALLOWED_IMPORTS, ...DESKTOP_TEST_ALLOWED_IMPORTS] },
+      ],
     },
   },
   // The sidecar's process entry owns its shutdown path, which ends with an explicit exit.
