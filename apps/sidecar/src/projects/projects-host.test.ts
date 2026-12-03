@@ -1,0 +1,537 @@
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, parse } from 'node:path';
+
+import { ProjectEntrySchema, ProjectManifestSchema } from '@frisket/contracts';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { ProjectOperationError } from './errors.ts';
+import { GitError, type GitRunner } from './git.ts';
+import { pathRulesFor } from './path-safety.ts';
+import { createProjectsHost, type ProjectsHost, type ProjectsSettings } from './projects-host.ts';
+import { createRecentsStore, RECENTS_FILE } from './recents.ts';
+import type { TemplateWriter } from './templates.ts';
+
+let base: string;
+let projectsFolder: string;
+let configDir: string;
+let home: string;
+let gitDirs: string[];
+let gitFailure: GitError | null;
+let templateFailure: Error | null;
+let settings: ProjectsSettings;
+let clock: number;
+
+const fakeGit: GitRunner = {
+  init: (dir) => {
+    gitDirs.push(dir);
+    return gitFailure === null ? Promise.resolve() : Promise.reject(gitFailure);
+  },
+};
+
+const fakeTemplates: TemplateWriter = {
+  has: (id) => id === 'landing',
+  write: async (_id, appDir) => {
+    await writeFile(join(appDir, 'index.html'), '<!doctype html>');
+    if (templateFailure !== null) throw templateFailure;
+  },
+};
+
+/** Directory links: junctions on Windows, where symlinks need admin rights. */
+const linkDir = (target: string, path: string): Promise<void> =>
+  symlink(target, path, process.platform === 'win32' ? 'junction' : 'dir');
+
+function host(overrides: { home?: string } = {}): ProjectsHost {
+  return createProjectsHost({
+    settings: () => settings,
+    recents: createRecentsStore(configDir),
+    templates: fakeTemplates,
+    git: fakeGit,
+    rules: pathRulesFor(process.platform),
+    home: overrides.home ?? home,
+    now: () => {
+      clock += 1000;
+      return new Date(clock);
+    },
+    newId: (() => {
+      let next = 0;
+      return () => `p${String((next += 1))}`;
+    })(),
+  });
+}
+
+/** The typed project error a call rejects with; fails the test if it resolves. */
+async function failure(promise: Promise<unknown>): Promise<ProjectOperationError> {
+  const error = await promise.then(
+    () => null,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(ProjectOperationError);
+  const typed = error as ProjectOperationError;
+  // Wire messages never carry a path.
+  expect(typed.message).not.toContain(base);
+  return typed;
+}
+
+beforeEach(async () => {
+  base = await realpath(await mkdtemp(join(tmpdir(), 'frisket-projects-')));
+  projectsFolder = join(base, 'Projects');
+  configDir = join(base, 'config');
+  home = join(base, 'home');
+  await mkdir(projectsFolder);
+  await mkdir(home);
+  gitDirs = [];
+  gitFailure = null;
+  templateFailure = null;
+  settings = { projectsFolder, defaultProviderId: 'claude' };
+  clock = Date.parse('2026-12-03T09:00:00.000Z');
+});
+
+afterEach(async () => {
+  await rm(base, { recursive: true, force: true });
+});
+
+describe('projects.create in the projects folder', () => {
+  it('writes the folder, the template, the data folders, git and the manifest', async () => {
+    const projects = host();
+    const { project, manifest } = await projects.create({
+      name: 'Ledgerly',
+      templateId: 'landing',
+    });
+    const root = join(projectsFolder, 'ledgerly');
+
+    expect(project).toMatchObject({
+      status: 'available',
+      id: 'p1',
+      name: 'Ledgerly',
+      rootPath: root,
+    });
+    expect(ProjectManifestSchema.parse(manifest)).toMatchObject({
+      id: 'p1',
+      templateId: 'landing',
+      providerId: 'claude',
+      stage: 'references',
+    });
+    const onDisk: unknown = JSON.parse(await readFile(join(root, 'project.json'), 'utf8'));
+    expect(onDisk).toEqual(manifest);
+    expect(await readFile(join(root, 'app', 'index.html'), 'utf8')).toBe('<!doctype html>');
+    expect((await readdir(join(root, '.frisket'))).sort()).toEqual([
+      'proposals',
+      'references',
+      'tokens',
+      'transcripts',
+    ]);
+    expect(gitDirs).toEqual([root]);
+    expect(await projects.list()).toEqual([project]);
+  });
+
+  it('picks the next free folder name for a second project with the same name', async () => {
+    const projects = host();
+    await projects.create({ name: 'Ledgerly', templateId: 'landing' });
+    const second = await projects.create({ name: 'Ledgerly', templateId: 'landing' });
+    expect(second.project.rootPath).toBe(join(projectsFolder, 'ledgerly-2'));
+  });
+
+  it('names the folder safely whatever the project name', async () => {
+    const { project } = await host().create({ name: '  ../Café: Q1/Q2  ', templateId: 'landing' });
+    expect(project.rootPath).toBe(join(projectsFolder, 'cafe-q1-q2'));
+    expect(project.name).toBe('../Café: Q1/Q2');
+  });
+
+  it('refuses when no projects folder is set', async () => {
+    settings = { ...settings, projectsFolder: null };
+    const error = await failure(host().create({ name: 'A', templateId: 'landing' }));
+    expect(error.code).toBe('projects-folder-unset');
+  });
+
+  it('refuses when the projects folder is gone', async () => {
+    await rm(projectsFolder, { recursive: true });
+    const error = await failure(host().create({ name: 'A', templateId: 'landing' }));
+    expect(error.code).toBe('projects-folder-missing');
+  });
+
+  it.each([
+    ['an unknown template', { name: 'A', templateId: 'nope' }],
+    ['a blank name', { name: '   ', templateId: 'landing' }],
+    ['a name with a control character', { name: 'A\u0007', templateId: 'landing' }],
+  ])('refuses %s and writes nothing', async (_label, input) => {
+    const error = await failure(host().create(input));
+    expect(error.code).toBe('invalid-input');
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+
+  it('removes the new folder when git is missing', async () => {
+    gitFailure = new GitError('git-missing', 'git is not installed or not on PATH');
+    const error = await failure(host().create({ name: 'A', templateId: 'landing' }));
+    expect(error.code).toBe('git-missing');
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+
+  it('removes the new folder when the template fails', async () => {
+    templateFailure = new Error(`disk full at ${base}`);
+    const error = await failure(host().create({ name: 'A', templateId: 'landing' }));
+    expect(error.code).toBe('template-failed');
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+
+  it('follows a projects folder that is itself a link', async () => {
+    const linked = join(base, 'linked-projects');
+    await linkDir(projectsFolder, linked);
+    settings = { ...settings, projectsFolder: linked };
+    const { project } = await host().create({ name: 'A', templateId: 'landing' });
+    expect(project.rootPath).toBe(join(projectsFolder, 'a'));
+  });
+});
+
+describe('projects.create in a picked folder', () => {
+  it('creates a missing folder anywhere outside the protected ones', async () => {
+    const picked = join(base, 'elsewhere', 'deep', 'brand');
+    const { project } = await host().create({
+      name: 'Brand',
+      templateId: 'landing',
+      location: { kind: 'picked', path: picked },
+    });
+    expect(project.rootPath).toBe(picked);
+    expect(await readFile(join(picked, 'project.json'), 'utf8')).toContain('"Brand"');
+  });
+
+  it('uses an existing empty folder', async () => {
+    const picked = join(base, 'empty');
+    await mkdir(picked);
+    const { project } = await host().create({
+      name: 'Brand',
+      templateId: 'landing',
+      location: { kind: 'picked', path: picked },
+    });
+    expect(project.rootPath).toBe(picked);
+  });
+
+  it('removes every created parent when create fails', async () => {
+    gitFailure = new GitError('git-failed', 'git init failed');
+    const error = await failure(
+      host().create({
+        name: 'Brand',
+        templateId: 'landing',
+        location: { kind: 'picked', path: join(base, 'new-parent', 'brand') },
+      }),
+    );
+    expect(error.code).toBe('git-failed');
+    expect(await readdir(base)).not.toContain('new-parent');
+  });
+
+  it('leaves an existing picked folder empty again when create fails', async () => {
+    const picked = join(base, 'empty');
+    await mkdir(picked);
+    templateFailure = new Error('boom');
+    await failure(
+      host().create({
+        name: 'Brand',
+        templateId: 'landing',
+        location: { kind: 'picked', path: picked },
+      }),
+    );
+    expect(await readdir(picked)).toEqual([]);
+  });
+
+  it('refuses a folder that is not empty, and a file', async () => {
+    const full = join(base, 'full');
+    await mkdir(full);
+    await writeFile(join(full, 'notes.txt'), 'keep me');
+    const file = join(base, 'file.txt');
+    await writeFile(file, 'x');
+    for (const path of [full, file]) {
+      const error = await failure(
+        host().create({ name: 'A', templateId: 'landing', location: { kind: 'picked', path } }),
+      );
+      expect(error.code).toBe('not-empty');
+    }
+    expect(await readFile(join(full, 'notes.txt'), 'utf8')).toBe('keep me');
+  });
+
+  it.each([
+    ['the projects folder', () => projectsFolder],
+    ['a parent of the projects folder', () => base],
+    ['the home folder', () => home],
+    ['a filesystem root', () => parse(base).root],
+    ['the projects folder through ..', () => join(projectsFolder, 'sub', '..')],
+    ['the home folder spelled with a trailing separator', () => `${home}/`],
+  ])('refuses %s', async (_label, path) => {
+    const error = await failure(
+      host().create({
+        name: 'A',
+        templateId: 'landing',
+        location: { kind: 'picked', path: path() },
+      }),
+    );
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses a link that points at a parent of the projects folder', async () => {
+    const link = join(home, 'innocent');
+    await linkDir(base, link);
+    const error = await failure(
+      host().create({ name: 'A', templateId: 'landing', location: { kind: 'picked', path: link } }),
+    );
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses a missing folder under a link that resolves to the home folder', async () => {
+    const link = join(base, 'to-home');
+    await linkDir(home, link);
+    const error = await failure(
+      host().create({
+        name: 'A',
+        templateId: 'landing',
+        location: { kind: 'picked', path: join(link, 'x', '..') },
+      }),
+    );
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('writes through a link into the real empty folder it points at', async () => {
+    const real = join(base, 'real-empty');
+    await mkdir(real);
+    const link = join(base, 'link-to-empty');
+    await linkDir(real, link);
+    const { project } = await host().create({
+      name: 'A',
+      templateId: 'landing',
+      location: { kind: 'picked', path: link },
+    });
+    expect(project.rootPath).toBe(real);
+  });
+
+  it('works with no projects folder set', async () => {
+    settings = { ...settings, projectsFolder: null };
+    const picked = join(base, 'brand');
+    const { project } = await host().create({
+      name: 'A',
+      templateId: 'landing',
+      location: { kind: 'picked', path: picked },
+    });
+    expect(project.rootPath).toBe(picked);
+  });
+});
+
+describe('projects.list', () => {
+  it('shows a project whose folder disappeared as unavailable instead of failing', async () => {
+    const projects = host();
+    const kept = await projects.create({ name: 'Kept', templateId: 'landing' });
+    const gone = await projects.create({ name: 'Gone', templateId: 'landing' });
+    await rm(gone.project.rootPath, { recursive: true });
+
+    const list = await projects.list();
+    expect(list.map((entry) => ProjectEntrySchema.parse(entry))).toEqual(list);
+    // Newest first: Gone was created after Kept.
+    expect(list).toEqual([
+      expect.objectContaining({
+        id: gone.project.id,
+        status: 'unavailable',
+        reason: 'folder-missing',
+        name: 'Gone',
+        rootPath: gone.project.rootPath,
+      }),
+      expect.objectContaining({ id: kept.project.id, status: 'available' }),
+    ]);
+  });
+
+  it.each([
+    ['manifest-missing', async (root: string) => rm(join(root, 'project.json'))],
+    ['manifest-invalid', async (root: string) => writeFile(join(root, 'project.json'), '{ nope')],
+    [
+      'newer-version',
+      async (root: string) => writeFile(join(root, 'project.json'), '{ "version": 99 }'),
+    ],
+    [
+      'id-mismatch',
+      async (root: string) => {
+        const raw = JSON.parse(await readFile(join(root, 'project.json'), 'utf8')) as object;
+        await writeFile(join(root, 'project.json'), JSON.stringify({ ...raw, id: 'other' }));
+      },
+    ],
+  ])('marks a project as unavailable with %s', async (reason, damage) => {
+    // A picked folder, so the scan of the projects folder does not see it again.
+    const projects = host();
+    const picked = join(base, 'picked');
+    const { project } = await projects.create({
+      name: 'A',
+      templateId: 'landing',
+      location: { kind: 'picked', path: picked },
+    });
+    await damage(project.rootPath);
+    expect(await projects.list()).toEqual([
+      expect.objectContaining({ id: project.id, status: 'unavailable', reason }),
+    ]);
+  });
+
+  it('rebuilds a missing or corrupt index from the manifests in the projects folder', async () => {
+    const { project } = await host().create({ name: 'A', templateId: 'landing' });
+    for (const damage of [
+      () => rm(join(configDir, RECENTS_FILE)),
+      () => writeFile(join(configDir, RECENTS_FILE), '{ "version": 1, "projects": "x" }'),
+      () => writeFile(join(configDir, RECENTS_FILE), 'garbage'),
+    ]) {
+      await damage();
+      const list = await host().list();
+      expect(list).toEqual([expect.objectContaining({ id: project.id, status: 'available' })]);
+      const rebuilt: unknown = JSON.parse(await readFile(join(configDir, RECENTS_FILE), 'utf8'));
+      expect(rebuilt).toMatchObject({ projects: [{ id: project.id, rootPath: project.rootPath }] });
+    }
+  });
+
+  it('adds a project folder copied into the projects folder', async () => {
+    const elsewhere = join(base, 'synced');
+    const { project } = await host().create({
+      name: 'Synced',
+      templateId: 'landing',
+      location: { kind: 'picked', path: elsewhere },
+    });
+    await rm(join(configDir, RECENTS_FILE));
+    await rename(elsewhere, join(projectsFolder, 'synced'));
+    expect(await host().list()).toEqual([
+      expect.objectContaining({ id: project.id, rootPath: join(projectsFolder, 'synced') }),
+    ]);
+  });
+
+  it('follows a project folder moved inside the projects folder', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'A', templateId: 'landing' });
+    const moved = join(projectsFolder, 'renamed-folder');
+    await rename(project.rootPath, moved);
+    expect(await projects.list()).toEqual([
+      expect.objectContaining({ id: project.id, status: 'available', rootPath: moved }),
+    ]);
+    expect((await projects.open(project.id)).project.rootPath).toBe(moved);
+  });
+
+  it('skips links and hidden folders in the projects folder', async () => {
+    const outside = join(base, 'outside');
+    await host().create({
+      name: 'Outside',
+      templateId: 'landing',
+      location: { kind: 'picked', path: outside },
+    });
+    await rm(join(configDir, RECENTS_FILE));
+    await linkDir(outside, join(projectsFolder, 'linked'));
+    await mkdir(join(projectsFolder, '.hidden'));
+    expect(await host().list()).toEqual([]);
+  });
+
+  it('is empty, not an error, with no projects folder and no index', async () => {
+    settings = { ...settings, projectsFolder: null };
+    expect(await host().list()).toEqual([]);
+  });
+
+  it('refreshes a name changed in project.json by hand', async () => {
+    const projects = host();
+    const { project, manifest } = await projects.create({ name: 'Old', templateId: 'landing' });
+    await writeFile(
+      join(project.rootPath, 'project.json'),
+      JSON.stringify({ ...manifest, name: 'New' }),
+    );
+    expect(await projects.list()).toEqual([expect.objectContaining({ name: 'New' })]);
+    const index: unknown = JSON.parse(await readFile(join(configDir, RECENTS_FILE), 'utf8'));
+    expect(index).toMatchObject({ projects: [{ name: 'New' }] });
+  });
+});
+
+describe('projects.open', () => {
+  it('returns the manifest and moves the project to the top of the list', async () => {
+    const projects = host();
+    const first = await projects.create({ name: 'First', templateId: 'landing' });
+    await projects.create({ name: 'Second', templateId: 'landing' });
+    const opened = await projects.open(first.project.id);
+    expect(opened.manifest).toEqual(first.manifest);
+    expect(opened.project.lastOpenedAt > first.project.lastOpenedAt).toBe(true);
+    expect((await projects.list()).map((entry) => entry.name)).toEqual(['First', 'Second']);
+  });
+
+  it('fails with unknown-project for an id it never saw', async () => {
+    expect((await failure(host().open('nope'))).code).toBe('unknown-project');
+  });
+
+  it('fails with folder-missing when the folder is gone', async () => {
+    const projects = host();
+    const { project } = await projects.create({
+      name: 'A',
+      templateId: 'landing',
+      location: { kind: 'picked', path: join(base, 'a') },
+    });
+    await rm(project.rootPath, { recursive: true });
+    expect((await failure(projects.open(project.id))).code).toBe('folder-missing');
+  });
+
+  it('fails with manifest-unusable when project.json is damaged', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'A', templateId: 'landing' });
+    await writeFile(join(project.rootPath, 'project.json'), '[]');
+    expect((await failure(projects.open(project.id))).code).toBe('manifest-unusable');
+  });
+});
+
+describe('projects.rename', () => {
+  it('renames the manifest and the index but not the folder', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'Old', templateId: 'landing' });
+    const renamed = await projects.rename(project.id, '  New name  ');
+    expect(renamed.manifest.name).toBe('New name');
+    expect(renamed.project.rootPath).toBe(project.rootPath);
+    const onDisk: unknown = JSON.parse(
+      await readFile(join(project.rootPath, 'project.json'), 'utf8'),
+    );
+    expect(onDisk).toMatchObject({ name: 'New name' });
+    expect(await projects.list()).toEqual([expect.objectContaining({ name: 'New name' })]);
+  });
+
+  it('refuses a blank name and leaves the manifest alone', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'Old', templateId: 'landing' });
+    expect((await failure(projects.rename(project.id, ' '))).code).toBe('invalid-input');
+    const onDisk: unknown = JSON.parse(
+      await readFile(join(project.rootPath, 'project.json'), 'utf8'),
+    );
+    expect(onDisk).toMatchObject({ name: 'Old' });
+  });
+
+  it('refuses a project whose folder is gone', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'Old', templateId: 'landing' });
+    await rm(project.rootPath, { recursive: true });
+    expect((await failure(projects.rename(project.id, 'New'))).code).toBe('folder-missing');
+    expect(await readdir(dirname(project.rootPath))).toEqual([]);
+  });
+});
+
+describe('projects.remove', () => {
+  it('forgets the project, keeps its folder, and a scan does not bring it back', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'A', templateId: 'landing' });
+    await projects.remove(project.id);
+    expect(await projects.list()).toEqual([]);
+    expect(await readFile(join(project.rootPath, 'project.json'), 'utf8')).toContain('"A"');
+    expect(await host().list()).toEqual([]);
+    expect((await failure(projects.open(project.id))).code).toBe('unknown-project');
+  });
+
+  it('forgets a project whose folder is gone', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'A', templateId: 'landing' });
+    await rm(project.rootPath, { recursive: true });
+    await projects.remove(project.id);
+    expect(await projects.list()).toEqual([]);
+  });
+
+  it('fails with unknown-project for an id it never saw', async () => {
+    expect((await failure(host().remove('nope'))).code).toBe('unknown-project');
+  });
+});

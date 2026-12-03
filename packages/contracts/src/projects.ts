@@ -1,0 +1,125 @@
+import { z } from 'zod';
+
+import { AbsolutePathSchema } from './paths.ts';
+import {
+  ProjectIdSchema,
+  ProjectManifestSchema,
+  ProjectStageSchema,
+  TemplateIdSchema,
+} from './project-manifest.ts';
+
+/**
+ * Why a project method failed, carried as `projectCode` on a `project-error` wire error so the UI
+ * can explain it and offer the right next step.
+ */
+export const ProjectErrorCodeSchema = z.enum([
+  /** No projects folder is configured yet (onboarding has not picked one). */
+  'projects-folder-unset',
+  /** The configured projects folder does not exist or is not a folder. */
+  'projects-folder-missing',
+  /** A default location resolved outside the projects folder (a symlink or `..` escape). */
+  'outside-projects-folder',
+  /** A picked location that is never allowed: a filesystem root, home, or the projects folder or a parent of it. */
+  'unsafe-location',
+  /** The target folder exists and is not empty, or is not a folder. */
+  'not-empty',
+  /** The name or template id is not valid. */
+  'invalid-input',
+  /** No project with this id is known. */
+  'unknown-project',
+  /** The project's folder is gone or was moved. */
+  'folder-missing',
+  /** The folder is there but its project.json cannot be used. */
+  'manifest-unusable',
+  /** git is not installed or not on PATH. */
+  'git-missing',
+  /** git ran and failed, or timed out. */
+  'git-failed',
+  /** The template could not be written into the project. */
+  'template-failed',
+]);
+export type ProjectErrorCode = z.infer<typeof ProjectErrorCodeSchema>;
+
+/** Why a known project cannot be opened right now; the list shows it as unavailable. */
+export const ProjectUnavailableReasonSchema = z.enum([
+  'folder-missing',
+  'manifest-missing',
+  'manifest-unreadable',
+  'manifest-invalid',
+  'newer-version',
+  'id-mismatch',
+]);
+export type ProjectUnavailableReason = z.infer<typeof ProjectUnavailableReasonSchema>;
+
+/** A project that can be opened. */
+export const ProjectSummarySchema = z.strictObject({
+  status: z.literal('available'),
+  id: ProjectIdSchema,
+  name: z.string().min(1),
+  rootPath: AbsolutePathSchema,
+  stage: ProjectStageSchema,
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  /** When this machine last opened or created it. */
+  lastOpenedAt: z.iso.datetime(),
+});
+export type ProjectSummary = z.infer<typeof ProjectSummarySchema>;
+
+/** A project the recent list remembers but cannot open: shown, never dropped silently. */
+export const UnavailableProjectSchema = z.strictObject({
+  status: z.literal('unavailable'),
+  id: ProjectIdSchema,
+  /** The last name seen, so the person recognises it. */
+  name: z.string().min(1),
+  rootPath: AbsolutePathSchema,
+  lastOpenedAt: z.iso.datetime(),
+  reason: ProjectUnavailableReasonSchema,
+  message: z.string(),
+});
+export type UnavailableProject = z.infer<typeof UnavailableProjectSchema>;
+
+export const ProjectEntrySchema = z.discriminatedUnion('status', [
+  ProjectSummarySchema,
+  UnavailableProjectSchema,
+]);
+export type ProjectEntry = z.infer<typeof ProjectEntrySchema>;
+
+/**
+ * Where `projects.create` puts the folder. `default`: a new folder named after the project inside
+ * the configured projects folder. `picked`: a folder the person chose; the sidecar still refuses a
+ * filesystem root, home, the projects folder or its parents, and any folder that is not empty.
+ */
+export const ProjectLocationSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('default') }),
+  z.strictObject({ kind: z.literal('picked'), path: AbsolutePathSchema }),
+]);
+export type ProjectLocation = z.infer<typeof ProjectLocationSchema>;
+
+export const ProjectsCreateParamsSchema = z.strictObject({
+  name: z.string().min(1).max(200),
+  templateId: TemplateIdSchema,
+  location: ProjectLocationSchema.optional(),
+});
+export const ProjectsCreateResultSchema = z.object({
+  project: ProjectSummarySchema,
+  manifest: ProjectManifestSchema,
+});
+
+export const ProjectsListParamsSchema = z.strictObject({});
+export const ProjectsListResultSchema = z.object({ projects: z.array(ProjectEntrySchema) });
+
+export const ProjectRefParamsSchema = z.strictObject({ projectId: ProjectIdSchema });
+
+export const ProjectsOpenResultSchema = z.object({
+  project: ProjectSummarySchema,
+  manifest: ProjectManifestSchema,
+});
+
+export const ProjectsRenameParamsSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  name: z.string().min(1).max(200),
+});
+export const ProjectsRenameResultSchema = ProjectsOpenResultSchema;
+
+/** `projects.remove` forgets the project: it leaves the recent list and its folder is untouched. */
+export const ProjectsRemoveResultSchema = z.object({});

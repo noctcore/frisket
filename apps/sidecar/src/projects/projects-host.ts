@@ -1,0 +1,540 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import type {
+  ProjectEntry,
+  ProjectLocation,
+  ProjectSummary,
+  ProjectUnavailableReason,
+} from '@frisket/contracts';
+import {
+  createProjectManifest,
+  PROJECT_LAYOUT,
+  type ProjectManifest,
+  renameProject,
+} from '@frisket/core';
+
+import { writeFileAtomic } from '../fs/atomic-write.ts';
+import { ProjectOperationError } from './errors.ts';
+import { GitError, type GitRunner } from './git.ts';
+import { manifestPath, type ReadManifestResult, readProjectManifest } from './manifest.ts';
+import {
+  checkPickedLocation,
+  folderNameFor,
+  isSameOrInside,
+  isSamePath,
+  type PathRules,
+} from './path-safety.ts';
+import {
+  emptyRecents,
+  FORGOTTEN_MAX,
+  type RecentEntry,
+  type RecentsFile,
+  type RecentsStore,
+} from './recents.ts';
+import type { TemplateWriter } from './templates.ts';
+
+/** The settings the projects host reads on every call, so a changed projects folder applies at once. */
+export interface ProjectsSettings {
+  readonly projectsFolder: string | null;
+  readonly defaultProviderId: string;
+}
+
+export interface ProjectsHostDeps {
+  readonly settings: () => ProjectsSettings;
+  readonly recents: RecentsStore;
+  readonly templates: TemplateWriter;
+  readonly git: GitRunner;
+  readonly rules: PathRules;
+  readonly home: string;
+  readonly now: () => Date;
+  readonly newId?: () => string;
+  readonly log?: (message: string) => void;
+}
+
+export interface CreateProjectInput {
+  readonly name: string;
+  readonly templateId: string;
+  readonly location?: ProjectLocation | undefined;
+}
+
+export interface OpenedProject {
+  readonly project: ProjectSummary;
+  readonly manifest: ProjectManifest;
+}
+
+export interface ProjectsHost {
+  create(input: CreateProjectInput): Promise<OpenedProject>;
+  list(): Promise<ProjectEntry[]>;
+  open(projectId: string): Promise<OpenedProject>;
+  rename(projectId: string, name: string): Promise<OpenedProject>;
+  remove(projectId: string): Promise<void>;
+}
+
+/** The most folders a scan of the projects folder reads, so a huge folder cannot stall the list. */
+export const SCAN_MAX_FOLDERS = 500;
+/** How many `name-2`, `name-3` folder names create tries before giving up. */
+const FOLDER_SUFFIX_MAX = 100;
+
+const UNAVAILABLE_MESSAGES: Record<ProjectUnavailableReason, string> = {
+  'folder-missing': 'The project folder is gone or was moved.',
+  'manifest-missing': 'The folder has no project.json.',
+  'manifest-unreadable': 'project.json cannot be read.',
+  'manifest-invalid': 'project.json is damaged.',
+  'newer-version': 'A newer version of Frisket made this project.',
+  'id-mismatch': 'The folder now holds a different project.',
+};
+
+const errnoOf = (error: unknown): string | undefined =>
+  (error as NodeJS.ErrnoException | null)?.code;
+
+const isMissing = (error: unknown): boolean => {
+  const errno = errnoOf(error);
+  return errno === 'ENOENT' || errno === 'ENOTDIR';
+};
+
+/** A folder created for a new project, and what to remove if the rest of create fails. */
+interface ClaimedFolder {
+  readonly root: string;
+  /** The first folder create made, removed whole on failure; null when the folder was there. */
+  readonly created: string | null;
+}
+
+/** What a recents entry points at right now. */
+interface Described {
+  entry: RecentEntry;
+  manifest: ProjectManifest | null;
+  reason: ProjectUnavailableReason | null;
+}
+
+function unavailableReason(
+  read: Exclude<ReadManifestResult, { ok: true }>,
+): ProjectUnavailableReason {
+  switch (read.code) {
+    case 'missing':
+      return 'manifest-missing';
+    case 'unreadable':
+    case 'too-large':
+      return 'manifest-unreadable';
+    case 'newer-version':
+      return 'newer-version';
+    default:
+      return 'manifest-invalid';
+  }
+}
+
+function summaryOf(
+  manifest: ProjectManifest,
+  rootPath: string,
+  lastOpenedAt: string,
+): ProjectSummary {
+  return {
+    status: 'available',
+    id: manifest.id,
+    name: manifest.name,
+    rootPath,
+    stage: manifest.stage,
+    createdAt: manifest.createdAt,
+    updatedAt: manifest.updatedAt,
+    lastOpenedAt,
+  };
+}
+
+const manifestJson = (manifest: ProjectManifest): string =>
+  `${JSON.stringify(manifest, null, 2)}\n`;
+
+/**
+ * Projects on disk: creating a folder from a template, the recent list, opening, renaming and
+ * forgetting. The recents index is a cache of what this machine knows; every call checks it
+ * against the manifests on disk and the projects folder, and rewrites it when it drifted.
+ * Calls run one at a time, so two windows cannot interleave index writes.
+ */
+export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
+  const { rules } = deps;
+  const newId = deps.newId ?? randomUUID;
+  const log = deps.log ?? (() => undefined);
+  const nowIso = (): string => deps.now().toISOString();
+
+  let queue: Promise<unknown> = Promise.resolve();
+  const exclusive = <T>(operation: () => Promise<T>): Promise<T> => {
+    const run = queue.then(operation, operation);
+    queue = run.catch(() => undefined);
+    return run;
+  };
+
+  /** The real path of the configured projects folder, or a typed error. */
+  async function projectsFolderReal(): Promise<string> {
+    const folder = deps.settings().projectsFolder;
+    if (folder === null) {
+      throw new ProjectOperationError(
+        'projects-folder-unset',
+        'Choose a projects folder before creating a project.',
+      );
+    }
+    try {
+      const real = await realpath(folder);
+      if ((await stat(real)).isDirectory()) return real;
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    throw new ProjectOperationError(
+      'projects-folder-missing',
+      'The projects folder does not exist. Choose it again in settings.',
+    );
+  }
+
+  /** The projects folder's real path, or null when none is set or it is gone. */
+  async function projectsFolderIfPresent(): Promise<string | null> {
+    try {
+      return await projectsFolderReal();
+    } catch (error) {
+      if (error instanceof ProjectOperationError) return null;
+      throw error;
+    }
+  }
+
+  async function claimDefaultFolder(name: string): Promise<ClaimedFolder> {
+    const folder = await projectsFolderReal();
+    const base = folderNameFor(name);
+    for (let attempt = 1; attempt <= FOLDER_SUFFIX_MAX; attempt += 1) {
+      const candidate = join(folder, attempt === 1 ? base : `${base}-${String(attempt)}`);
+      try {
+        await mkdir(candidate);
+      } catch (error) {
+        if (errnoOf(error) === 'EEXIST') continue;
+        throw error;
+      }
+      const real = await realpath(candidate);
+      if (isSamePath(rules, real, folder) || !isSameOrInside(rules, real, folder)) {
+        await rm(candidate, { recursive: true, force: true });
+        throw new ProjectOperationError(
+          'outside-projects-folder',
+          'The new folder resolved outside the projects folder.',
+        );
+      }
+      return { root: real, created: real };
+    }
+    throw new ProjectOperationError('not-empty', 'Every folder name for this project is taken.');
+  }
+
+  /**
+   * The real path a picked location points at: `..` is resolved by `resolve`, symlinks by
+   * `realpath` on the nearest part that exists, so the safety check sees where files would land.
+   */
+  async function realTarget(picked: string): Promise<{ real: string; exists: boolean }> {
+    const resolved = rules.path.resolve(picked);
+    const rest: string[] = [];
+    let current = resolved;
+    for (;;) {
+      try {
+        const real = await realpath(current);
+        return { real: rules.path.join(real, ...rest.reverse()), exists: rest.length === 0 };
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+        const parent = rules.path.dirname(current);
+        if (parent === current) throw error;
+        rest.push(rules.path.basename(current));
+        current = parent;
+      }
+    }
+  }
+
+  async function claimPickedFolder(picked: string): Promise<ClaimedFolder> {
+    const { real, exists } = await realTarget(picked);
+    const home = await realpath(deps.home).catch(() => deps.home);
+    const problem = checkPickedLocation(rules, {
+      target: real,
+      home,
+      projectsFolder: await projectsFolderIfPresent(),
+    });
+    if (problem !== null) {
+      throw new ProjectOperationError(
+        problem,
+        'A project cannot take over a drive, the home folder or the projects folder.',
+      );
+    }
+    if (exists) {
+      const info = await lstat(real);
+      if (!info.isDirectory() || (await readdir(real)).length > 0) {
+        throw new ProjectOperationError('not-empty', 'Pick an empty folder for the new project.');
+      }
+      return { root: real, created: null };
+    }
+    const created = await mkdir(real, { recursive: true });
+    return { root: real, created: created ?? real };
+  }
+
+  /** Undo a failed create: only what create made, never a file that was there before. */
+  async function release(claimed: ClaimedFolder): Promise<void> {
+    if (claimed.created !== null) {
+      await rm(claimed.created, { recursive: true, force: true });
+      return;
+    }
+    const made = [
+      '.git',
+      PROJECT_LAYOUT.app[0],
+      PROJECT_LAYOUT.data[0],
+      PROJECT_LAYOUT.manifest[0],
+    ];
+    await Promise.all(
+      made.map((entry) => rm(join(claimed.root, entry), { recursive: true, force: true })),
+    );
+  }
+
+  async function fill(root: string, manifest: ProjectManifest): Promise<void> {
+    await deps.git.init(root);
+    const appDir = join(root, ...PROJECT_LAYOUT.app);
+    await mkdir(appDir);
+    try {
+      await deps.templates.write(manifest.templateId, appDir);
+    } catch (error) {
+      log(`projects: template ${manifest.templateId} failed: ${String(error)}`);
+      throw new ProjectOperationError('template-failed', 'The template could not be written.');
+    }
+    for (const segments of [
+      PROJECT_LAYOUT.references,
+      PROJECT_LAYOUT.tokens,
+      PROJECT_LAYOUT.transcripts,
+      PROJECT_LAYOUT.proposals,
+    ]) {
+      await mkdir(join(root, ...segments), { recursive: true });
+    }
+    // The manifest goes last: a folder without one is never listed as a project.
+    await writeFileAtomic(manifestPath(root), manifestJson(manifest));
+  }
+
+  async function describe(entry: RecentEntry): Promise<Described> {
+    const read = await readProjectManifest(entry.rootPath);
+    if (read.ok) {
+      if (read.manifest.id === entry.id) return { entry, manifest: read.manifest, reason: null };
+      return { entry, manifest: null, reason: 'id-mismatch' };
+    }
+    let reason = unavailableReason(read);
+    if (read.code === 'missing') {
+      const isFolder = await stat(entry.rootPath).then(
+        (info) => info.isDirectory(),
+        () => false,
+      );
+      if (!isFolder) reason = 'folder-missing';
+    }
+    return { entry, manifest: null, reason };
+  }
+
+  /** Every project folder directly inside the projects folder with a usable manifest. */
+  async function scan(): Promise<{ root: string; manifest: ProjectManifest }[]> {
+    const folder = await projectsFolderIfPresent();
+    if (folder === null) return [];
+    let names: string[];
+    try {
+      names = (await readdir(folder, { withFileTypes: true }))
+        // Symlinked folders are skipped: a scan never follows a link out of the projects folder.
+        .filter((dirent) => dirent.isDirectory() && !dirent.name.startsWith('.'))
+        .map((dirent) => dirent.name)
+        .sort()
+        .slice(0, SCAN_MAX_FOLDERS);
+    } catch (error) {
+      log(`projects: cannot scan the projects folder (${errnoOf(error) ?? 'unknown'})`);
+      return [];
+    }
+    const found = await Promise.all(
+      names.map(async (name) => {
+        const root = join(folder, name);
+        const read = await readProjectManifest(root);
+        return read.ok ? { root, manifest: read.manifest } : null;
+      }),
+    );
+    return found.filter((item) => item !== null);
+  }
+
+  /**
+   * The index checked against the disk: each entry described, projects found in the projects
+   * folder added (unless the person removed them), a moved folder followed when the scan finds
+   * its id at a new path, and names refreshed from the manifests. Saves when anything changed.
+   */
+  async function reconcile(): Promise<{ recents: RecentsFile; described: Map<string, Described> }> {
+    const loaded = await deps.recents.load();
+    const recents = loaded.ok ? loaded.recents : emptyRecents();
+    let dirty = !loaded.ok;
+    if (!loaded.ok) log(`projects: rebuilding the recents index (${loaded.reason})`);
+
+    const described = new Map<string, Described>();
+    for (const entry of recents.projects) {
+      if (!described.has(entry.id)) described.set(entry.id, await describe(entry));
+      else dirty = true;
+    }
+    const forgotten = new Set(recents.forgotten);
+    for (const found of await scan()) {
+      const known = described.get(found.manifest.id);
+      if (known === undefined) {
+        if (forgotten.has(found.manifest.id)) continue;
+        described.set(found.manifest.id, {
+          entry: {
+            id: found.manifest.id,
+            rootPath: found.root,
+            name: found.manifest.name,
+            lastOpenedAt: found.manifest.updatedAt,
+          },
+          manifest: found.manifest,
+          reason: null,
+        });
+        dirty = true;
+      } else if (known.manifest === null) {
+        known.entry = { ...known.entry, rootPath: found.root };
+        known.manifest = found.manifest;
+        known.reason = null;
+        dirty = true;
+      }
+    }
+    for (const item of described.values()) {
+      if (item.manifest !== null && item.manifest.name !== item.entry.name) {
+        item.entry = { ...item.entry, name: item.manifest.name };
+        dirty = true;
+      }
+    }
+    const next: RecentsFile = {
+      ...recents,
+      projects: [...described.values()].map((item) => item.entry),
+    };
+    if (dirty) await deps.recents.save(next);
+    return { recents: next, described };
+  }
+
+  /** A project that can be opened right now, or the typed reason it cannot. */
+  async function resolve(
+    projectId: string,
+  ): Promise<{ recents: RecentsFile; item: Described & { manifest: ProjectManifest } }> {
+    const { recents, described } = await reconcile();
+    const item = described.get(projectId);
+    if (item === undefined) {
+      throw new ProjectOperationError('unknown-project', 'No project with this id is known.');
+    }
+    if (item.manifest === null) {
+      const reason = item.reason ?? 'manifest-invalid';
+      throw new ProjectOperationError(
+        reason === 'folder-missing' ? 'folder-missing' : 'manifest-unusable',
+        UNAVAILABLE_MESSAGES[reason],
+      );
+    }
+    return { recents, item: { ...item, manifest: item.manifest } };
+  }
+
+  const withEntry = (recents: RecentsFile, entry: RecentEntry): RecentsFile => ({
+    ...recents,
+    projects: [entry, ...recents.projects.filter((other) => other.id !== entry.id)],
+  });
+
+  return {
+    create(input) {
+      return exclusive(async () => {
+        if (!deps.templates.has(input.templateId)) {
+          throw new ProjectOperationError(
+            'invalid-input',
+            `There is no template "${input.templateId}".`,
+          );
+        }
+        const now = nowIso();
+        const built = createProjectManifest({
+          id: newId(),
+          name: input.name,
+          providerId: deps.settings().defaultProviderId,
+          templateId: input.templateId,
+          now,
+        });
+        if (!built.ok) throw new ProjectOperationError('invalid-input', built.error.message);
+        const { manifest } = built;
+
+        const location = input.location ?? { kind: 'default' };
+        const claimed =
+          location.kind === 'default'
+            ? await claimDefaultFolder(manifest.name)
+            : await claimPickedFolder(location.path);
+        try {
+          await fill(claimed.root, manifest);
+        } catch (error) {
+          await release(claimed);
+          if (error instanceof GitError) throw new ProjectOperationError(error.code, error.message);
+          throw error;
+        }
+
+        const { recents } = await reconcile();
+        await deps.recents.save(
+          withEntry(recents, {
+            id: manifest.id,
+            rootPath: claimed.root,
+            name: manifest.name,
+            lastOpenedAt: now,
+          }),
+        );
+        return { project: summaryOf(manifest, claimed.root, now), manifest };
+      });
+    },
+
+    list() {
+      return exclusive(async () => {
+        const { described } = await reconcile();
+        return [...described.values()]
+          .sort((a, b) => b.entry.lastOpenedAt.localeCompare(a.entry.lastOpenedAt))
+          .map(({ entry, manifest, reason }): ProjectEntry =>
+            manifest === null
+              ? {
+                  status: 'unavailable',
+                  id: entry.id,
+                  name: entry.name,
+                  rootPath: entry.rootPath,
+                  lastOpenedAt: entry.lastOpenedAt,
+                  reason: reason ?? 'manifest-invalid',
+                  message: UNAVAILABLE_MESSAGES[reason ?? 'manifest-invalid'],
+                }
+              : summaryOf(manifest, entry.rootPath, entry.lastOpenedAt),
+          );
+      });
+    },
+
+    open(projectId) {
+      return exclusive(async () => {
+        const { recents, item } = await resolve(projectId);
+        const now = nowIso();
+        await deps.recents.save(withEntry(recents, { ...item.entry, lastOpenedAt: now }));
+        return {
+          project: summaryOf(item.manifest, item.entry.rootPath, now),
+          manifest: item.manifest,
+        };
+      });
+    },
+
+    rename(projectId, name) {
+      return exclusive(async () => {
+        const { recents, item } = await resolve(projectId);
+        const renamed = renameProject(item.manifest, name, nowIso());
+        if (!renamed.ok) throw new ProjectOperationError('invalid-input', renamed.error.message);
+        await writeFileAtomic(manifestPath(item.entry.rootPath), manifestJson(renamed.manifest));
+        const entry = { ...item.entry, name: renamed.manifest.name };
+        await deps.recents.save({
+          ...recents,
+          projects: recents.projects.map((other) => (other.id === projectId ? entry : other)),
+        });
+        return {
+          project: summaryOf(renamed.manifest, entry.rootPath, entry.lastOpenedAt),
+          manifest: renamed.manifest,
+        };
+      });
+    },
+
+    remove(projectId) {
+      return exclusive(async () => {
+        const { recents, described } = await reconcile();
+        if (!described.has(projectId)) {
+          throw new ProjectOperationError('unknown-project', 'No project with this id is known.');
+        }
+        await deps.recents.save({
+          ...recents,
+          projects: recents.projects.filter((entry) => entry.id !== projectId),
+          forgotten: [...recents.forgotten.filter((id) => id !== projectId), projectId].slice(
+            -FORGOTTEN_MAX,
+          ),
+        });
+      });
+    },
+  };
+}

@@ -8,6 +8,17 @@ import {
   ProviderSummarySchema,
 } from './provider.ts';
 import {
+  ProjectRefParamsSchema,
+  ProjectsCreateParamsSchema,
+  ProjectsCreateResultSchema,
+  ProjectsListParamsSchema,
+  ProjectsListResultSchema,
+  ProjectsOpenResultSchema,
+  ProjectsRemoveResultSchema,
+  ProjectsRenameParamsSchema,
+  ProjectsRenameResultSchema,
+} from './projects.ts';
+import {
   SettingsGetParamsSchema,
   SettingsGetResultSchema,
   SettingsUpdateParamsSchema,
@@ -70,6 +81,11 @@ export const METHODS = {
   'session.close': { params: SessionRefParamsSchema, result: AckResultSchema },
   'settings.get': { params: SettingsGetParamsSchema, result: SettingsGetResultSchema },
   'settings.update': { params: SettingsUpdateParamsSchema, result: SettingsUpdateResultSchema },
+  'projects.create': { params: ProjectsCreateParamsSchema, result: ProjectsCreateResultSchema },
+  'projects.list': { params: ProjectsListParamsSchema, result: ProjectsListResultSchema },
+  'projects.open': { params: ProjectRefParamsSchema, result: ProjectsOpenResultSchema },
+  'projects.rename': { params: ProjectsRenameParamsSchema, result: ProjectsRenameResultSchema },
+  'projects.remove': { params: ProjectRefParamsSchema, result: ProjectsRemoveResultSchema },
 } as const;
 
 export type MethodName = keyof typeof METHODS;

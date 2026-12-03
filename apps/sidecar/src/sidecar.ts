@@ -10,6 +10,8 @@ import { isProviderError, type ProviderRegistry, type ProviderSession } from '@f
 import { ZodError } from 'zod';
 
 import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
+import { ProjectOperationError } from './projects/errors.ts';
+import type { ProjectsHost } from './projects/projects-host.ts';
 import { SettingsFileBlockedError } from './settings/settings-store.ts';
 import { SIDECAR_VERSION } from './version.ts';
 
@@ -42,6 +44,9 @@ function wireErrorOf(error: unknown): WireError {
   if (error instanceof SettingsFileBlockedError) {
     return { code: 'settings-error', message: error.message, settingsCode: error.code };
   }
+  if (error instanceof ProjectOperationError) {
+    return { code: 'project-error', message: error.message, projectCode: error.code };
+  }
   return { code: 'internal-error', message: internalMessage(error) };
 }
 
@@ -67,6 +72,7 @@ export function createSidecar(
   registry: ProviderRegistry,
   io: SidecarIo,
   settings: SettingsHost,
+  projects: ProjectsHost,
 ): Sidecar {
   const send = (message: SidecarOutbound): void => {
     io.write(encodeLine(message));
@@ -81,6 +87,7 @@ export function createSidecar(
       },
     },
     settings,
+    projects,
   );
 
   const fail = (id: string | null, error: WireError): void => {

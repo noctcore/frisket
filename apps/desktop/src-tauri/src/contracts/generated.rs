@@ -253,6 +253,16 @@ pub enum MethodName {
     SettingsGet,
     #[serde(rename = "settings.update")]
     SettingsUpdate,
+    #[serde(rename = "projects.create")]
+    ProjectsCreate,
+    #[serde(rename = "projects.list")]
+    ProjectsList,
+    #[serde(rename = "projects.open")]
+    ProjectsOpen,
+    #[serde(rename = "projects.rename")]
+    ProjectsRename,
+    #[serde(rename = "projects.remove")]
+    ProjectsRemove,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -338,6 +348,8 @@ pub enum WireErrorCode {
     ProviderError,
     #[serde(rename = "settings-error")]
     SettingsError,
+    #[serde(rename = "project-error")]
+    ProjectError,
     #[serde(rename = "internal-error")]
     InternalError,
 }
@@ -346,6 +358,34 @@ pub enum WireErrorCode {
 pub enum WireErrorSettingsCode {
     #[serde(rename = "settings-file-blocked")]
     SettingsFileBlocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WireErrorProjectCode {
+    #[serde(rename = "projects-folder-unset")]
+    ProjectsFolderUnset,
+    #[serde(rename = "projects-folder-missing")]
+    ProjectsFolderMissing,
+    #[serde(rename = "outside-projects-folder")]
+    OutsideProjectsFolder,
+    #[serde(rename = "unsafe-location")]
+    UnsafeLocation,
+    #[serde(rename = "not-empty")]
+    NotEmpty,
+    #[serde(rename = "invalid-input")]
+    InvalidInput,
+    #[serde(rename = "unknown-project")]
+    UnknownProject,
+    #[serde(rename = "folder-missing")]
+    FolderMissing,
+    #[serde(rename = "manifest-unusable")]
+    ManifestUnusable,
+    #[serde(rename = "git-missing")]
+    GitMissing,
+    #[serde(rename = "git-failed")]
+    GitFailed,
+    #[serde(rename = "template-failed")]
+    TemplateFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -357,6 +397,8 @@ pub struct WireError {
     pub provider_code: Option<ProviderErrorCode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings_code: Option<WireErrorSettingsCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_code: Option<WireErrorProjectCode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
