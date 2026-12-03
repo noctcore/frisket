@@ -212,6 +212,56 @@ is stripped before parsing.
 fails with `stage-mismatch` when the project is no longer at `from` (a double click cannot skip a
 stage); going back is a separate call, `returnToStage`, that refuses the current or a later stage.
 
+**The project methods.** The sidecar hosts `projects.create`, `projects.list`, `projects.open`,
+`projects.rename` and `projects.remove` (`apps/sidecar/src/projects/projects-host.ts`). A failure
+the UI can explain is a `project-error` on the wire with a typed `projectCode` (`unknown-project`,
+`folder-missing`, `not-empty`, `git-missing` and so on) and a message without paths; the shell
+relays the code to the webview with the message. Calls run one at a time, so two windows cannot
+interleave index writes.
+
+- **Create** makes a folder named after the project (lowercase ASCII, safe on every OS, `-2`,
+  `-3` when taken) inside the configured projects folder, runs `git init` in it, writes the
+  template into `app/`, creates the `.frisket/` folders and writes `project.json` last, so a folder
+  without a manifest is never listed. Any failure removes only what create made. The template step
+  is a `TemplateWriter` interface; until the templates package is bundled the sidecar ships with
+  one that knows no template, so create refuses every template id with `invalid-input`.
+- **git** runs without a shell (the folder is an argument, never parsed), with an environment
+  reduced to what git needs (no provider keys, no `GIT_DIR` or other `GIT_*` overrides),
+  `GIT_TERMINAL_PROMPT=0` and a 15 second timeout. A missing git is `git-missing`; create fails
+  rather than leaving a project without history.
+- **Remove forgets.** It drops the project from the recent list and records its id as forgotten so
+  a scan does not bring it back; the folder is never touched. Moving a folder to the trash is a
+  destructive act the person can do in their file manager, and forgetting is safe to undo by
+  opening the folder again later.
+- **Rename** changes the manifest's name and the index, never the folder.
+
+**The recents index** is `projects.json` in the app config dir: the known projects (id, root path,
+last name seen, last opened time) and the forgotten ids. It is a cache, not the source of truth.
+Every call checks it against the disk: each entry's manifest is read, a project folder directly
+inside the projects folder that the index does not know is added (unless forgotten), an entry
+whose folder vanished follows its id when the scan finds it at a new path in the projects folder,
+and names changed by hand are refreshed. A missing, unreadable, oversized or malformed index is
+rebuilt from that scan. A project that cannot be opened is listed as `unavailable` with a reason
+(`folder-missing`, `manifest-missing`, `manifest-unreadable`, `manifest-invalid`, `newer-version`,
+`id-mismatch`) instead of failing the list; opening it fails with `folder-missing` or
+`manifest-unusable`. The scan skips links and hidden folders and reads at most 500 folders.
+
+**Where a project may be created.** The webview never sends a path for the default location: the
+folder is always a new child of the projects folder, its real path checked to be inside it. A
+`picked` location carries an absolute path, and the sidecar resolves `..` and links (the real path
+of the nearest existing part) before checking it: never a filesystem root (`/`, `C:\`, a UNC share
+root), never the home folder, never the projects folder or a folder that contains it, and an
+existing folder must be empty. Paths compare case-insensitively on Windows and macOS.
+
+Residual risk, stated plainly: the sidecar cannot tell a folder the person picked in a dialog from
+a path the webview made up, because the webview sends both. Script running in the webview could
+therefore create a project (an empty folder filled with the template, `.frisket/` and a git
+repository) at any path that passes the checks above, such as a new folder inside Documents. It
+cannot overwrite or write into a non-empty folder, take over home, a root or the projects folder,
+or touch an existing project. The fix is a shell-side folder grant: a Rust command opens the native
+dialog and hands the chosen path to the sidecar over a shell-only method that the shell never
+relays from the webview. That is tracked as a follow-up and is needed by onboarding anyway.
+
 ## Settings
 
 Durable app settings live in one file, `settings.json`, owned by the sidecar and reached through
