@@ -19,6 +19,9 @@ export function FirstBootScreen() {
       onContinue={() => {
         void navigate({ to: '/', replace: true });
       }}
+      onSetPath={() => {
+        void navigate({ to: '/settings', search: { section: 'agent' } });
+      }}
     />
   );
 }

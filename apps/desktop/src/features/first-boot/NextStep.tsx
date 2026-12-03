@@ -19,6 +19,8 @@ export interface NextStepProps {
   readonly onOsChange: (os: DesktopOs) => void;
   readonly onCopy: (command: string) => void;
   readonly onOpenLoginDoc: () => void;
+  /** Opens Settings at the CLI path, for a claude installed where Frisket does not look. */
+  readonly onSetPath?: (() => void) | undefined;
 }
 
 const OS_OPTIONS = (['macos', 'windows', 'linux'] as const).map((value) => ({
@@ -34,6 +36,7 @@ export function NextStep({
   onOsChange,
   onCopy,
   onOpenLoginDoc,
+  onSetPath,
 }: NextStepProps) {
   if (status === 'missing') {
     const { shell, command } = INSTALL_COMMANDS[os];
@@ -52,6 +55,18 @@ export function NextStep({
           />
         </div>
         <CommandLine command={command} onCopy={onCopy} />
+        {onSetPath === undefined ? null : (
+          <p className="text-sm text-ink-2">
+            Already installed somewhere else?{' '}
+            <button
+              type="button"
+              onClick={onSetPath}
+              className="focus-ring rounded-[2px] font-medium text-ink underline decoration-ink-3 underline-offset-2 hover:decoration-ink"
+            >
+              Set its path in Settings
+            </button>
+          </p>
+        )}
       </div>
     );
   }
