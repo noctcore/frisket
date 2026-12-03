@@ -18,10 +18,14 @@ interface IProbe {
     | 'static'
     | 'dynamic'
     | 'dynamic-expr'
-    | 'require'
-    | 'require-expr'
+    | 'require-alias'
+    | 'global-computed-require'
+    | 'global-computed-dynamic'
+    | 'process-global'
     | 'create-require'
-    | 'cjs-dynamic';
+    | 'plain-js'
+    | 'plain-cjs'
+    | 'plain-jsx';
 }
 
 /**
@@ -46,32 +50,44 @@ export const BOUNDARY_PROBES: readonly IProbe[] = [
     file: 'apps/desktop/src/boundary-probe.ts',
     specifier: 'lucide-react/../../../../packages/providers/src/index.ts',
   },
+  // Test-only packages must not be allowed in plain src files.
+  { file: 'apps/desktop/src/boundary-probe.ts', specifier: 'vitest' },
+  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '@testing-library/react' },
   { file: 'apps/desktop/src/boundary-probe.ts', specifier: '<dynamic>', kind: 'dynamic-expr' },
   {
     file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: '<dynamic-require>',
-    kind: 'require-expr',
+    specifier: 'require (alias)',
+    kind: 'require-alias',
   },
   {
     file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: '<create-require>',
+    specifier: "globalThis['require']",
+    kind: 'global-computed-require',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    specifier: 'globalThis[key]',
+    kind: 'global-computed-dynamic',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    specifier: 'process',
+    kind: 'process-global',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    specifier: 'createRequire',
     kind: 'create-require',
   },
+  // Desktop src is TypeScript only: every plain JS extension must fail even without imports.
+  { file: 'apps/desktop/src/boundary-probe.js', specifier: '<plain-js>', kind: 'plain-js' },
+  { file: 'apps/desktop/src/boundary-probe.mjs', specifier: '<plain-js>', kind: 'plain-js' },
+  { file: 'apps/desktop/src/boundary-probe.cjs', specifier: '<plain-cjs>', kind: 'plain-cjs' },
+  { file: 'apps/desktop/src/boundary-probe.jsx', specifier: '<plain-jsx>', kind: 'plain-jsx' },
   { file: 'apps/desktop/src/boundary-probe.tsx', specifier: 'node:fs' },
   { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: 'node:fs' },
   { file: 'apps/desktop/src/boundary-probe.mts', specifier: 'node:fs' },
   { file: 'apps/desktop/src/boundary-probe.cts', specifier: 'node:fs' },
-  { file: 'apps/desktop/src/boundary-probe.js', specifier: 'node:fs' },
-  {
-    file: 'apps/desktop/src/boundary-probe.js',
-    specifier: '@frisket/providers',
-    kind: 'require',
-  },
-  {
-    file: 'apps/desktop/src/boundary-probe.cjs',
-    specifier: '@frisket/providers',
-    kind: 'cjs-dynamic',
-  },
   { file: 'apps/desktop/vite-plugins/boundary-probe.ts', specifier: '@frisket/sidecar' },
   { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '@frisket/desktop' },
   { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '../../desktop/src/App.tsx' },
@@ -119,8 +135,6 @@ function loadFixtureProbes(ctx: IMetaCtx): { probes: IProbe[]; violations: IViol
       { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: parsed.name },
       { file: 'apps/desktop/src/boundary-probe.mts', specifier: parsed.name },
       { file: 'apps/desktop/src/boundary-probe.cts', specifier: parsed.name },
-      { file: 'apps/desktop/src/boundary-probe.js', specifier: parsed.name },
-      { file: 'apps/desktop/src/boundary-probe.cjs', specifier: parsed.name, kind: 'require' },
     ],
     violations: [],
   };
@@ -132,14 +146,22 @@ function sourceForProbe(probe: IProbe): string {
       return 'export const probe = (specifier: string) => import(specifier);\n';
     case 'dynamic':
       return `export const probe = () => import('${probe.specifier}');\n`;
-    case 'require':
-      return `const probe = require('${probe.specifier}');\nmodule.exports = probe;\n`;
-    case 'require-expr':
-      return 'export const probe = (specifier: string) => require(specifier);\n';
+    case 'require-alias':
+      return 'const r = require;\nexport { r };\n';
+    case 'global-computed-require':
+      return "export const r = globalThis['require'];\n";
+    case 'global-computed-dynamic':
+      return 'export const r = (key: string) => globalThis[key];\n';
+    case 'process-global':
+      return "export const m = process.getBuiltinModule('node:fs');\n";
     case 'create-require':
       return 'export const probe = () => createRequire(import.meta.url);\n';
-    case 'cjs-dynamic':
-      return `module.exports = () => import('${probe.specifier}');\n`;
+    case 'plain-js':
+      return 'export const probe = 1;\n';
+    case 'plain-cjs':
+      return 'const probe = 1;\nvoid probe;\n';
+    case 'plain-jsx':
+      return 'export const Probe = () => <div />;\n';
     default:
       return `import * as probe from '${probe.specifier}';\nexport { probe };\n`;
   }
