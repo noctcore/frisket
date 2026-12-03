@@ -61,7 +61,12 @@ describe('createProjectManifest', () => {
     ['empty', '   '],
     ['too long', 'x'.repeat(121)],
     ['a control character', 'Line\nbreak'],
-  ])('refuses a name that is %s', (_label, name) => {
+    ['a C1 next line', 'Line\u0085break'],
+    ['a line separator', 'Line\u2028break'],
+    ['a paragraph separator', 'Line\u2029break'],
+    ['a right to left override', 'evil\u202Etxt.exe'],
+    ['a left to right isolate', 'name\u2066x'],
+  ])('refuses a name with %s', (_label, name) => {
     const result = createProjectManifest({
       id: 'p1',
       name,
@@ -101,6 +106,54 @@ describe('createProjectManifest', () => {
       devices,
     });
     expect(errorCode(result)).toBe('invalid-devices');
+  });
+});
+
+describe('createProjectManifest field rules', () => {
+  it('refuses the review probe instead of returning a manifest the contract would reject', () => {
+    const result = createProjectManifest({
+      id: '../../x',
+      name: 'Probe',
+      providerId: 'Bad Provider',
+      templateId: '',
+      now: 'not a date',
+    });
+    expect(errorCode(result)).toBe('invalid-id');
+  });
+
+  const input = { id: 'p1', name: 'Ok', providerId: 'claude', templateId: 'vite-react', now: T0 };
+
+  it.each([
+    ['an id with a slash', { id: 'a/b' }, 'invalid-id'],
+    ['an id over 64 characters', { id: 'a'.repeat(65) }, 'invalid-id'],
+    ['a provider id with a space', { providerId: 'Bad Provider' }, 'invalid-provider'],
+    ['an empty template id', { templateId: '' }, 'invalid-template'],
+    ['a template id with dots', { templateId: '../t' }, 'invalid-template'],
+    ['a clock that is not a date', { now: 'not a date' }, 'invalid-timestamps'],
+    ['a clock with an offset', { now: '2026-12-01T10:00:00+01:00' }, 'invalid-timestamps'],
+    [
+      'a device label over 40 characters',
+      { devices: [{ id: 'a', label: 'x'.repeat(41), width: 1, height: 1 }] },
+      'invalid-devices',
+    ],
+    [
+      'a device wider than 10000',
+      { devices: [{ id: 'a', label: 'A', width: 10_001, height: 1 }] },
+      'invalid-devices',
+    ],
+    [
+      'a device id with capitals',
+      { devices: [{ id: 'Phone', label: 'A', width: 1, height: 1 }] },
+      'invalid-devices',
+    ],
+  ])('refuses %s', (_label, change, code) => {
+    expect(errorCode(createProjectManifest({ ...input, ...change }))).toBe(code);
+  });
+
+  it('refuses an advance whose clock is before the creation', () => {
+    expect(errorCode(advanceStage(base(), 'references', '2026-01-01T00:00:00.000Z'))).toBe(
+      'invalid-timestamps',
+    );
   });
 });
 
@@ -159,9 +212,13 @@ describe('renameProject and setProjectSession', () => {
   });
 
   it('records and clears the session', () => {
-    const withSession = setProjectSession(base(), 's-42', T1);
-    expect(withSession.sessionId).toBe('s-42');
-    expect(setProjectSession(withSession, null, T1).sessionId).toBeNull();
+    const withSession = unwrap(setProjectSession(base(), '8f2c6f0e-4c1b-4d7a', T1));
+    expect(withSession.sessionId).toBe('8f2c6f0e-4c1b-4d7a');
+    expect(unwrap(setProjectSession(withSession, null, T1)).sessionId).toBeNull();
+  });
+
+  it('refuses a session id that could name a path', () => {
+    expect(errorCode(setProjectSession(base(), '../../etc/x', T1))).toBe('invalid-session');
   });
 });
 
