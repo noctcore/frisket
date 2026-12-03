@@ -29,7 +29,11 @@ describe('openExternal', () => {
     expect(openUrl).not.toHaveBeenCalled();
   });
 
-  it('treats the scheme case-insensitively', () => {
+  it('accepts any scheme case and surrounding space, and hands the plugin the normalised url', async () => {
     expect(isHttpsUrl('HTTPS://example.com')).toBe(true);
+    await openExternal('HTTPS://Example.com/Docs');
+    expect(openUrl).toHaveBeenLastCalledWith('https://example.com/Docs');
+    await openExternal('  https://example.com/a b ');
+    expect(openUrl).toHaveBeenLastCalledWith('https://example.com/a%20b');
   });
 });

@@ -9,10 +9,15 @@ export function isHttpsUrl(value: string): boolean {
   }
 }
 
-/** Open a link in the system browser. The native capability allows https only, and so does this guard. */
+/**
+ * Open a link in the system browser. The native capability allows https only, and so does this
+ * guard. The plugin gets the parsed, normalised URL, not the input: the native scope is a
+ * case-sensitive `https://*` glob, so `HTTPS://x` or ` https://x` would pass this guard and then
+ * fail natively. Pass only constant, bundled URLs, never model or sidecar output.
+ */
 export async function openExternal(url: string): Promise<void> {
   if (!isHttpsUrl(url)) {
     throw new Error('openExternal only opens https URLs');
   }
-  await openUrl(url);
+  await openUrl(new URL(url).href);
 }
