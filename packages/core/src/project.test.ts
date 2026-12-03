@@ -285,9 +285,37 @@ describe('validateManifest', () => {
   });
 
   it('rejects a manifest with an extra key', () => {
-    expect(errorCode(validateManifest({ ...base(), extra: 1 } as ProjectManifest))).toBe(
-      'invalid-shape',
-    );
+    expect(errorCode(validateManifest({ ...base(), extra: 1 }))).toBe('invalid-shape');
+  });
+
+  it.each([
+    ['a number id that the id pattern would coerce', { id: 123 }],
+    ['a number name', { name: 7 }],
+    ['an array stage', { stage: ['design'] }],
+    ['a number session id', { sessionId: 5 }],
+    ['devices that are not an array', { devices: { length: 1 } }],
+    ['a string device width', { devices: [{ id: 'a', label: 'A', width: '10', height: 10 }] }],
+    ['version 2', { version: 2 }],
+    ['a string version', { version: '1' }],
+  ])('rejects untyped input with %s', (_label, change) => {
+    const result = validateManifest({ ...base(), ...change });
+    expect(result.ok).toBe(false);
+  });
+
+  it.each([null, undefined, 'project', 42, []])('rejects %j as not a manifest', (value) => {
+    expect(errorCode(validateManifest(value))).toBe('invalid-shape');
+  });
+
+  it('rejects inherited enumerable keys on the manifest and on a device', () => {
+    const withProto = Object.assign(Object.create({ injected: true }) as object, base());
+    expect(errorCode(validateManifest(withProto))).toBe('invalid-shape');
+    const device = Object.assign(Object.create({ color: 'red' }) as object, {
+      id: 'a',
+      label: 'A',
+      width: 1,
+      height: 1,
+    });
+    expect(errorCode(validateManifest({ ...base(), devices: [device] }))).toBe('invalid-devices');
   });
 
   it.each([
