@@ -6,6 +6,7 @@ import {
   ProviderSession,
   type SessionInit,
   type SessionOptions,
+  type SessionTimeouts,
   type TurnContext,
   type TurnEventDraft,
   type TurnInput,
@@ -23,6 +24,13 @@ export interface FakeProviderOptions {
   readonly script?: FakeScript;
   /** Delay before each step, so tests can interrupt a turn in flight. */
   readonly stepDelayMs?: number;
+  /**
+   * Turns ignore the abort signal and keep stepping until the base class force-stops them, like
+   * a CLI that does not answer an interrupt. Pair it with a short `timeouts.interruptMs`.
+   */
+  readonly ignoreAbort?: boolean;
+  /** Passed to every session, so tests can shorten the interrupt and dispose bounds. */
+  readonly timeouts?: SessionTimeouts;
 }
 
 /** Echoes the prompt back in chunks with one file edit, like a tiny agent turn. */
@@ -49,7 +57,13 @@ export const echoScript: FakeScript = (input) => {
   ];
 };
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
+/** Waits `ms`, rejecting early on abort unless `signal` is null (the turn ignores aborts). */
+function wait(ms: number, signal: AbortSignal | null): Promise<void> {
+  if (signal === null) {
+    return new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  }
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason as Error);
@@ -67,25 +81,41 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+type FakeSessionInit = SessionInit & {
+  readonly script: FakeScript;
+  readonly stepDelayMs: number;
+  readonly ignoreAbort: boolean;
+};
+
 class FakeSession extends ProviderSession {
   private readonly script: FakeScript;
   private readonly stepDelayMs: number;
+  private readonly ignoreAbort: boolean;
+  /** Turns force-stopped by the base class. Their loops stop at the next step. */
+  private readonly terminated = new Set<number>();
 
-  constructor(init: SessionInit & { script: FakeScript; stepDelayMs: number }) {
+  constructor(init: FakeSessionInit) {
     super(init);
     this.script = init.script;
     this.stepDelayMs = init.stepDelayMs;
+    this.ignoreAbort = init.ignoreAbort;
   }
 
   protected override async runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
     const textParts: string[] = [];
+    const signal = this.ignoreAbort ? null : context.signal;
     for (const step of this.script(input)) {
-      await wait(this.stepDelayMs, context.signal);
+      await wait(this.stepDelayMs, signal);
+      if (this.terminated.has(context.turnId)) throw new Error('turn was force-stopped');
       if (step.type === 'fail') throw step.error;
       if (step.type === 'text') textParts.push(step.text);
       context.emit(step);
     }
     return { reason: 'completed', result: textParts.join('') };
+  }
+
+  protected override terminateTurn(turnId: number): void {
+    this.terminated.add(turnId);
   }
 }
 
@@ -135,6 +165,8 @@ export class FakeProvider extends AgentProvider {
       options,
       script: this.options.script ?? echoScript,
       stepDelayMs: this.options.stepDelayMs ?? 1,
+      ignoreAbort: this.options.ignoreAbort ?? false,
+      ...(this.options.timeouts === undefined ? {} : { timeouts: this.options.timeouts }),
     });
   }
 }
