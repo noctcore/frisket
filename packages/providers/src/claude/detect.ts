@@ -71,6 +71,8 @@ export interface DetectClaudeDeps {
   readonly runner: CommandRunner;
   readonly locate: () => string | null;
   readonly signal?: AbortSignal;
+  /** The environment the CLI runs with, the same one sessions get. */
+  readonly env?: Record<string, string>;
 }
 
 const DISPLAY_NAME = 'Claude';
@@ -86,7 +88,10 @@ export async function detectClaude(deps: DetectClaudeDeps): Promise<ProviderDete
       problems: ['The claude CLI was not found on PATH or in the usual install locations.'],
     };
   }
-  const runOptions = deps.signal === undefined ? {} : { signal: deps.signal };
+  const runOptions = {
+    ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+    ...(deps.env === undefined ? {} : { env: deps.env }),
+  };
   const [versionRun, authRun] = await Promise.all([
     deps.runner(executablePath, ['--version'], runOptions),
     deps.runner(executablePath, ['auth', 'status', '--json'], runOptions),

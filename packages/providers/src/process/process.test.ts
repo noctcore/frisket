@@ -80,7 +80,7 @@ describe('buildSubprocessEnv', () => {
         CLOUD_KEY: 'dropped',
         SOME_TOKEN: 'dropped',
       },
-      { FRISKET: '1' },
+      { overrides: { FRISKET: '1' } },
     );
     expect(child).toEqual({
       PATH: '/bin',
@@ -89,5 +89,16 @@ describe('buildSubprocessEnv', () => {
       CLAUDE_CONFIG_DIR: '/cfg',
       FRISKET: '1',
     });
+  });
+
+  it('drops API credentials so the CLI uses its own login, unless explicitly allowed', () => {
+    const parent = {
+      PATH: '/bin',
+      ANTHROPIC_API_KEY: 'key',
+      anthropic_auth_token: 'token',
+      ANTHROPIC_MODEL: 'kept',
+    };
+    expect(buildSubprocessEnv(parent)).toEqual({ PATH: '/bin', ANTHROPIC_MODEL: 'kept' });
+    expect(buildSubprocessEnv(parent, { allowApiCredentials: true })).toEqual(parent);
   });
 });

@@ -4,6 +4,7 @@ import { AgentProvider, type DetectOptions } from '../agent-provider.ts';
 import { ProviderError } from '../errors.ts';
 import { type CommandRunner, nodeCommandRunner } from '../process/command-runner.ts';
 import { findExecutable, isFile } from '../process/find-executable.ts';
+import { buildSubprocessEnv } from '../process/subprocess-env.ts';
 import type { ProviderSession, SessionOptions } from '../provider-session.ts';
 import { type Launch, resolveLaunch } from '../process/windows-shim.ts';
 import { ClaudeSession, type QueryFn } from './claude-session.ts';
@@ -22,6 +23,12 @@ export interface ClaudeProviderDeps {
 
 /** Env override for the CLI path, for machines where `claude` lives somewhere unusual. */
 export const CLAUDE_PATH_ENV = 'FRISKET_CLAUDE_PATH';
+
+/**
+ * Opt-in (set to `1`) to forward `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` to the CLI. Off by
+ * default, so a key in the shell never overrides the subscription login and bills the API.
+ */
+export const ALLOW_API_KEY_ENV = 'FRISKET_ALLOW_API_KEY';
 
 const MODELS: readonly ModelDescriptor[] = [
   { id: 'sonnet', displayName: 'Sonnet', description: 'Balanced default', isDefault: true },
@@ -56,6 +63,7 @@ export class ClaudeProvider extends AgentProvider {
     const detection = await detectClaude({
       runner: this.runner,
       locate: this.locate,
+      env: this.subprocessEnv(),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     this.executablePath = detection.executablePath ?? null;
@@ -98,7 +106,13 @@ export class ClaudeProvider extends AgentProvider {
       options,
       launch,
       query: this.queryFn,
-      env: this.env,
+      env: this.subprocessEnv(),
+    });
+  }
+
+  private subprocessEnv(): Record<string, string> {
+    return buildSubprocessEnv(this.env, {
+      allowApiCredentials: this.env[ALLOW_API_KEY_ENV] === '1',
     });
   }
 

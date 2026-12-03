@@ -53,13 +53,33 @@ export function isAllowedEnvVar(name: string): boolean {
   return ALLOWED_NAMES.has(upper) || ALLOWED_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
 
+/**
+ * API credentials that make the CLI bill an API account instead of the subscription it is signed
+ * in with. A key exported in a shell profile would otherwise win over the login without anyone
+ * noticing, so they pass only with an explicit opt-in.
+ */
+const API_CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+]);
+
+export interface SubprocessEnvOptions {
+  readonly overrides?: Readonly<Record<string, string>>;
+  /** Forward `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`. Off unless the user opts in. */
+  readonly allowApiCredentials?: boolean;
+}
+
 export function buildSubprocessEnv(
   parent: NodeJS.ProcessEnv,
-  overrides: Readonly<Record<string, string>> = {},
+  options: SubprocessEnvOptions = {},
 ): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(parent)) {
-    if (value !== undefined && isAllowedEnvVar(key)) out[key] = value;
+    if (value === undefined || !isAllowedEnvVar(key)) continue;
+    if (options.allowApiCredentials !== true && API_CREDENTIAL_NAMES.has(key.toUpperCase())) {
+      continue;
+    }
+    out[key] = value;
   }
-  return { ...out, ...overrides };
+  return { ...out, ...options.overrides };
 }

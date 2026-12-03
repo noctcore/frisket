@@ -207,4 +207,25 @@ describe('ClaudeSession', () => {
       code: 'unsupported',
     });
   });
+
+  it('keeps API credentials away from the CLI by default, in sessions and in detection', async () => {
+    const seen: (NodeJS.ProcessEnv | undefined)[] = [];
+    const { calls } = await runTurns([[sdk.success('ok')]], ['hi'], {
+      env: { PATH: '/bin', ANTHROPIC_API_KEY: 'key', ANTHROPIC_AUTH_TOKEN: 'token' },
+      runner: (program, args, options) => {
+        seen.push(options?.env);
+        return readyRunner(program, args, options);
+      },
+    });
+    expect(calls[0]?.env).toEqual({ PATH: '/bin' });
+    expect(seen).toHaveLength(2);
+    for (const env of seen) expect(env).toEqual({ PATH: '/bin' });
+  });
+
+  it('passes API credentials through only with the explicit opt-in', async () => {
+    const { calls } = await runTurns([[sdk.success('ok')]], ['hi'], {
+      env: { PATH: '/bin', ANTHROPIC_API_KEY: 'key', FRISKET_ALLOW_API_KEY: '1' },
+    });
+    expect(calls[0]?.env).toMatchObject({ ANTHROPIC_API_KEY: 'key' });
+  });
 });
