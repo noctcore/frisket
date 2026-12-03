@@ -41,6 +41,22 @@ export {
   WireErrorSchema,
 } from './protocol.ts';
 export {
+  type ManifestError,
+  type ManifestErrorCode,
+  ManifestErrorCodeSchema,
+  ManifestErrorSchema,
+  type ManifestParseResult,
+  parseProjectManifest,
+  PROJECT_MANIFEST_VERSION,
+  ProjectIdSchema,
+  type ProjectManifest,
+  ProjectManifestSchema,
+  type ProjectStage,
+  ProjectStageSchema,
+  type ProofDevice,
+  ProofDeviceSchema,
+} from './project-manifest.ts';
+export {
   type AuthState,
   AuthStateSchema,
   type ModelDescriptor,
