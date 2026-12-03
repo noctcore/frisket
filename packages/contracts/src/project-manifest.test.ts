@@ -67,6 +67,17 @@ describe('parseProjectManifest', () => {
     expect(errorOf(parseProjectManifest(raw)).code).toBe('not-an-object');
   });
 
+  it('accepts a UUID session id', () => {
+    const withSession = { ...manifest, sessionId: '8f2c6f0e-4c1b-4d7a-9a51-1f0b9e7d2c11' };
+    expect(parseProjectManifest(withSession).ok).toBe(true);
+  });
+
+  it('names an unknown key instead of dropping it', () => {
+    const error = errorOf(parseProjectManifest({ ...manifest, colour: 'pink' }));
+    expect(error.code).toBe('invalid-manifest');
+    expect(error.message).toMatch(/colour/);
+  });
+
   it('names the failing field for a bad shape at the current version', () => {
     const error = errorOf(parseProjectManifest({ ...manifest, stage: 'shipping' }));
     expect(error.code).toBe('invalid-manifest');
@@ -78,6 +89,17 @@ describe('parseProjectManifest', () => {
     ['a timestamp without a time', { createdAt: '2026-12-01' }],
     ['no devices', { devices: [] }],
     ['an empty session id', { sessionId: '' }],
+    ['a session id that names a path', { sessionId: '../../etc/x' }],
+    ['a session id over 128 characters', { sessionId: 'a'.repeat(129) }],
+    ['an empty template id', { templateId: '' }],
+    ['a template id that names a path', { templateId: '../../etc/x' }],
+    ['a template id over 64 characters', { templateId: 'a'.repeat(65) }],
+    [
+      'a device label over 40 characters',
+      { devices: [{ id: 'a', label: 'x'.repeat(41), width: 1, height: 1 }] },
+    ],
+    ['an unknown key', { colour: 'pink' }],
+    ['an unknown device key', { devices: [{ id: 'a', label: 'A', width: 1, height: 1, dpr: 2 }] }],
   ])('rejects %s', (_label, change) => {
     expect(ProjectManifestSchema.safeParse({ ...manifest, ...change }).success).toBe(false);
   });

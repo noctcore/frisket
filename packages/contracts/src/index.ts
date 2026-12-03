@@ -55,6 +55,8 @@ export {
   ProjectStageSchema,
   type ProofDevice,
   ProofDeviceSchema,
+  SessionIdSchema,
+  TemplateIdSchema,
 } from './project-manifest.ts';
 export {
   type AuthState,
