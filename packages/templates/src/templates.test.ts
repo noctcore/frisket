@@ -3,12 +3,14 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { PROJECT_LAYOUT, TEMPLATE_ID_PATTERN } from '@frisket/core';
+
 import {
-  APP_FOLDER,
   checkProjectName,
   findTemplate,
   LANDING_TEMPLATE,
   PROJECT_NAME_PLACEHOLDER,
+  TEMPLATES,
   type TemplateManifest,
   templateSourceRoot,
   writeTemplate,
@@ -23,6 +25,8 @@ async function listFiles(root: string): Promise<string[]> {
     .filter((file) => !/^(node_modules|dist)\//.test(file) && !file.endsWith('.tsbuildinfo'))
     .sort();
 }
+
+const APP_FOLDER = join(...PROJECT_LAYOUT.app);
 
 let dir: string;
 let projectRoot: string;
@@ -54,6 +58,10 @@ describe('the landing template manifest', () => {
     expect(versions.length).toBeGreaterThan(0);
     for (const version of versions) expect(version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(manifest.engines.node).toBe(LANDING_TEMPLATE.nodeVersion);
+  });
+
+  it('has an id the project manifest accepts', () => {
+    for (const template of TEMPLATES) expect(template.id).toMatch(TEMPLATE_ID_PATTERN);
   });
 
   it('is found by its id', () => {
