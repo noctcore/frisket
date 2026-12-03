@@ -88,6 +88,10 @@ class CodexSession extends ProviderSession {
     return mapper.finish(); // { reason: 'completed', result } or throws a ProviderError
   }
 
+  protected override terminateTurn(turnId: number): void {
+    // the turn ignored its abort for interruptMs: kill its CLI child now, without waiting
+  }
+
   protected override async dispose(): Promise<void> {
     // release anything the session holds (a long-lived app-server process, for example)
   }
@@ -96,7 +100,9 @@ class CodexSession extends ProviderSession {
 
 Map failures onto `ProviderError` codes (`not-authenticated`, `rate-limited`, `timeout`,
 `provider-failure`, ...). The base class turns a thrown error into one `error` event; an abort
-becomes `done { reason: "interrupted" }`.
+becomes `done { reason: "interrupted" }`. If `runTurn` ignores the abort for `interruptMs`, the base
+class calls `terminateTurn` and ends the turn with one `error { code: "interrupt-timeout" }`; a
+provider that runs a process must kill it there, or the process outlives the turn.
 
 Report file changes as `file-edit` events after the tool result confirms them, and keep tool output
 bounded (see `MAX_TOOL_RESULT_CHARS` in the Claude mapper).
@@ -126,6 +132,12 @@ describe.runIf(live)('codex against the real CLI', () => {
     longPrompt: 'Write a 600 word essay about letterpress printing.',
     cwd: mkdtempSync(join(tmpdir(), 'frisket-live-')),
     timeoutMs: 120_000,
+    // The same provider with turns that ignore the abort, such as a wrapper that drops the
+    // signal before it reaches the CLI. The suite checks the forced stop and the close bound.
+    abortIgnoring: {
+      createProvider: () => new CodexProvider({ dropAbort: true }),
+      closeWithinMs: 6_000,
+    },
   });
 });
 ```

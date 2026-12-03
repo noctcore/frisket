@@ -157,7 +157,10 @@ abstract class ProviderSession {
 The base classes own the lifecycle, so every provider behaves the same on the wire: each turn opens
 with `started` and closes with exactly one `done` or `error`; a second turn while one runs is refused
 with `session-busy`; `interrupt` aborts through an `AbortSignal` and the turn ends as
-`done { reason: "interrupted" }`; anything a provider throws becomes a typed `error` event via
+`done { reason: "interrupted" }`; a turn that ignores the abort for `interruptMs` (10 s) is
+force-stopped through the session's `terminateTurn` hook (the Claude session closes its SDK query,
+which kills the CLI child) and ends with one `error { code: "interrupt-timeout" }`, leaving the
+session idle and closable; anything a provider throws becomes a typed `error` event via
 `ProviderError` and its `ProviderErrorCode`. A provider implements detection, capabilities, models
 and `runTurn`. Session events are `started`, `text`, `tool-use`, `tool-result`, `file-edit`,
 `usage`, `done` and `error`.
