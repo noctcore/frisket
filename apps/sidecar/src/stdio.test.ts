@@ -6,6 +6,7 @@ import { FakeProvider } from '@frisket/providers/testing';
 import { describe, expect, it } from 'vitest';
 
 import { LineBuffer } from './line-buffer.ts';
+import { memorySettings } from './settings/memory-settings.ts';
 import { createSidecar } from './sidecar.ts';
 import { createLineWriter, pumpStdin } from './stdio.ts';
 
@@ -72,10 +73,14 @@ describe('pumpStdin over fake stdio', () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     const registry = new ProviderRegistry().register(new FakeProvider());
-    const sidecar = createSidecar(registry, {
-      write: createLineWriter(stdout),
-      log: () => undefined,
-    });
+    const sidecar = createSidecar(
+      registry,
+      {
+        write: createLineWriter(stdout),
+        log: () => undefined,
+      },
+      memorySettings(),
+    );
     sidecar.ready();
     const done = pumpStdin(stdin, sidecar, () => undefined);
     stdin.write(

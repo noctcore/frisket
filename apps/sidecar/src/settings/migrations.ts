@@ -1,0 +1,51 @@
+/** A settings file as raw JSON, before the schema has seen it. */
+export type RawSettings = Readonly<Record<string, unknown>>;
+
+/**
+ * Upgrades a file from one version to the next, keyed by the version it upgrades from: the step
+ * at key `1` turns a version 1 file into a version 2 file and sets `version: 2`. Steps work on raw
+ * JSON because the old shape no longer has a schema.
+ */
+export type SettingsMigrations = Readonly<Record<number, (raw: RawSettings) => RawSettings>>;
+
+/**
+ * The real migrations. Empty while the format is at version 1. A bump adds one step here, a
+ * fixture of the old file under `src/fixtures/settings/`, and a test that loads it.
+ */
+export const SETTINGS_MIGRATIONS: SettingsMigrations = {};
+
+export type MigrationResult =
+  | { readonly ok: true; readonly raw: RawSettings; readonly migratedFrom: number | null }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Run every step from the file's version up to `target`. A file already at `target` comes back
+ * unchanged with `migratedFrom: null`. Never throws: a missing or failing step is an error result.
+ */
+export function migrateSettings(
+  raw: RawSettings,
+  version: number,
+  target: number,
+  migrations: SettingsMigrations,
+): MigrationResult {
+  let current = raw;
+  for (let from = version; from < target; from += 1) {
+    const step = migrations[from];
+    if (step === undefined) {
+      return { ok: false, message: `no migration from settings version ${String(from)}` };
+    }
+    try {
+      current = step(current);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return { ok: false, message: `migration from version ${String(from)} failed: ${reason}` };
+    }
+    if (current.version !== from + 1) {
+      return {
+        ok: false,
+        message: `migration from version ${String(from)} did not set version ${String(from + 1)}`,
+      };
+    }
+  }
+  return { ok: true, raw: current, migratedFrom: version === target ? null : version };
+}

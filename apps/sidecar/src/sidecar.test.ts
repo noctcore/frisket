@@ -1,20 +1,25 @@
-import { type SidecarOutbound, SidecarOutboundSchema } from '@frisket/contracts';
+import { DEFAULT_SETTINGS, type SidecarOutbound, SidecarOutboundSchema } from '@frisket/contracts';
 import { ProviderRegistry } from '@frisket/providers';
 import { FakeProvider } from '@frisket/providers/testing';
 import { describe, expect, it } from 'vitest';
 
+import { memorySettings } from './settings/memory-settings.ts';
 import { createSidecar } from './sidecar.ts';
 
 function harness(registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' }))) {
   const out: SidecarOutbound[] = [];
   const logs: string[] = [];
-  const sidecar = createSidecar(registry, {
-    write: (line) => {
-      expect(line.endsWith('\n')).toBe(true);
-      out.push(SidecarOutboundSchema.parse(JSON.parse(line)));
+  const sidecar = createSidecar(
+    registry,
+    {
+      write: (line) => {
+        expect(line.endsWith('\n')).toBe(true);
+        out.push(SidecarOutboundSchema.parse(JSON.parse(line)));
+      },
+      log: (message) => logs.push(message),
     },
-    log: (message) => logs.push(message),
-  });
+    memorySettings(),
+  );
   const request = async (id: string, method: string, params: unknown = {}) => {
     await sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
     return out.find((message) => message.kind !== 'event' && message.id === id);
@@ -122,6 +127,43 @@ describe('sidecar protocol', () => {
     await sidecar.shutdown();
     expect(await request('s2', 'session.close', { sessionId: 'anything' })).toMatchObject({
       kind: 'error',
+    });
+  });
+});
+
+describe('settings methods', () => {
+  it('answers settings.get with the settings and no recovery', async () => {
+    const { request } = harness();
+    expect(await request('g1', 'settings.get')).toEqual({
+      v: 1,
+      kind: 'response',
+      id: 'g1',
+      result: { settings: DEFAULT_SETTINGS, recovery: null },
+    });
+  });
+
+  it('applies a settings.update patch and returns the new settings to every later get', async () => {
+    const { request } = harness();
+    expect(
+      await request('u1', 'settings.update', { theme: 'dark', allowApiKey: true }),
+    ).toMatchObject({
+      kind: 'response',
+      result: { settings: { theme: 'dark', allowApiKey: true } },
+    });
+    expect(await request('g2', 'settings.get')).toMatchObject({
+      result: { settings: { ...DEFAULT_SETTINGS, theme: 'dark', allowApiKey: true } },
+    });
+  });
+
+  it.each([
+    ['an unknown field', { colour: 'pink' }],
+    ['a relative projects folder', { projectsFolder: 'Projects' }],
+    ['the version', { version: 2 }],
+  ])('refuses %s as invalid params', async (_label, patch) => {
+    const { request } = harness();
+    expect(await request('u2', 'settings.update', patch)).toMatchObject({
+      kind: 'error',
+      error: { code: 'invalid-params' },
     });
   });
 });
