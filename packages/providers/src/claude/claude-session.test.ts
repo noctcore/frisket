@@ -228,4 +228,29 @@ describe('ClaudeSession', () => {
     });
     expect(calls[0]?.env).toMatchObject({ ANTHROPIC_API_KEY: 'key' });
   });
+
+  it('resumes after a first turn that was cut off before its result', async () => {
+    const calls: Options[] = [];
+    const query = ((params: { prompt: unknown; options?: Options }) => {
+      calls.push(params.options ?? {});
+      const first = calls.length === 1;
+      return (async function* () {
+        await Promise.resolve();
+        yield sdk.init();
+        if (first) throw new Error('aborted by user');
+        yield sdk.success('second');
+      })();
+    }) as unknown as QueryFn;
+    const provider = new ClaudeProvider({
+      query,
+      locate: () => '/bin/claude',
+      runner: readyRunner,
+      env: { PATH: '/bin' },
+    });
+    const session = await provider.startSession({ cwd: '/work' });
+    await session.send({ text: 'first' }).finished;
+    await session.send({ text: 'second' }).finished;
+    await session.close();
+    expect(calls[1]?.resume).toBe(SDK_SESSION);
+  });
 });
