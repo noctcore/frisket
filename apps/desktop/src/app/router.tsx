@@ -9,11 +9,13 @@ import {
 } from '@tanstack/react-router';
 
 import type { SidecarClient } from '../lib/sidecar-client.ts';
+import { BootGate, safeNext } from './boot-gate.ts';
 import { kitRoute } from './kit-route.ts';
 import { readLastRoute } from './last-route.ts';
 import { BootScreen } from './screens/BootScreen.tsx';
 import { FirstBootScreen } from './screens/FirstBootScreen.tsx';
 import { HomeScreen } from './screens/HomeScreen.tsx';
+import { NotFoundScreen } from './screens/NotFoundScreen.tsx';
 import { OnboardingScreen } from './screens/OnboardingScreen.tsx';
 import { ProjectStageScreen } from './screens/ProjectStageScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
@@ -23,6 +25,7 @@ import { DEFAULT_PANEL, FIRST_STAGE, isStage, panelOn } from './stages.ts';
 
 export interface RouterContext {
   readonly client: SidecarClient;
+  readonly boot: BootGate;
 }
 
 declare module '@tanstack/react-router' {
@@ -34,6 +37,21 @@ declare module '@tanstack/react-router' {
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({ component: Outlet });
 
+/**
+ * Sends any screen opened before the boot check (a reload, a deep link) through the start route,
+ * which returns to it once the CLI and settings are known to be fine.
+ */
+function requireBoot({
+  context,
+  location,
+}: {
+  context: RouterContext;
+  location: { href: string };
+}): void {
+  if (context.boot.isDone) return;
+  redirect({ to: '/', search: { next: location.href }, replace: true, throw: true });
+}
+
 const setupLayout = createRoute({
   getParentRoute: () => rootRoute,
   id: 'setup',
@@ -43,22 +61,36 @@ const shellLayout = createRoute({
   getParentRoute: () => rootRoute,
   id: 'shell',
   component: ShellLayout,
+  beforeLoad: requireBoot,
 });
+
+interface BootSearch {
+  readonly next?: string | undefined;
+}
 
 const bootRoute = createRoute({
   getParentRoute: () => setupLayout,
   path: '/',
-  component: BootScreen,
+  validateSearch: (search: Record<string, unknown>): BootSearch => ({
+    next: safeNext(search.next),
+  }),
+  component: function BootRouteScreen() {
+    // Checked again here: the router keeps raw search keys next to the validated ones.
+    const next = safeNext(bootRoute.useSearch().next);
+    return <BootScreen {...(next === undefined ? {} : { next })} />;
+  },
 });
 const firstBootRoute = createRoute({
   getParentRoute: () => setupLayout,
   path: 'first-boot',
+  beforeLoad: requireBoot,
   component: FirstBootScreen,
   staticData: { crumb: 'First launch' },
 });
 const onboardingRoute = createRoute({
   getParentRoute: () => setupLayout,
   path: 'onboarding',
+  beforeLoad: requireBoot,
   component: OnboardingScreen,
   staticData: { crumb: 'Setup' },
 });
@@ -117,9 +149,17 @@ const stageRoute = createRoute({
   },
 });
 
+/** Every path no other route matches, such as `/nope` or `/projects/a/b/c`, inside the shell. */
+const notFoundRoute = createRoute({
+  getParentRoute: () => shellLayout,
+  path: '$',
+  component: NotFoundScreen,
+  staticData: { crumb: 'Not found' },
+});
+
 const routeTree = rootRoute.addChildren([
   setupLayout.addChildren([bootRoute, firstBootRoute, onboardingRoute]),
-  shellLayout.addChildren([homeRoute, settingsRoute, projectRoute, stageRoute]),
+  shellLayout.addChildren([homeRoute, settingsRoute, projectRoute, stageRoute, notFoundRoute]),
   ...(import.meta.env.DEV ? [kitRoute(rootRoute)] : []),
 ]);
 
@@ -134,7 +174,7 @@ export function createAppRouter(
   return createRouter({
     routeTree,
     history,
-    context: { client },
+    context: { client, boot: new BootGate() },
     defaultPreload: false,
   });
 }
