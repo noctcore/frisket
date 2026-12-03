@@ -1,0 +1,68 @@
+{
+  "missing": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "installed": false,
+    "auth": "unknown",
+    "problems": ["The claude CLI was not found on PATH or in the usual install locations."]
+  },
+  "ready": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "installed": true,
+    "executablePath": "/usr/local/bin/claude",
+    "version": "2.1.4",
+    "auth": "logged-in",
+    "authMethod": "claude.ai",
+    "problems": []
+  },
+  "signedOut": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "installed": true,
+    "executablePath": "/usr/local/bin/claude",
+    "version": "2.1.4",
+    "auth": "logged-out",
+    "problems": ["The claude CLI is not signed in. Run `claude` once and sign in."]
+  },
+  "loginUnknown": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "installed": true,
+    "executablePath": "/usr/local/bin/claude",
+    "version": "2.1.4",
+    "auth": "unknown",
+    "problems": ["Could not read the login state from `claude auth status`."]
+  },
+  "outdated": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "installed": true,
+    "executablePath": "/usr/local/bin/claude",
+    "version": "1.0.3",
+    "auth": "logged-in",
+    "authMethod": "claude.ai",
+    "problems": ["claude 1.0.3 is older than 2.1.0; update it with `claude update`."]
+  },
+  "outdatedSignedOut": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "installed": true,
+    "executablePath": "/usr/local/bin/claude",
+    "version": "1.0.3",
+    "auth": "logged-out",
+    "problems": [
+      "claude 1.0.3 is older than 2.1.0; update it with `claude update`.",
+      "The claude CLI is not signed in. Run `claude` once and sign in."
+    ]
+  },
+  "versionUnreadable": {
+    "providerId": "claude",
+    "displayName": "Claude",
+    "installed": true,
+    "executablePath": "/usr/local/bin/claude",
+    "auth": "logged-in",
+    "authMethod": "claude.ai",
+    "problems": ["Could not read the claude CLI version (no output)."]
+  }
+}
