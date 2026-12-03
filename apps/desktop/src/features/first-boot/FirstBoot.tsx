@@ -4,7 +4,6 @@ import { Button } from '../../components/index.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import { canContinue, type CliStatus, cliStatus } from './cli-status.ts';
 import { CliCard } from './CliCard.tsx';
-import { cliProblems } from './detection.ts';
 import {
   useCopyCommand,
   useInstallOs,
@@ -51,7 +50,7 @@ export function FirstBoot({ client, onContinue, providerId = 'claude' }: FirstBo
     status === null || status === 'ready' ? null : (
       <NextStep
         status={status}
-        problems={detection === undefined ? [] : cliProblems(detection)}
+        version={detection?.version}
         os={os}
         onOsChange={setOs}
         onCopy={copy}
