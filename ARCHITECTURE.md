@@ -33,14 +33,15 @@ flowchart LR
   Contracts -. "codegen" .-> Rust
 ```
 
-| Workspace            | May import                                                              | Never imports                                   |
-| -------------------- | ----------------------------------------------------------------------- | ----------------------------------------------- |
-| `packages/core`      | nothing from the workspace                                              | any `@frisket/*`, Node builtins, UI libraries   |
-| `packages/contracts` | `zod`                                                                   | any `@frisket/*`, Node builtins, UI libraries   |
-| `packages/tokens`    | nothing                                                                 | any `@frisket/*`                                |
-| `packages/providers` | `contracts`, the Agent SDK (one file)                                   | `tokens`, React, Tauri, apps                    |
-| `apps/sidecar`       | `contracts`, `core`, `providers`                                        | `tokens`, React, Tauri, package sources by path |
-| `apps/desktop/src`   | allowlist only (`DESKTOP_ALLOWED_IMPORTS` + intra-`src` relative paths) | anything outside the allowlist (fails closed)   |
+| Workspace            | May import                                                              | Never imports                                                                              |
+| -------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `packages/core`      | nothing from the workspace                                              | any `@frisket/*`, Node builtins, UI libraries                                              |
+| `packages/contracts` | `zod`                                                                   | any `@frisket/*`, Node builtins, UI libraries                                              |
+| `packages/tokens`    | nothing                                                                 | any `@frisket/*`                                                                           |
+| `packages/providers` | `contracts`, the Agent SDK (one file)                                   | `tokens`, React, Tauri, apps                                                               |
+| `packages/templates` | `core`, Node builtins                                                   | `providers`, `contracts`, `tokens`, React, Tauri, Agent SDK, apps, package sources by path |
+| `apps/sidecar`       | `contracts`, `core`, `providers`                                        | `tokens`, React, Tauri, package sources by path                                            |
+| `apps/desktop/src`   | allowlist only (`DESKTOP_ALLOWED_IMPORTS` + intra-`src` relative paths) | anything outside the allowlist (fails closed)                                              |
 
 The Agent SDK may only be imported by `packages/providers/src/claude/sdk.ts`; the rest of the Claude
 provider uses its re-exports, so an SDK upgrade touches one file.
