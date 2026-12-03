@@ -49,7 +49,11 @@ provider uses its re-exports, so an SDK upgrade touches one file.
 sets per layer in `eslint.config.js`), `noctcore-monorepo/no-deep-package-imports` and
 `no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
 `workspace-deps-declared` lint-meta rule (every `@frisket/*` import is a declared `workspace:*`
-dependency).
+dependency). Apps are leaves: neither app imports the other, by name or by relative path, and the
+`apps-not-importable` rule fails if an app declares an entry point or anything depends on one.
+The `boundary-probe` rule lints a list of forbidden imports (desktop to sidecar, desktop to
+providers, core to `node:fs`, and so on) through the real ESLint config and fails the gate if any
+of them passes, so a config edit cannot drop a ban silently.
 
 ## Process model
 

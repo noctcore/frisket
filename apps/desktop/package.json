@@ -4,7 +4,6 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "exports": {},
   "scripts": {
     "dev": "vite",
     "build": "pnpm typecheck && vite build",
