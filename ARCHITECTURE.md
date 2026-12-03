@@ -383,7 +383,12 @@ The boot decision is the pure `bootState` in `boot.ts` over the detection result
 a missing, failed or problem-reporting CLI and a definite sign-out go to first boot, no projects
 folder goes to onboarding, otherwise home. `useBoot` reads the settings through `useSettings` and
 treats settings that fail to load as none, so a broken settings file lands in onboarding rather
-than on a dead end. The rail shows the fixed core (Pages, Layers, Tokens),
+than on a dead end. The boot check runs before any other screen: every route but `/` (and the
+dev kit) redirects to `/?next=<path>` until it has run once in the window, so a reload on
+`#/home` cannot skip it, and the start route returns to `next` (in-app paths only) when the CLI is
+ready and setup has run. If detection or settings have not answered after 15 seconds the start
+screen offers Retry; a late answer still moves on. Paths no route matches show a not-found screen
+inside the shell with a way home, since the window has no address bar. The rail shows the fixed core (Pages, Layers, Tokens),
 then the stage's own panels from `stages.ts`. The last stage and panel per project live in
 localStorage (`last-route.ts`): view state for this machine, cheap to lose, and not worth a
 sidecar round trip and a settings.json write on every tab change.
