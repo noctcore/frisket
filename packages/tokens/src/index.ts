@@ -1,36 +1,19 @@
 /**
- * The token names defined in tokens.css, for code that needs to reference a token by name (a
- * Figma export, a contrast check). The CSS file is the source of the values.
+ * The token names and colour values defined in tokens.css, for code that needs a token by name or
+ * by value (a Figma export, a contrast check). tokens.css is what the app loads; a test keeps the
+ * two in sync, so a value changed in one place and not the other fails the build.
  */
-export const COLOR_TOKENS = [
-  'bg',
-  'dot',
-  'surface',
-  'surface-2',
-  'surface-3',
-  'ink',
-  'ink-2',
-  'ink-3',
-  'line',
-  'line-2',
-  'ctl',
-  'accent',
-  'accent-ink',
-  'accent-soft',
-  'pass',
-  'pass-soft',
-  'warn',
-  'fail',
-  'fail-soft',
-] as const;
-
-export type ColorToken = (typeof COLOR_TOKENS)[number];
-
-export const SPACE_TOKENS = [1, 2, 3, 4, 5, 6, 8, 10, 16] as const;
-export const RADIUS_TOKENS = ['ctl', 'node', 'panel', 'pill'] as const;
-export const TEXT_TOKENS = ['xs', 'sm', 'md', 'lg'] as const;
-
-/** `var(--name)` for a colour token. */
-export function colorVar(token: ColorToken): string {
-  return `var(--${token})`;
-}
+export { contrastRatio, meetsAa, parseHex, relativeLuminance } from './contrast.ts';
+export {
+  COLOR_TOKENS,
+  COLOR_VALUES,
+  type ColorToken,
+  colorValue,
+  colorVar,
+  MOTION,
+  RADIUS_TOKENS,
+  SPACE_TOKENS,
+  TEXT_SIZES,
+  TEXT_TOKENS,
+  type Theme,
+} from './values.ts';
