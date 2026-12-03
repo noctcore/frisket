@@ -1,7 +1,5 @@
 import type { ProviderDetection } from '@frisket/contracts';
 
-const CLAUDE_LOGIN_DOC_URL = 'https://github.com/noctcore/frisket/blob/main/docs/claude-login.md';
-
 export interface ProviderRowProps {
   readonly detection: ProviderDetection;
 }
@@ -59,20 +57,6 @@ export function ProviderRow({ detection }: ProviderRowProps) {
       </dl>
       {problems.length > 0 ? (
         <ul className="mt-3 space-y-1 rounded-ctl bg-fail-soft p-3 text-sm text-ink">{problems}</ul>
-      ) : null}
-      {detection.providerId === 'claude' && detection.auth === 'logged-out' ? (
-        <p className="mt-3 text-xs text-ink-2">
-          Frisket uses your own signed-in CLI and never stores credentials.{' '}
-          <a
-            href={CLAUDE_LOGIN_DOC_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            How Claude login works and what Anthropic&apos;s terms allow
-          </a>
-          .
-        </p>
       ) : null}
     </li>
   );
