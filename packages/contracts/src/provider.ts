@@ -60,6 +60,7 @@ export const ProviderErrorCodeSchema = z.enum([
   'invalid-input',
   'unsupported',
   'timeout',
+  'interrupt-timeout',
   'rate-limited',
   'provider-failure',
 ]);

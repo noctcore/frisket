@@ -37,6 +37,8 @@ pub enum ProviderErrorCode {
     Unsupported,
     #[serde(rename = "timeout")]
     Timeout,
+    #[serde(rename = "interrupt-timeout")]
+    InterruptTimeout,
     #[serde(rename = "rate-limited")]
     RateLimited,
     #[serde(rename = "provider-failure")]
