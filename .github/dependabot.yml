@@ -62,12 +62,12 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # React, react-dom and their types move together across major versions.
       react:
-        patterns: ['react', 'react-dom']
-        update-types: [minor, patch]
+        patterns: ['react', 'react-dom', '@types/react', '@types/react-dom']
+      # Tailwind CSS and its Vite plugin move together on the same release line.
       tailwindcss:
         patterns: ['tailwindcss', '@tailwindcss/*']
-        update-types: [minor, patch]
       dev-dependencies:
         dependency-type: development
         update-types: [minor, patch]
