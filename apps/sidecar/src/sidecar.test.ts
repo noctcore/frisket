@@ -131,6 +131,49 @@ describe('sidecar protocol', () => {
     });
   });
 
+  it('forwards a permission request and routes the reply back to the session', async () => {
+    const asking = new FakeProvider({
+      id: 'fake',
+      script: () => [
+        { type: 'permission', toolName: 'Bash', input: { command: 'ls' } },
+        { type: 'text', text: 'listed' },
+      ],
+    });
+    const { request, out } = harness(new ProviderRegistry().register(asking));
+    const started = await request('s1', 'session.start', { providerId: 'fake', cwd: '/tmp' });
+    const sessionId =
+      started?.kind === 'response' ? (started.result as { sessionId: string }).sessionId : '';
+    await request('s2', 'session.send', { sessionId, text: 'list files' });
+    const sessionEvents = () =>
+      out.flatMap((message) =>
+        message.kind === 'event' && message.event.type === 'session.event'
+          ? [message.event.event]
+          : [],
+      );
+    await expect
+      .poll(() => sessionEvents().find((event) => event.type === 'permission-request'))
+      .toMatchObject({ toolName: 'Bash', projectPath: '/tmp' });
+    const asked = sessionEvents().find((event) => event.type === 'permission-request');
+    const requestId = asked?.type === 'permission-request' ? asked.requestId : '';
+    expect(
+      await request('p1', 'session.permission-reply', {
+        sessionId,
+        requestId,
+        decision: 'allow-once',
+      }),
+    ).toMatchObject({ kind: 'response', result: {} });
+    await expect.poll(() => sessionEvents().at(-1)?.type).toBe('done');
+    expect(
+      await request('p2', 'session.permission-reply', { sessionId, requestId, decision: 'deny' }),
+    ).toMatchObject({
+      kind: 'error',
+      error: { code: 'provider-error', providerCode: 'invalid-input' },
+    });
+    expect(
+      await request('p3', 'session.permission-reply', { sessionId, requestId, decision: 'maybe' }),
+    ).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
+  });
+
   it('closes open sessions on shutdown', async () => {
     const { sidecar, request } = harness();
     await request('s1', 'session.start', { providerId: 'fake', cwd: '/tmp' });
