@@ -1,9 +1,11 @@
 import { Check, CircleX, Info, TriangleAlert, X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from './Button.tsx';
 import { cx } from './cx.ts';
 import { IconButton } from './IconButton.tsx';
+import { useTopModal } from './modal-stack.ts';
 import { useToastDismiss, useToastQueue } from './Toast.hooks.ts';
 import { ToastContext, type ToastEntry } from './toast-context.ts';
 
@@ -63,23 +65,28 @@ export interface ToastProviderProps {
   readonly children: ReactNode;
 }
 
-/** Holds the toasts and renders them bottom right in a polite live region. */
+/**
+ * Holds the toasts and renders them bottom right in a polite live region. `aria-atomic` is off so
+ * a new toast is read on its own instead of the whole stack again. While a modal Dialog is open
+ * the region moves into it, since everything outside a modal dialog is inert.
+ */
 export function ToastProvider({ children }: ToastProviderProps) {
   const { toasts, api } = useToastQueue();
+  const modal = useTopModal();
   const items = toasts.map((toast) => (
     <ToastItem key={toast.id} toast={toast} onDismiss={api.dismiss} />
   ));
+  const region = (
+    <section aria-label="Notifications" className="pointer-events-none fixed bottom-4 right-4 z-40">
+      <div role="status" aria-live="polite" aria-atomic="false">
+        <ol className="flex flex-col items-end gap-2">{items}</ol>
+      </div>
+    </section>
+  );
   return (
     <ToastContext value={api}>
       {children}
-      <section
-        aria-label="Notifications"
-        className="pointer-events-none fixed bottom-4 right-4 z-40"
-      >
-        <div role="status" aria-live="polite">
-          <ol className="flex flex-col items-end gap-2">{items}</ol>
-        </div>
-      </section>
+      {modal === null ? region : createPortal(region, modal)}
     </ToastContext>
   );
 }
