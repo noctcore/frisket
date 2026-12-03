@@ -118,6 +118,35 @@ describe('writeTemplate when the tree changes while it writes', () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
+  it('refuses a folder level it did not make, such as a link placed before it', async () => {
+    hooks.afterClose = async (path) => {
+      if (!path.endsWith('package.json') || hooks.afterClose === null) return;
+      hooks.afterClose = null;
+      await symlink(outside, join(appRoot, 'nested'), 'junction');
+    };
+
+    const result = await write(['package.json', 'nested/a.html']);
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'folder-changed',
+      leftFiles: ['package.json'],
+    });
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it('reports a folder swapped during the last write instead of success', async () => {
+    hooks.afterClose = once('b.html', swapNestedForLink);
+
+    const result = await write(['package.json', 'nested/a.html', 'nested/b.html']);
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'folder-changed',
+      leftFiles: ['package.json', 'nested/a.html', 'nested/b.html'],
+    });
+  });
+
   it('never removes a file someone else put in a folder it made', async () => {
     let opens = 0;
     hooks.beforeOpen = async (path) => {

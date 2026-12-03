@@ -30,7 +30,10 @@ async function fileIdentity(path: string): Promise<Identity | null> {
 }
 
 // Windows reports these while an indexer or antivirus briefly holds a just written file.
-const TRANSIENT = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY']);
+// ENOTEMPTY is transient only there (a delete pending in a folder); elsewhere it is final.
+const TRANSIENT = new Set(
+  process.platform === 'win32' ? ['EBUSY', 'EPERM', 'ENOTEMPTY'] : ['EBUSY', 'EPERM'],
+);
 
 /** Run `step`, retrying a few times on a transient Windows lock error; give up quietly. */
 async function withRetry(step: () => Promise<unknown>): Promise<void> {
@@ -60,7 +63,9 @@ export class FolderChangedError extends Error {
  * The folders and files one template write creates under `root`, each pinned by its identity so
  * the writer can tell when a path no longer leads where it did: a folder renamed away and
  * replaced by a link, for example. Writes stop when a pinned folder changes, and cleanup removes
- * only entries that are still the very ones this writer created.
+ * only entries that are still the very ones this writer created when it checks. A change between
+ * a check and the next `open`, `unlink` or `rmdir` is not caught: the checks narrow the race, they
+ * do not close it.
  */
 export class CreatedTree {
   private readonly pinned = new Map<string, Identity>();
@@ -141,7 +146,8 @@ export class CreatedTree {
    * Take back what this write created. When any pinned folder changed, nothing is removed: a
    * path may now lead somewhere else. Otherwise each file is unlinked only while it is still the
    * file this writer created, and each folder is removed with `rmdir`, which never removes a
-   * folder that holds something. Returns the template names of the files left in place.
+   * folder that holds something. Returns the template names of the files left in place. A swap
+   * between a file's identity check and its `unlink` is still followed (see the class comment).
    */
   async removeAll(): Promise<readonly string[]> {
     if ((await this.changedFolder()) !== null) return this.writtenFiles;
