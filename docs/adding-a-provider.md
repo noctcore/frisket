@@ -55,6 +55,7 @@ export class CodexProvider extends AgentProvider {
       fileEdits: true,
       costReporting: false,
       images: false,
+      permissions: true,
     };
   }
 
@@ -104,6 +105,12 @@ becomes `done { reason: "interrupted" }`. If `runTurn` ignores the abort for `in
 class calls `terminateTurn` and ends the turn with one `error { code: "interrupt-timeout" }`; a
 provider that runs a process must kill it there, or the process outlives the turn.
 
+If the CLI asks before using tools, set the `permissions` capability and answer its callback with
+`context.requestPermission({ toolName, input, paths, signal })`. Pass every path the call touches in
+`paths`: the base class denies anything outside the project folder without asking, emits the
+`permission-request` event, waits for the reply and denies on interrupt, close or timeout. Never
+approve on the CLI's behalf.
+
 Report file changes as `file-edit` events after the tool result confirms them, and keep tool output
 bounded (see `MAX_TOOL_RESULT_CHARS` in the Claude mapper).
 
@@ -137,6 +144,10 @@ describe.runIf(live)('codex against the real CLI', () => {
     abortIgnoring: {
       createProvider: () => new CodexProvider({ dropAbort: true }),
       closeWithinMs: 6_000,
+    },
+    // Required when the provider sets the `permissions` capability.
+    permissions: {
+      prompt: 'Use the shell tool to run exactly this command: echo frisket',
     },
   });
 });
