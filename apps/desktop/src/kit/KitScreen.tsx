@@ -41,8 +41,8 @@ const THEMES = [
 ] as const satisfies readonly { value: ThemeMode; label: string; icon: ReactNode }[];
 
 /**
- * The dev-only component kit: every component in both themes, side by side. Open it with `?kit`
- * on the dev server (add `&theme=dark` to pin the page theme).
+ * The dev-only component kit: every component in both themes, side by side. Open `#/kit` on the
+ * dev server (add `?theme=dark` to pin the page theme).
  */
 export function KitScreen() {
   const { theme, setTheme, railItem, setRailItem } = useKitShell();

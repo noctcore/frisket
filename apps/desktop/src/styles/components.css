@@ -139,7 +139,9 @@
   }
   .segment[aria-checked='true'],
   .tab[aria-selected='true'],
+  .tab[aria-current='page'],
   .rail-item[aria-current='page'],
+  .rail-item[aria-current='true'],
   .chip[data-selected] {
     forced-color-adjust: none;
     background: Highlight;
