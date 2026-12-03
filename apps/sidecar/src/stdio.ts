@@ -28,7 +28,10 @@ export function createLineWriter(stream: Writable): (line: string) => void {
   };
 }
 
-/** Feed stdin to the sidecar until it closes, then shut the sidecar down. */
+/**
+ * Feed stdin to the sidecar until it closes and every request read so far has been answered.
+ * Shutting down is the caller's job (see `installShutdown`), so it can be bounded.
+ */
 export async function pumpStdin(
   stdin: Readable,
   sidecar: Sidecar,
@@ -45,5 +48,4 @@ export async function pumpStdin(
     }
   }
   await Promise.allSettled(inFlight);
-  await sidecar.shutdown();
 }
