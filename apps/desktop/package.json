@@ -13,20 +13,27 @@
     "build:app": "tauri build --config src-tauri/tauri.release.conf.json"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/geist-mono": "5.3.0",
     "@frisket/contracts": "workspace:*",
     "@frisket/core": "workspace:*",
     "@frisket/tokens": "workspace:*",
     "@tauri-apps/api": "2.12.5",
+    "lucide-react": "1.81.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
     "@tauri-apps/cli": "2.12.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.13",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "happy-dom": "21.0.4",
     "tailwindcss": "4.3.5",
     "vite": "8.4.0",
     "vitest": "5.1.2"
