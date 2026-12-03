@@ -36,6 +36,8 @@ export const DESKTOP_ALLOWED_IMPORTS = [
   'lucide-react',
   '@fontsource-variable/geist',
   '@fontsource-variable/geist-mono',
+  'tailwind-merge',
+  '@tanstack/react-router',
 ];
 
 /** Extra packages allowed only in `apps/desktop/src` test files (`*.test.{ts,tsx}`). */
