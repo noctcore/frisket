@@ -73,8 +73,61 @@ bundles it. A release build without that config stops in `build.rs` with a messa
 - Conventional commits, `type(scope): lowercase summary`, enforced by commitlint. The scope is a
   workspace folder name (`desktop`, `sidecar`, `contracts`, `providers`, `core`, `tokens`) or one of
   `repo`, `ci`, `docs`, `deps`. A lint-meta rule fails when a new workspace has no scope.
-- One logical change per commit. Work on a branch and open a pull request.
+- One logical change per commit. Work on a branch (`feat/`, `fix/`, `chore/`, `docs/`) and open a
+  pull request; nothing goes straight to `main`.
 - The pre-commit hook runs ESLint and Prettier on staged files.
+- No `Co-Authored-By` trailers and no "generated with" footers in commits or pull request text.
+
+## Issues and labels
+
+Work is tracked in issues, grouped by milestone (`v0.1.0` to `v1.0.0`) and listed in the pinned
+"Roadmap to v1.0" issue. Each issue says what to build and has acceptance criteria as checkboxes;
+it is sized so one person can finish it in one pull request. Pick one from the current milestone,
+say so in a comment, and take it whole: if part of it is blocked, split that part into its own issue
+first.
+
+Labels come from the repository's label list; do not invent new ones.
+
+| Kind     | Labels                                                                                                                                                            |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Type     | `bug`, `enhancement`, `documentation`, `ci`, `dependencies`, `security`                                                                                           |
+| Area     | `area: desktop`, `ui`, `sidecar`, `contracts`, `providers`, `core`, `direction`, `blocks`, `skills`, `gate`, `workspace`, `export`, `settings`, `docs`, `tooling` |
+| Priority | `P1-high`, `P2-medium`, `P3-low`                                                                                                                                  |
+| Platform | `platform: windows`, `platform: macos`                                                                                                                            |
+| Status   | `status: in progress`, `status: blocked` (waiting on the owner, a package or hardware)                                                                            |
+
+## Pull requests
+
+1. Branch from `main` and keep the change to one issue.
+2. Run `pnpm gate` (or the targeted checks for what you touched, then the full gate before you ask
+   for review). CI runs the same gate on Ubuntu and Windows; both checks must be green.
+3. Add a changeset when the change is visible to someone using the app (see below).
+4. Open the pull request with a title in the commit format, fill in the template, link the issue with
+   `Closes #n`, and copy that issue's type, `area: *` and priority labels. For a UI change, attach
+   before and after screenshots in light and dark.
+5. A maintainer reviews and merges. Do not merge your own pull request unless the maintainer has
+   said that repository rules allow it.
+
+Reviewers look at the diff, at what CI cannot see (a boundary crossed, a permission widened, a
+secret in a log) and at whether the change weakens the gate itself.
+
+## Changesets
+
+The app has one version, the one in `apps/desktop/package.json`; `tauri.conf.json`, `Cargo.toml` and
+the lockfile carry the same number. [Changesets](https://github.com/changesets/changesets) bumps it
+and writes `apps/desktop/CHANGELOG.md`. Every other workspace is private and ignored, and nothing is
+published to npm.
+
+```sh
+pnpm changeset          # describe the change and pick patch or minor
+pnpm version-packages   # bump the version, update the changelog, sync the other manifests
+pnpm version:check      # fail when the version files disagree
+```
+
+A change someone using the app would notice needs a changeset naming `@frisket/desktop`: a new
+screen or behaviour is `minor` and a fix is `patch` while the version is 0.x. Docs, tests, CI and
+internal refactors do not need one; add an empty one with `pnpm changeset --empty` if you want the
+changeset check to pass explicitly. Write the summary for a reader of the changelog.
 
 ## Writing style
 
