@@ -1,7 +1,7 @@
 import { DEFAULT_SETTINGS, type ProviderDetection, type Settings } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
-import DETECTED from '../features/first-boot/fixtures/claude-detections.json';
+import { DETECTED } from '../features/first-boot/fixtures/claude-detections.ts';
 import { bootRoute, bootState } from './boot.ts';
 
 const READY_CLI: ProviderDetection = {
@@ -63,8 +63,7 @@ describe('bootState', () => {
     ['versionUnreadable', 'cli-missing'],
     ['missing', 'cli-missing'],
   ] as const)('the real detector output %s boots as %s', (name, expected) => {
-    const detection: ProviderDetection = DETECTED[name];
-    expect(bootState({ providers: [detection], settings: ONBOARDED })).toBe(expected);
+    expect(bootState({ providers: [DETECTED[name]], settings: ONBOARDED })).toBe(expected);
   });
 
   it('reads the provider the settings name, not the first one listed', () => {
