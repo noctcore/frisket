@@ -1,0 +1,26 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/core"
+    },
+    {
+      "path": "./packages/contracts"
+    },
+    {
+      "path": "./packages/tokens"
+    },
+    {
+      "path": "./packages/providers"
+    },
+    {
+      "path": "./apps/sidecar"
+    },
+    {
+      "path": "./apps/desktop"
+    },
+    {
+      "path": "./.noctcore/lint-meta"
+    }
+  ]
+}

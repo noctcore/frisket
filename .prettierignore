@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+dist/
+.turbo/
+coverage/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/icons/
+*.rs
