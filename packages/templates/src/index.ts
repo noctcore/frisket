@@ -13,7 +13,6 @@ export {
   type ProjectNameCheck,
 } from './project-name.ts';
 export {
-  APP_FOLDER,
   templateSourceRoot,
   type WriteTemplateErrorCode,
   type WriteTemplateOptions,

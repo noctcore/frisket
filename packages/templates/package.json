@@ -12,6 +12,9 @@
     "test": "vitest run",
     "smoke": "node scripts/smoke.ts"
   },
+  "dependencies": {
+    "@frisket/core": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "22.20.5",
     "vitest": "5.1.2"

@@ -2,11 +2,10 @@ import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promis
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { PROJECT_LAYOUT } from '@frisket/core';
+
 import { type NameEncoding, PROJECT_NAME_PLACEHOLDER, type TemplateManifest } from './manifest.ts';
 import { checkProjectName } from './project-name.ts';
-
-/** The folder inside a project that holds the generated app. */
-export const APP_FOLDER = 'app';
 
 export type WriteTemplateErrorCode =
   | 'invalid-name'
@@ -138,7 +137,7 @@ export async function writeTemplate(options: WriteTemplateOptions): Promise<Writ
     return fail('not-absolute', `The project path ${projectRoot} is not absolute.`);
   }
   const sourceRoot = options.sourceRoot ?? templateSourceRoot(template);
-  const appRoot = join(projectRoot, APP_FOLDER);
+  const appRoot = join(projectRoot, ...PROJECT_LAYOUT.app);
 
   const plan: { readonly file: string; readonly source: string; readonly target: string }[] = [];
   for (const file of template.files) {
