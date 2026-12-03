@@ -177,13 +177,17 @@ the next write. The shell does not read the manifest, so it has no Rust export.
 Ids that end up in file or folder names (the project id, the session id that keys transcripts,
 the template id) are limited to letters, digits, `-` and `_` with a length cap, so none can carry
 a path. Core holds the same rules as patterns and every manifest a core function returns goes
-through `validateManifest`, so a core ok always meets the contract; a sidecar test checks that
-core is never looser than the schema.
+through `validateManifest`, so a core ok always meets the contract: timestamps must print back as
+the same date and time (no February 30 or hour 24), devices and the manifest carry exactly their
+known keys, and names and labels refuse controls, bidirectional marks and overrides, zero width
+characters, the byte order mark and lone surrogates. A sidecar test generates thousands of near
+miss manifests from a fixed seed and fails if core accepts one the schema refuses.
 
 `readProjectManifest` never throws, because the recent list is rebuilt by scanning folders: a
 missing file or folder is `missing`, any other read failure (a folder named `project.json`, no
-permission, a lock) is `unreadable` with its errno, and a leading byte order mark (Windows
-PowerShell 5 writes one) is stripped before parsing.
+permission, a lock) is `unreadable` with its errno, a file over 1 MB is `too-large` (read with
+a bounded buffer, never in full), and a leading byte order mark (Windows PowerShell 5 writes one)
+is stripped before parsing.
 
 **Stages** move one step at a time. `advanceStage(manifest, from, now)` is the only way forward and
 fails with `stage-mismatch` when the project is no longer at `from` (a double click cannot skip a
