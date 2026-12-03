@@ -3,12 +3,13 @@ import { DEFAULT_SETTINGS, type ProviderDetection, type Settings } from '@friske
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SidecarClient } from '../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../lib/transport.ts';
 import { readLastRoute } from './last-route.ts';
 import { createAppRouter } from './router.tsx';
+import { BOOT_TIMEOUT_MS } from './screens/BootScreen.hooks.ts';
 
 const CLAUDE: ProviderDetection = {
   providerId: 'claude',
@@ -40,18 +41,50 @@ function clientWith(
   return new SidecarClient(transport);
 }
 
+function mount(client: SidecarClient, path: string) {
+  const router = createAppRouter(client, createMemoryHistory({ initialEntries: [path] }));
+  render(<RouterProvider router={router} />);
+  return router;
+}
+
+/**
+ * Opens `path` the way a reload does: through the boot check, which returns to `path` when the
+ * CLI is ready and setup has run (the default here), and waits until the check has moved on.
+ */
 async function open(
   path: string,
   providers: readonly ProviderDetection[] = [CLAUDE],
-  settings: Settings | null = DEFAULT_SETTINGS,
+  settings: Settings | null = ONBOARDED,
 ) {
-  const router = createAppRouter(
-    clientWith(providers, settings),
-    createMemoryHistory({ initialEntries: [path] }),
-  );
-  render(<RouterProvider router={router} />);
+  const router = mount(clientWith(providers, settings), path);
   await act(() => router.load());
+  await waitFor(() => {
+    expect(router.state.location.pathname).not.toBe('/');
+    expect(router.state.status).toBe('idle');
+  });
   return router;
+}
+
+/** A transport whose answers the test releases by hand, one method at a time. */
+function heldTransport() {
+  const held = new Map<string, (value: unknown) => void>();
+  const transport: SidecarTransport = {
+    name: 'held',
+    request: (method) =>
+      new Promise((resolve) => {
+        held.set(method, resolve);
+      }),
+  };
+  const release = async (method: string, value: unknown) => {
+    await waitFor(() => {
+      expect(held.has(method)).toBe(true);
+    });
+    await act(async () => {
+      held.get(method)?.(value);
+      await Promise.resolve();
+    });
+  };
+  return { client: new SidecarClient(transport), release };
 }
 
 afterEach(() => {
@@ -74,7 +107,7 @@ describe('routes', () => {
   });
 
   it('the start route sends a usable CLI with no settings to onboarding', async () => {
-    const router = await open('/');
+    const router = await open('/', [CLAUDE], DEFAULT_SETTINGS);
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/onboarding');
     });
@@ -99,6 +132,81 @@ describe('routes', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/first-boot');
     });
+  });
+
+  it.each(['/nope', '/projects/a/b/c'])(
+    '%s shows the not-found screen with one h1 and a way home',
+    async (path) => {
+      const user = userEvent.setup();
+      const router = await open(path);
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Nothing here' });
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+      expect(screen.getByRole('main').contains(heading)).toBe(true);
+      await user.click(screen.getByRole('button', { name: 'Go home' }));
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/home');
+      });
+    },
+  );
+
+  it('a reload on a shell screen goes through the boot check first', async () => {
+    const router = await open('/home', [{ ...CLAUDE, auth: 'logged-out' }]);
+    expect(router.state.location.pathname).toBe('/first-boot');
+  });
+
+  it('a crafted next that leaves the app is ignored', async () => {
+    const router = await open('/?next=//example.com/x');
+    expect(router.state.location.pathname).toBe('/home');
+  });
+
+  it('boot waits for detection when settings answer first, with no flash', async () => {
+    const { client, release } = heldTransport();
+    const router = mount(client, '/');
+    await act(() => router.load());
+    await release('settings.get', { settings: ONBOARDED, recovery: null });
+    expect(router.state.location.pathname).toBe('/');
+    await release('providers.detect', { providers: [CLAUDE] });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/home');
+    });
+  });
+
+  it('boot waits for settings when detection answers first, with no flash', async () => {
+    const { client, release } = heldTransport();
+    const router = mount(client, '/');
+    await act(() => router.load());
+    await release('providers.detect', { providers: [CLAUDE] });
+    expect(router.state.location.pathname).toBe('/');
+    await release('settings.get', { settings: ONBOARDED, recovery: null });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/home');
+    });
+  });
+
+  it('a sidecar that never answers shows Retry, and a late answer still moves on', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { client, release } = heldTransport();
+      const router = mount(client, '/');
+      await act(() => router.load());
+      await act(() => vi.advanceTimersByTimeAsync(BOOT_TIMEOUT_MS));
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
+        'Frisket is not answering',
+      );
+      expect(screen.getByRole('alert').textContent).toMatch(/has not replied/);
+      await act(async () => {
+        screen.getByRole('button', { name: 'Try again' }).click();
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Opening Frisket');
+      await release('providers.detect', { providers: [CLAUDE] });
+      await release('settings.get', { settings: ONBOARDED, recovery: null });
+      await waitFor(() => {
+        expect(router.state.location.pathname).toBe('/home');
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('an unknown stage falls back to the first stage', async () => {
