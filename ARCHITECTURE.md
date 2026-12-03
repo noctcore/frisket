@@ -67,7 +67,10 @@ of them passes, so a config edit cannot drop a ban silently.
    carries responses, errors and events, stderr carries logs only. In a packaged app it is the
    `bun build --compile` binary that Tauri ships as an `externalBin`
    (`binaries/frisket-sidecar-<target-triple>`); in development the shell runs `bun run` on the
-   TypeScript entry.
+   TypeScript entry. That fallback is compiled into debug builds only: a release build has no
+   source launcher, reports a missing sidecar as `failed`, and `build.rs` refuses a release
+   build whose Tauri config does not bundle the sidecar (`pnpm --filter @frisket/desktop
+build:app` uses the release config).
 3. **The agent CLI.** `ClaudeProvider` drives the user's installed, signed-in `claude` executable
    through the Agent SDK (`pathToClaudeCodeExecutable`). Frisket never ships the CLI inside an
    archive and never handles credentials; detection reads only the login state and its method, never

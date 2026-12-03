@@ -5,5 +5,26 @@ fn main() {
     if let Err(error) = std::fs::create_dir_all(&dist) {
         println!("cargo:warning=could not create {}: {error}", dist.display());
     }
+    require_sidecar_in_release();
     tauri_build::build();
+}
+
+/// A release build must bundle the compiled sidecar. `tauri.conf.json` leaves `externalBin` out
+/// so `cargo check` and `tauri dev` work without a compiled sidecar; the release config adds it,
+/// and the Tauri CLI hands that merge to this script in `TAURI_CONFIG`. A plain `tauri build` or
+/// `cargo build --release` without it would produce an app that cannot start its sidecar, so it
+/// stops here instead. `FRISKET_ALLOW_UNBUNDLED=1` lets release-mode tests compile.
+fn require_sidecar_in_release() {
+    println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
+    println!("cargo:rerun-if-env-changed=FRISKET_ALLOW_UNBUNDLED");
+    let release = std::env::var("PROFILE").is_ok_and(|profile| profile == "release");
+    let bundles_sidecar = std::env::var("TAURI_CONFIG")
+        .is_ok_and(|config| config.contains("externalBin") && config.contains("frisket-sidecar"));
+    let allowed = std::env::var("FRISKET_ALLOW_UNBUNDLED").is_ok_and(|value| value == "1");
+    if release && !bundles_sidecar && !allowed {
+        panic!(
+            "release builds must bundle the sidecar: run `pnpm --filter @frisket/desktop build:app` \
+             (tauri build --config src-tauri/tauri.release.conf.json)"
+        );
+    }
 }

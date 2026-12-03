@@ -9,7 +9,8 @@
     "build": "pnpm typecheck && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:app": "tauri build --config src-tauri/tauri.release.conf.json"
   },
   "dependencies": {
     "@frisket/contracts": "workspace:*",

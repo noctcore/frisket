@@ -6,7 +6,9 @@ mod launcher;
 mod supervisor;
 
 pub use framing::{read_capped_line, WireLine, MAX_LINE_BYTES};
-pub use launcher::{dev_entry, Launched, Launcher, ProcessLauncher};
+#[cfg(debug_assertions)]
+pub use launcher::dev_entry;
+pub use launcher::{Launched, Launcher, ProcessLauncher};
 pub use supervisor::{
     RestartPolicy, SidecarError, SidecarStatus, Supervisor, SupervisorEvent, REQUEST_TIMEOUT,
 };
