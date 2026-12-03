@@ -9,12 +9,12 @@ const links = [
 export function SiteHeader() {
   return (
     <header className="border-b border-border">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-5">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-6 py-5">
         <a href="#top" className="font-display text-xl font-semibold tracking-tight">
           {site.name}
         </a>
         <nav aria-label="Main">
-          <ul className="flex items-center gap-6 text-sm text-text-muted">
+          <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm whitespace-nowrap text-text-muted">
             {links.map((link) => (
               <li key={link.href}>
                 <a href={link.href} className="hover:text-text">
