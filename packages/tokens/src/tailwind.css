@@ -22,8 +22,10 @@
   --color-pass: var(--pass);
   --color-pass-soft: var(--pass-soft);
   --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
   --color-fail: var(--fail);
   --color-fail-soft: var(--fail-soft);
+  --color-focus: var(--focus);
 
   --font-sans: var(--font-ui);
   --font-mono: var(--font-mono);
@@ -32,14 +34,18 @@
   --text-sm: var(--text-sm);
   --text-md: var(--text-md);
   --text-lg: var(--text-lg);
+  --text-mono: var(--text-mono);
 
   --spacing: var(--space-1);
 
   --radius-ctl: var(--radius-ctl);
+  --radius-node-sm: var(--radius-node-sm);
   --radius-node: var(--radius-node);
   --radius-panel: var(--radius-panel);
   --radius-pill: var(--radius-pill);
 
   --shadow-panel: var(--shadow);
   --ease-out: var(--ease-out);
+  --default-transition-duration: var(--duration-fast);
+  --default-transition-timing-function: var(--ease-out);
 }

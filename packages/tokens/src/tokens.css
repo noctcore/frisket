@@ -1,6 +1,7 @@
 /*
  * Frisket design tokens. Every colour carries its light and dark value through light-dark(), so
- * the theme follows the system by default; set data-theme="light" or "dark" on the root to pin it.
+ * the theme follows the system by default; set data-theme="light" or "dark" on the root (or on any
+ * subtree) to pin it, because light-dark() follows the nearest color-scheme.
  * src/index.ts lists the same names for code that needs them, and a test keeps the two in sync.
  */
 :root {
@@ -30,6 +31,7 @@
   --pass: light-dark(#1b7343, #53c98a);
   --pass-soft: light-dark(#e3f2e9, #14301f);
   --warn: light-dark(#8a5300, #e6b04e);
+  --warn-soft: light-dark(#f8eedc, #33270f);
   --fail: light-dark(#c4262e, #ff8079);
   --fail-soft: light-dark(#fcebec, #3a1a1c);
 
@@ -39,12 +41,14 @@
   --shadow: 0 1px 2px var(--sh-1), 0 8px 24px -8px var(--sh-2);
 
   /* Type */
-  --font-ui: 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+  --font-ui: 'Geist Variable', 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, 'SF Mono', Consolas, monospace;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-md: 15px;
   --text-lg: 20px;
+  /* The floor for muted and mono text: never below 13 px, even where the scale says 12. */
+  --text-mono: 13px;
   --leading: 1.45;
 
   /* Spacing (4 px grid) */
@@ -60,19 +64,36 @@
 
   /* Radii */
   --radius-ctl: 8px;
+  --radius-node-sm: 10px;
   --radius-node: 12px;
   --radius-panel: 14px;
   --radius-pill: 999px;
 
-  /* Motion */
+  /* Focus: a 2 px ring in the accent, the one place the accent marks something besides a selection
+   * or a primary action, because focus is where the selection goes next. */
+  --focus: var(--accent);
+
+  /* Motion: press is scale(.97) over 160 ms; hover changes colour only. */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --duration-press: 160ms;
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --press-scale: 0.97;
 }
 
-:root[data-theme='light'] {
+[data-theme='light'] {
   color-scheme: light;
 }
 
-:root[data-theme='dark'] {
+[data-theme='dark'] {
   color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-press: 0ms;
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --press-scale: 1;
+  }
 }
