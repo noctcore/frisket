@@ -26,6 +26,7 @@ import {
   panelOn,
   STAGE_PANELS,
 } from '../stages.ts';
+import { useAppTheme } from '../theme.hooks.ts';
 import { useRailNavigation, useShellLocation } from './ShellLayout.hooks.ts';
 import { StageTabs } from './StageTabs.tsx';
 import { TopBar } from './TopBar.tsx';
@@ -62,6 +63,7 @@ const HOME_ITEM: readonly RailItem[] = [{ id: 'home', label: 'Home', icon: <Hous
  * panels after a divider, and the top bar carries the stage tabs.
  */
 export function ShellLayout() {
+  useAppTheme();
   const location = useShellLocation();
   const { openPanel, openApp } = useRailNavigation(location);
   const crumb = useMatches({ select: (matches) => matches.at(-1)?.staticData.crumb });
