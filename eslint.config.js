@@ -12,7 +12,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
-const TS = ['**/*.{ts,tsx,mts}'];
+const TS = ['**/*.{ts,tsx,mts,cts}'];
 const JS = ['**/*.{js,mjs,cjs}'];
 const DESKTOP_SRC_ROOT = path.resolve(import.meta.dirname, 'apps', 'desktop', 'src');
 const DESKTOP_SRC_FILES = ['apps/desktop/src/**/*.{ts,tsx,mts,cts,js,mjs,cjs,jsx}'];
@@ -23,14 +23,15 @@ const DESKTOP_TEST_FILES = [
 
 /**
  * Packages that `apps/desktop/src` may import. The desktop UI layer fails closed: any new UI
- * dependency must be added here on purpose (one entry per package or scope). Keep this list in
- * sync with runtime `dependencies` in `apps/desktop/package.json`.
+ * dependency must be added here on purpose (one entry per exact package). Keep this list in sync
+ * with runtime `dependencies` in `apps/desktop/package.json`.
  */
 export const DESKTOP_ALLOWED_IMPORTS = [
   '@frisket/contracts',
   '@frisket/core',
   '@frisket/tokens',
-  '@tauri-apps/*',
+  '@tauri-apps/api',
+  '@tauri-apps/plugin-opener',
   'react',
   'react-dom',
   'lucide-react',
@@ -87,7 +88,7 @@ function staticStringValue(node) {
   return null;
 }
 
-const PLAIN_JS_EXT = /\.(?:js|mjs|cjs|jsx)$/i;
+const DISALLOWED_DESKTOP_EXT = /\.(?:js|mjs|cjs|jsx|mts|cts)$/i;
 const BANNED_GLOBALS = new Set([
   'require',
   'module',
@@ -96,23 +97,50 @@ const BANNED_GLOBALS = new Set([
   '__filename',
   'process',
   'createRequire',
+  'Buffer',
+  'global',
+  'setImmediate',
+  'clearImmediate',
 ]);
 const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
 
 /**
- * Fail-closed import allowlist for `apps/desktop/src`. Enforces TypeScript-only sources (rejects
- * `.js`, `.mjs`, `.cjs`, `.jsx`), static imports, re-exports, dynamic `import()` (static string
- * literals only), TS `import = require(...)`, intra-`src` relative imports, and rejects global
- * references to Node/CJS loader globals (`require`, `module`, `exports`, `__dirname`,
- * `__filename`, `process`, `createRequire`) including static or computed access via
- * `globalThis`/`window`/`self`.
+ * Unwrap TypeScript type assertions, non-null assertions, satisfies, optional chain wrappers, and
+ * parentheses so global-object checks cannot be bypassed by casts like `(globalThis as any)`.
+ *
+ * @param {any} node
+ */
+function unwrapExpression(node) {
+  let current = node;
+  while (
+    current &&
+    (current.type === 'TSAsExpression' ||
+      current.type === 'TSNonNullExpression' ||
+      current.type === 'TSSatisfiesExpression' ||
+      current.type === 'TSTypeAssertion' ||
+      current.type === 'ChainExpression' ||
+      current.type === 'ParenthesizedExpression')
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/**
+ * Fail-closed import allowlist for `apps/desktop/src`. Enforces `.ts`/`.tsx`-only sources (rejects
+ * `.js`, `.mjs`, `.cjs`, `.jsx`, `.mts`, `.cts`), static imports, re-exports, dynamic `import()`
+ * (static string literals only), TS `import = require(...)`, intra-`src` relative imports, bans
+ * `import.meta.glob` / `import.meta.globEager`, and rejects any reference, call, or declaration
+ * named after a Node/CJS loader global (`require`, `module`, `exports`, `__dirname`, `__filename`,
+ * `process`, `createRequire`, `Buffer`, `global`, `setImmediate`, `clearImmediate`) as well as
+ * static/computed access, destructuring, or aliasing of `globalThis`/`window`/`self`.
  */
 const desktopImportAllowlistRule = {
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Allow only TypeScript files, listed packages, and intra-src relative imports in apps/desktop/src.',
+        'Allow only .ts/.tsx files, listed packages, and intra-src relative imports in apps/desktop/src.',
     },
     schema: [
       {
@@ -125,18 +153,22 @@ const desktopImportAllowlistRule = {
       },
     ],
     messages: {
-      noPlainJs: 'Plain JavaScript files are not allowed in apps/desktop/src; use TypeScript.',
+      noDisallowedExt: 'Only .ts and .tsx files are allowed in apps/desktop/src.',
       notAllowed:
         '`{{source}}` is not in the desktop UI import allowlist (DESKTOP_ALLOWED_IMPORTS in eslint.config.js).',
       escapesSrc:
         'Relative import `{{source}}` escapes apps/desktop/src; import shared code through an allowlisted package.',
       dynamicImport:
         'Dynamic import() in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
-      bannedGlobal: 'Global `{{name}}` is not allowed in apps/desktop/src.',
+      noImportMetaGlob:
+        'import.meta.glob and import.meta.globEager are not allowed in apps/desktop/src.',
+      bannedGlobal: 'Identifier `{{name}}` is not allowed in apps/desktop/src.',
+      bannedGlobalDecl: 'Declaring `{{name}}` is not allowed in apps/desktop/src.',
       bannedGlobalAccess:
         'Accessing `{{name}}` on a global object is not allowed in apps/desktop/src.',
       dynamicGlobalAccess:
         'Computed property access on globalThis/window/self in apps/desktop/src must use a static string literal.',
+      noGlobalAlias: 'Aliasing globalThis/window/self is not allowed in apps/desktop/src.',
     },
   },
   /** @param {import('eslint').Rule.RuleContext} context */
@@ -145,15 +177,16 @@ const desktopImportAllowlistRule = {
     const allow = option?.allow ?? [];
 
     /**
-     * @param {import('estree').Node} node
+     * @param {any} node
      * @param {import('eslint').Scope.Scope} scope
      */
     function isGlobalObject(node, scope) {
-      if (node.type !== 'Identifier' || !GLOBAL_OBJECTS.has(node.name)) return false;
+      const target = unwrapExpression(node);
+      if (!target || target.type !== 'Identifier' || !GLOBAL_OBJECTS.has(target.name)) return false;
       /** @type {import('eslint').Scope.Scope | null} */
       let current = scope;
       while (current !== null) {
-        const variable = current.set.get(node.name);
+        const variable = current.set.get(target.name);
         if (variable !== undefined) return variable.defs.length === 0;
         current = current.upper;
       }
@@ -178,10 +211,47 @@ const desktopImportAllowlistRule = {
       }
     }
 
+    /**
+     * Walk every scope in the file so both unresolved globals (`through`) and any local or ambient
+     * declaration (`declare const require`, `declare function require`, variables, parameters,
+     * import aliases) named after a banned global are reported.
+     *
+     * @param {import('eslint').Scope.Scope} scope
+     * @param {Set<unknown>} reported
+     */
+    function visitScope(scope, reported) {
+      for (const variable of scope.variables) {
+        if (!BANNED_GLOBALS.has(variable.name)) continue;
+        for (const def of variable.defs) {
+          if (def.name && !reported.has(def.name)) {
+            reported.add(def.name);
+            context.report({
+              node: def.name,
+              messageId: 'bannedGlobalDecl',
+              data: { name: variable.name },
+            });
+          }
+        }
+        for (const ref of variable.references) {
+          if (!reported.has(ref.identifier)) {
+            reported.add(ref.identifier);
+            context.report({
+              node: ref.identifier,
+              messageId: 'bannedGlobal',
+              data: { name: variable.name },
+            });
+          }
+        }
+      }
+      for (const child of scope.childScopes) {
+        visitScope(child, reported);
+      }
+    }
+
     return {
       Program(node) {
-        if (PLAIN_JS_EXT.test(context.filename)) {
-          context.report({ node, messageId: 'noPlainJs' });
+        if (DISALLOWED_DESKTOP_EXT.test(context.filename)) {
+          context.report({ node, messageId: 'noDisallowedExt' });
         }
       },
       'Program:exit'(programNode) {
@@ -199,18 +269,16 @@ const desktopImportAllowlistRule = {
             });
           }
         }
-        for (const variable of globalScope.variables) {
-          if (variable.defs.length > 0 || !BANNED_GLOBALS.has(variable.name)) continue;
-          for (const ref of variable.references) {
-            if (!reported.has(ref.identifier)) {
-              reported.add(ref.identifier);
-              context.report({
-                node: ref.identifier,
-                messageId: 'bannedGlobal',
-                data: { name: variable.name },
-              });
-            }
-          }
+        visitScope(globalScope, reported);
+      },
+      CallExpression(node) {
+        const callee = unwrapExpression(node.callee);
+        if (!callee || callee.type !== 'Identifier' || !BANNED_GLOBALS.has(callee.name)) return;
+        context.report({ node, messageId: 'bannedGlobal', data: { name: callee.name } });
+        if (callee.name === 'require') {
+          const arg = node.arguments[0];
+          const source = arg && arg.type !== 'SpreadElement' ? staticStringValue(arg) : null;
+          if (source !== null) check(arg, source);
         }
       },
       ImportDeclaration(node) {
@@ -234,6 +302,23 @@ const desktopImportAllowlistRule = {
         check(node.source, source);
       },
       MemberExpression(node) {
+        const obj = unwrapExpression(node.object);
+        if (
+          obj &&
+          obj.type === 'MetaProperty' &&
+          obj.meta.name === 'import' &&
+          obj.property.name === 'meta'
+        ) {
+          const propName = node.computed
+            ? staticStringValue(node.property)
+            : node.property.type === 'Identifier'
+              ? node.property.name
+              : null;
+          if (propName === null || propName === 'glob' || propName === 'globEager') {
+            context.report({ node, messageId: 'noImportMetaGlob' });
+          }
+          return;
+        }
         if (!isGlobalObject(node.object, context.sourceCode.getScope(node))) return;
         if (!node.computed) {
           if (node.property.type === 'Identifier' && BANNED_GLOBALS.has(node.property.name)) {
@@ -259,11 +344,9 @@ const desktopImportAllowlistRule = {
         }
       },
       VariableDeclarator(node) {
-        if (
-          node.id.type !== 'ObjectPattern' ||
-          !node.init ||
-          !isGlobalObject(node.init, context.sourceCode.getScope(node))
-        ) {
+        if (!node.init || !isGlobalObject(node.init, context.sourceCode.getScope(node))) return;
+        if (node.id.type !== 'ObjectPattern') {
+          context.report({ node, messageId: 'noGlobalAlias' });
           return;
         }
         for (const prop of node.id.properties) {
@@ -293,6 +376,16 @@ const desktopImportAllowlistRule = {
               });
             }
           }
+        }
+      },
+      AssignmentExpression(node) {
+        if (isGlobalObject(node.right, context.sourceCode.getScope(node))) {
+          context.report({ node, messageId: 'noGlobalAlias' });
+        }
+      },
+      AssignmentPattern(node) {
+        if (isGlobalObject(node.right, context.sourceCode.getScope(node))) {
+          context.report({ node, messageId: 'noGlobalAlias' });
         }
       },
       TSImportEqualsDeclaration(/** @type {any} */ node) {
@@ -453,10 +546,6 @@ export default tseslint.config(
   },
   // Fail-closed import allowlist for the desktop UI layer (every JS/TS extension under src/).
   {
-    files: ['apps/desktop/src/**/*.cts'],
-    languageOptions: { parser: tseslint.parser },
-  },
-  {
     files: ['apps/desktop/src/**/*.jsx'],
     languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
   },
@@ -466,6 +555,8 @@ export default tseslint.config(
     plugins: { frisket: frisketPlugin },
     rules: {
       'frisket/desktop-import-allowlist': ['error', { allow: DESKTOP_ALLOWED_IMPORTS }],
+      'no-eval': 'error',
+      'no-new-func': 'error',
     },
   },
   {
@@ -476,6 +567,8 @@ export default tseslint.config(
         'error',
         { allow: [...DESKTOP_ALLOWED_IMPORTS, ...DESKTOP_TEST_ALLOWED_IMPORTS] },
       ],
+      'no-eval': 'error',
+      'no-new-func': 'error',
     },
   },
   // The sidecar's process entry owns its shutdown path, which ends with an explicit exit.

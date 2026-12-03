@@ -7,97 +7,226 @@ const RULE = 'boundary-probe';
 const BOUNDARY_RULES: ReadonlySet<string> = new Set([
   'noctcore-architecture/no-restricted-imports-layered',
   'frisket/desktop-import-allowlist',
+  'no-eval',
+  'no-new-func',
 ]);
 const REEXPORT_FIXTURE_MANIFEST = '.noctcore/lint-meta/fixtures/reexport-banned/package.json';
 
 interface IProbe {
   /** A repo-relative path the probe pretends to live at. It is never written to disk. */
   readonly file: string;
-  readonly specifier: string;
-  readonly kind?:
-    | 'static'
-    | 'dynamic'
-    | 'dynamic-expr'
-    | 'require-alias'
-    | 'global-computed-require'
-    | 'global-computed-dynamic'
-    | 'process-global'
-    | 'create-require'
-    | 'plain-js'
-    | 'plain-cjs'
-    | 'plain-jsx';
+  readonly label: string;
+  /** Literal TypeScript/JavaScript source to lint at `file`. */
+  readonly code: string;
+}
+
+function staticImportProbe(file: string, specifier: string): IProbe {
+  return {
+    file,
+    label: specifier,
+    code: `import * as probe from '${specifier}';\nexport { probe };\n`,
+  };
 }
 
 /**
- * Imports that must never pass lint. Each one is linted as text at a virtual path inside the
- * layer, so a config change that silently drops a ban fails the gate instead of passing it.
+ * Imports and loader patterns that must never pass lint. Each one is linted as text at a virtual
+ * path inside the layer, so a config change that silently drops a guard fails the gate.
  */
 export const BOUNDARY_PROBES: readonly IProbe[] = [
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '@frisket/sidecar' },
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '../../sidecar/src/registry.ts' },
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '@frisket/providers' },
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '@anthropic-ai/claude-agent-sdk' },
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: 'node:fs' },
-  {
-    file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: '../../../packages/providers/src/index.ts',
-  },
-  {
-    file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: 'react/../../packages/providers/src/index.ts',
-  },
-  {
-    file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: 'lucide-react/../../../../packages/providers/src/index.ts',
-  },
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', '@frisket/sidecar'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', '../../sidecar/src/registry.ts'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', '@frisket/providers'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', '@anthropic-ai/claude-agent-sdk'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', 'node:fs'),
+  staticImportProbe(
+    'apps/desktop/src/boundary-probe.ts',
+    '../../../packages/providers/src/index.ts',
+  ),
+  staticImportProbe(
+    'apps/desktop/src/boundary-probe.ts',
+    'react/../../packages/providers/src/index.ts',
+  ),
+  staticImportProbe(
+    'apps/desktop/src/boundary-probe.ts',
+    'lucide-react/../../../../packages/providers/src/index.ts',
+  ),
+  // Exact Tauri package allowlist (no @tauri-apps/* wildcard) and prefix lookalikes.
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', '@tauri-apps/plugin-fs'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', 'tailwind-merge-evil'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', '@tanstack/react-router-evil'),
   // Test-only packages must not be allowed in plain src files.
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: 'vitest' },
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '@testing-library/react' },
-  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '<dynamic>', kind: 'dynamic-expr' },
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', 'vitest'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', '@testing-library/react'),
+  // Dynamic import(), TS import = require, import.meta.glob, eval/Function.
   {
     file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: 'require (alias)',
-    kind: 'require-alias',
+    label: 'dynamic import(expr)',
+    code: 'export const probe = (specifier: string) => import(specifier);\n',
   },
   {
     file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: "globalThis['require']",
-    kind: 'global-computed-require',
+    label: "import x = require('node:fs')",
+    code: "import x = require('node:fs');\nexport { x };\n",
   },
   {
     file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: 'globalThis[key]',
-    kind: 'global-computed-dynamic',
+    label: 'import.meta.glob',
+    code: "export const probe = import.meta.glob('../../../packages/**/*.ts');\n",
   },
   {
     file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: 'process',
-    kind: 'process-global',
+    label: 'import.meta.globEager',
+    code: "export const probe = import.meta.globEager('../../../packages/**/*.ts');\n",
   },
   {
     file: 'apps/desktop/src/boundary-probe.ts',
-    specifier: 'createRequire',
-    kind: 'create-require',
+    label: 'eval',
+    code: "export const probe = eval('1');\n",
   },
-  // Desktop src is TypeScript only: every plain JS extension must fail even without imports.
-  { file: 'apps/desktop/src/boundary-probe.js', specifier: '<plain-js>', kind: 'plain-js' },
-  { file: 'apps/desktop/src/boundary-probe.mjs', specifier: '<plain-js>', kind: 'plain-js' },
-  { file: 'apps/desktop/src/boundary-probe.cjs', specifier: '<plain-cjs>', kind: 'plain-cjs' },
-  { file: 'apps/desktop/src/boundary-probe.jsx', specifier: '<plain-jsx>', kind: 'plain-jsx' },
-  { file: 'apps/desktop/src/boundary-probe.tsx', specifier: 'node:fs' },
-  { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: 'node:fs' },
-  { file: 'apps/desktop/src/boundary-probe.mts', specifier: 'node:fs' },
-  { file: 'apps/desktop/src/boundary-probe.cts', specifier: 'node:fs' },
-  { file: 'apps/desktop/vite-plugins/boundary-probe.ts', specifier: '@frisket/sidecar' },
-  { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '@frisket/desktop' },
-  { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '../../desktop/src/App.tsx' },
-  { file: 'apps/sidecar/src/boundary-probe.ts', specifier: 'react' },
-  { file: 'packages/core/src/boundary-probe.ts', specifier: 'node:fs' },
-  { file: 'packages/core/src/boundary-probe.ts', specifier: '@frisket/contracts' },
-  { file: 'packages/contracts/src/boundary-probe.ts', specifier: 'node:path' },
-  { file: 'packages/providers/src/boundary-probe.ts', specifier: '@frisket/sidecar' },
-  { file: 'packages/providers/src/boundary-probe.ts', specifier: '@frisket/tokens' },
-  { file: 'packages/providers/src/boundary-probe.ts', specifier: '@anthropic-ai/claude-agent-sdk' },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'new Function',
+    code: "export const probe = new Function('return 1');\n",
+  },
+  // Banned Node/CJS globals: unresolved, declared, aliased, and cast/unwrapped on global objects.
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'declare const require + call',
+    code: "declare const require: (s: string) => unknown;\nexport const probe = require('../../../packages/providers/src/errors.ts');\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'declare function require + call',
+    code: "declare function require(s: string): unknown;\nexport const probe = require('../../../packages/providers/src/errors.ts');\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'parameter named require',
+    code: 'export function probe(require: unknown) {\n  return require;\n}\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'require (alias)',
+    code: 'const r = require;\nexport { r };\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'process',
+    code: "export const m = process.getBuiltinModule('node:fs');\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'createRequire',
+    code: 'export const probe = () => createRequire(import.meta.url);\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'Buffer',
+    code: "export const probe = Buffer.from('a');\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'global',
+    code: 'export const probe = global;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'setImmediate',
+    code: 'export const probe = setImmediate(() => undefined);\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'clearImmediate',
+    code: 'export const probe = clearImmediate;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: "globalThis['require']",
+    code: "export const r = globalThis['require'];\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'globalThis[key]',
+    code: 'export const r = (key: string) => globalThis[key];\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: '(globalThis as unknown as Record).require',
+    code: 'export const r = (globalThis as unknown as Record<string, unknown>).require;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: "(globalThis as Record)['process']",
+    code: "export const r = (globalThis as Record<string, unknown>)['process'];\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: '(window as unknown as { require }).require',
+    code: 'export const r = (window as unknown as { require: unknown }).require;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'globalThis!.require',
+    code: 'export const r = globalThis!.require;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: "(globalThis satisfies object)['process']",
+    code: "export const r = (globalThis satisfies object)['process'];\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'const g = globalThis',
+    code: 'const g = globalThis;\nexport { g };\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'destructure require from globalThis',
+    code: 'const { require: r } = globalThis;\nexport { r };\n',
+  },
+  // Desktop src is .ts/.tsx only: every other JS/TS extension must fail even without imports.
+  {
+    file: 'apps/desktop/src/boundary-probe.js',
+    label: 'plain .js',
+    code: 'export const probe = 1;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.mjs',
+    label: 'plain .mjs',
+    code: 'export const probe = 1;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.cjs',
+    label: 'plain .cjs',
+    code: 'const probe = 1;\nvoid probe;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.jsx',
+    label: 'plain .jsx',
+    code: 'export const Probe = () => <div />;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.mts',
+    label: 'plain .mts',
+    code: 'export const probe = 1;\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.cts',
+    label: 'plain .cts',
+    code: 'export const probe = 1;\n',
+  },
+  staticImportProbe('apps/desktop/src/boundary-probe.tsx', 'node:fs'),
+  staticImportProbe('apps/desktop/src/boundary-probe.test.ts', 'node:fs'),
+  staticImportProbe('apps/desktop/vite-plugins/boundary-probe.ts', '@frisket/sidecar'),
+  staticImportProbe('apps/sidecar/src/boundary-probe.ts', '@frisket/desktop'),
+  staticImportProbe('apps/sidecar/src/boundary-probe.ts', '../../desktop/src/App.tsx'),
+  staticImportProbe('apps/sidecar/src/boundary-probe.ts', 'react'),
+  staticImportProbe('packages/core/src/boundary-probe.ts', 'node:fs'),
+  staticImportProbe('packages/core/src/boundary-probe.ts', '@frisket/contracts'),
+  staticImportProbe('packages/contracts/src/boundary-probe.ts', 'node:path'),
+  staticImportProbe('packages/providers/src/boundary-probe.ts', '@frisket/sidecar'),
+  staticImportProbe('packages/providers/src/boundary-probe.ts', '@frisket/tokens'),
+  staticImportProbe('packages/providers/src/boundary-probe.ts', '@anthropic-ai/claude-agent-sdk'),
 ];
 
 function loadFixtureProbes(ctx: IMetaCtx): { probes: IProbe[]; violations: IViolation[] } {
@@ -129,42 +258,17 @@ function loadFixtureProbes(ctx: IMetaCtx): { probes: IProbe[]; violations: IViol
   }
   return {
     probes: [
-      { file: 'apps/desktop/src/boundary-probe.ts', specifier: parsed.name },
-      { file: 'apps/desktop/src/boundary-probe.ts', specifier: parsed.name, kind: 'dynamic' },
-      { file: 'apps/desktop/src/boundary-probe.tsx', specifier: parsed.name },
-      { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: parsed.name },
-      { file: 'apps/desktop/src/boundary-probe.mts', specifier: parsed.name },
-      { file: 'apps/desktop/src/boundary-probe.cts', specifier: parsed.name },
+      staticImportProbe('apps/desktop/src/boundary-probe.ts', parsed.name),
+      {
+        file: 'apps/desktop/src/boundary-probe.ts',
+        label: `import('${parsed.name}')`,
+        code: `export const probe = () => import('${parsed.name}');\n`,
+      },
+      staticImportProbe('apps/desktop/src/boundary-probe.tsx', parsed.name),
+      staticImportProbe('apps/desktop/src/boundary-probe.test.ts', parsed.name),
     ],
     violations: [],
   };
-}
-
-function sourceForProbe(probe: IProbe): string {
-  switch (probe.kind) {
-    case 'dynamic-expr':
-      return 'export const probe = (specifier: string) => import(specifier);\n';
-    case 'dynamic':
-      return `export const probe = () => import('${probe.specifier}');\n`;
-    case 'require-alias':
-      return 'const r = require;\nexport { r };\n';
-    case 'global-computed-require':
-      return "export const r = globalThis['require'];\n";
-    case 'global-computed-dynamic':
-      return 'export const r = (key: string) => globalThis[key];\n';
-    case 'process-global':
-      return "export const m = process.getBuiltinModule('node:fs');\n";
-    case 'create-require':
-      return 'export const probe = () => createRequire(import.meta.url);\n';
-    case 'plain-js':
-      return 'export const probe = 1;\n';
-    case 'plain-cjs':
-      return 'const probe = 1;\nvoid probe;\n';
-    case 'plain-jsx':
-      return 'export const Probe = () => <div />;\n';
-    default:
-      return `import * as probe from '${probe.specifier}';\nexport { probe };\n`;
-  }
 }
 
 export const boundaryProbe: IMetaRule = {
@@ -174,7 +278,7 @@ export const boundaryProbe: IMetaRule = {
   description: 'Every forbidden cross-layer import is rejected by the lint config.',
   async runAsync(ctx: IMetaCtx): Promise<IViolation[]> {
     // Only the boundary rules run, without type information: the probe files are virtual, so the
-    // TypeScript project service cannot see them, and these rules read only the specifier.
+    // TypeScript project service cannot see them, and these rules inspect AST syntax and scopes.
     const eslint = new ESLint({
       cwd: ctx.root,
       ruleFilter: ({ ruleId }) => BOUNDARY_RULES.has(ruleId),
@@ -186,15 +290,14 @@ export const boundaryProbe: IMetaRule = {
     const fixture = loadFixtureProbes(ctx);
     const violations: IViolation[] = [...fixture.violations];
     for (const probe of [...BOUNDARY_PROBES, ...fixture.probes]) {
-      const code = sourceForProbe(probe);
-      const [result] = await eslint.lintText(code, { filePath: join(ctx.root, probe.file) });
+      const [result] = await eslint.lintText(probe.code, { filePath: join(ctx.root, probe.file) });
       const messages = result?.messages ?? [];
       const broken = messages.find((message) => message.ruleId === null);
       if (broken !== undefined) {
         violations.push({
           file: probe.file,
           rule: RULE,
-          message: `probe did not lint: ${broken.message}`,
+          message: `probe did not lint (${probe.label}): ${broken.message}`,
         });
         continue;
       }
@@ -204,7 +307,7 @@ export const boundaryProbe: IMetaRule = {
         violations.push({
           file: probe.file,
           rule: RULE,
-          message: `importing '${probe.specifier}' here passes lint; update the layer rules in eslint.config.js`,
+          message: `'${probe.label}' passes lint here; update the layer rules in eslint.config.js`,
         });
       }
     }
