@@ -89,6 +89,11 @@ export function createHandlers(
       return {};
     },
 
+    'session.permission-reply': ({ sessionId, requestId, decision, reason }) => {
+      sessionOf(host, sessionId).replyPermission(requestId, decision, reason);
+      return Promise.resolve({});
+    },
+
     'session.close': async ({ sessionId }) => {
       const session = sessionOf(host, sessionId);
       host.sessions.delete(sessionId);
