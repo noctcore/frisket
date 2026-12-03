@@ -73,6 +73,7 @@ function flakyFs(failing: () => string | null): SettingsFs & { renames: number }
       await rename(from, to);
     },
     copyFileExclusive: (from: string, to: string) => copyFile(from, to, constants.COPYFILE_EXCL),
+    remove: (file: string) => rm(file, { force: true }),
   };
   return fs;
 }
@@ -89,6 +90,7 @@ function flakyCopyFs(failing: () => string | null): SettingsFs & { copies: numbe
       if (code !== null) throw errno(code);
       await copyFile(from, to, constants.COPYFILE_EXCL);
     },
+    remove: (file: string) => rm(file, { force: true }),
   };
   return fs;
 }
@@ -197,6 +199,11 @@ describe('an unusable settings file', () => {
     expect(settings.current()).toEqual(DEFAULT_SETTINGS);
     expect(settings.recovery()?.reason).toBe('unreadable');
     expect(await files()).toEqual([backup('unreadable')]);
+    // The recovery reaches the UI: the errno only, never the absolute path.
+    const message = settings.recovery()?.message ?? '';
+    expect(message).toMatch(/^the settings file cannot be read \(E[A-Z]+\)$/);
+    expect(message).not.toContain(dir);
+    expect(logs.join('\n')).toContain(path);
   });
 });
 
@@ -280,6 +287,7 @@ describe('reading the settings file', () => {
       },
       rename,
       copyFileExclusive: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
+      remove: (file) => rm(file, { force: true }),
     };
     const settings = store(SETTINGS_FORMAT, { fs });
     await settings.load();
@@ -410,6 +418,37 @@ describe('a version bump', () => {
     expect(backups).toHaveLength(1);
     expect(await readFile(join(dir, backups[0] ?? ''), 'utf8')).toBe(original);
     expect(await readJson(SETTINGS_FILE)).toMatchObject({ version: 2, defaultModel: 'opus' });
+  });
+
+  it('retries under a fresh name after a copy that left a partial file', async () => {
+    const original = await readFile(FIXTURE_V1, 'utf8');
+    await writeFile(path, original);
+    let full = true;
+    const fs: SettingsFs & { copies: string[] } = {
+      copies: [],
+      read: readBounded,
+      rename,
+      copyFileExclusive: async (from, to) => {
+        fs.copies.push(to);
+        if (full) {
+          // A full disk: half the file lands, then the copy fails.
+          await writeFile(to, original.slice(0, 10), { flag: 'wx' });
+          throw errno('ENOSPC');
+        }
+        await copyFile(from, to, constants.COPYFILE_EXCL);
+      },
+      remove: (file) => rm(file, { force: true }),
+    };
+    const settings = store(format(renameTheme), { fs });
+    await settings.load();
+    expect(await files()).toEqual([SETTINGS_FILE]);
+
+    full = false;
+    await settings.update({ defaultModel: 'opus' });
+    expect(new Set(fs.copies).size).toBe(fs.copies.length);
+    const backups = (await files()).filter((name) => name.includes('.v1-'));
+    expect(backups).toHaveLength(1);
+    expect(await readFile(join(dir, backups[0] ?? ''), 'utf8')).toBe(original);
   });
 
   it.each([
