@@ -14,7 +14,7 @@ interface IProbe {
   /** A repo-relative path the probe pretends to live at. It is never written to disk. */
   readonly file: string;
   readonly specifier: string;
-  readonly dynamic?: boolean;
+  readonly kind?: 'static' | 'dynamic' | 'dynamic-expr';
 }
 
 /**
@@ -31,6 +31,10 @@ export const BOUNDARY_PROBES: readonly IProbe[] = [
     file: 'apps/desktop/src/boundary-probe.ts',
     specifier: '../../../packages/providers/src/index.ts',
   },
+  { file: 'apps/desktop/src/boundary-probe.ts', specifier: '<dynamic>', kind: 'dynamic-expr' },
+  { file: 'apps/desktop/src/boundary-probe.tsx', specifier: 'node:fs' },
+  { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: 'node:fs' },
+  { file: 'apps/desktop/src/boundary-probe.mts', specifier: 'node:fs' },
   { file: 'apps/desktop/vite-plugins/boundary-probe.ts', specifier: '@frisket/sidecar' },
   { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '@frisket/desktop' },
   { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '../../desktop/src/App.tsx' },
@@ -73,10 +77,23 @@ function loadFixtureProbes(ctx: IMetaCtx): { probes: IProbe[]; violations: IViol
   return {
     probes: [
       { file: 'apps/desktop/src/boundary-probe.ts', specifier: parsed.name },
-      { file: 'apps/desktop/src/boundary-probe.ts', specifier: parsed.name, dynamic: true },
+      { file: 'apps/desktop/src/boundary-probe.ts', specifier: parsed.name, kind: 'dynamic' },
+      { file: 'apps/desktop/src/boundary-probe.tsx', specifier: parsed.name },
+      { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: parsed.name },
+      { file: 'apps/desktop/src/boundary-probe.mts', specifier: parsed.name },
     ],
     violations: [],
   };
+}
+
+function sourceForProbe(probe: IProbe): string {
+  if (probe.kind === 'dynamic-expr') {
+    return 'export const probe = (specifier: string) => import(specifier);\n';
+  }
+  if (probe.kind === 'dynamic') {
+    return `export const probe = () => import('${probe.specifier}');\n`;
+  }
+  return `import * as probe from '${probe.specifier}';\nexport { probe };\n`;
 }
 
 export const boundaryProbe: IMetaRule = {
@@ -91,17 +108,14 @@ export const boundaryProbe: IMetaRule = {
       cwd: ctx.root,
       ruleFilter: ({ ruleId }) => BOUNDARY_RULES.has(ruleId),
       overrideConfig: {
-        files: ['**/boundary-probe.ts'],
+        files: ['**/boundary-probe.*'],
         languageOptions: { parserOptions: { projectService: false, project: null } },
       },
     });
     const fixture = loadFixtureProbes(ctx);
     const violations: IViolation[] = [...fixture.violations];
     for (const probe of [...BOUNDARY_PROBES, ...fixture.probes]) {
-      const code =
-        probe.dynamic === true
-          ? `export const probe = () => import('${probe.specifier}');\n`
-          : `import * as probe from '${probe.specifier}';\nexport { probe };\n`;
+      const code = sourceForProbe(probe);
       const [result] = await eslint.lintText(code, { filePath: join(ctx.root, probe.file) });
       const messages = result?.messages ?? [];
       const broken = messages.find((message) => message.ruleId === null);

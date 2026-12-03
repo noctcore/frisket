@@ -8,6 +8,8 @@ const DESKTOP_MANIFEST = 'apps/desktop/package.json';
 
 interface IManifest {
   dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
 }
 
 interface IEslintConfigExports {
@@ -16,9 +18,9 @@ interface IEslintConfigExports {
 }
 
 /**
- * Every runtime dependency declared in `apps/desktop/package.json` must be listed in
- * `DESKTOP_ALLOWED_IMPORTS` in `eslint.config.js`, so adding a dependency fails the gate until it
- * is allowlisted on purpose.
+ * Every runtime dependency declared in `apps/desktop/package.json` (including optional and peer
+ * dependencies) must be listed in `DESKTOP_ALLOWED_IMPORTS` in `eslint.config.js`, so adding a
+ * dependency fails the gate until it is allowlisted on purpose.
  */
 export const desktopDepsAllowlisted: IMetaRule = {
   id: RULE,
@@ -45,8 +47,12 @@ export const desktopDepsAllowlisted: IMetaRule = {
       ];
     }
     const manifest = JSON.parse(raw) as IManifest;
-    const deps = Object.keys(manifest.dependencies ?? {});
-    return deps
+    const deps = new Set([
+      ...Object.keys(manifest.dependencies ?? {}),
+      ...Object.keys(manifest.optionalDependencies ?? {}),
+      ...Object.keys(manifest.peerDependencies ?? {}),
+    ]);
+    return [...deps]
       .filter((dep) => !matcher(dep, allowlist))
       .map((dep) => ({
         file: DESKTOP_MANIFEST,

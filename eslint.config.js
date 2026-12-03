@@ -14,6 +14,12 @@ import tseslint from 'typescript-eslint';
 
 const TS = ['**/*.{ts,tsx,mts}'];
 const JS = ['**/*.{js,mjs}'];
+const DESKTOP_SRC_ROOT = path.resolve(import.meta.dirname, 'apps', 'desktop', 'src');
+const DESKTOP_SRC_FILES = ['apps/desktop/src/**/*.{ts,tsx,mts,cts,js,mjs,jsx}'];
+const DESKTOP_TEST_FILES = [
+  'apps/desktop/src/**/*.test.{ts,tsx,mts,cts,js,mjs,jsx}',
+  'apps/desktop/src/test-setup.ts',
+];
 
 /**
  * Packages that `apps/desktop/src` may import. The desktop UI layer fails closed: any new UI
@@ -103,13 +109,14 @@ const desktopImportAllowlistRule = {
         '`{{source}}` is not in the desktop UI import allowlist (DESKTOP_ALLOWED_IMPORTS in eslint.config.js).',
       escapesSrc:
         'Relative import `{{source}}` escapes apps/desktop/src; import shared code through an allowlisted package.',
+      dynamicImport:
+        'Dynamic import() in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
     },
   },
   /** @param {import('eslint').Rule.RuleContext} context */
   create(context) {
     const option = /** @type {{ allow?: readonly string[] } | undefined} */ (context.options[0]);
     const allow = option?.allow ?? [];
-    const desktopSrcRoot = path.resolve(context.cwd, 'apps', 'desktop', 'src');
 
     /**
      * @param {import('estree').Node} node
@@ -118,7 +125,7 @@ const desktopImportAllowlistRule = {
     function check(node, source) {
       if (isRelativeSpecifier(source)) {
         const resolved = path.resolve(path.dirname(context.filename), source);
-        const rel = path.relative(desktopSrcRoot, resolved);
+        const rel = path.relative(DESKTOP_SRC_ROOT, resolved);
         if (rel.startsWith('..') || path.isAbsolute(rel)) {
           context.report({ node, messageId: 'escapesSrc', data: { source } });
         }
@@ -144,7 +151,11 @@ const desktopImportAllowlistRule = {
       },
       ImportExpression(node) {
         const source = staticStringValue(node.source);
-        if (source !== null) check(node.source, source);
+        if (source === null) {
+          context.report({ node: node.source, messageId: 'dynamicImport' });
+          return;
+        }
+        check(node.source, source);
       },
       TSImportEqualsDeclaration(/** @type {any} */ node) {
         if (node.moduleReference?.type === 'TSExternalModuleReference') {
@@ -302,17 +313,25 @@ export default tseslint.config(
       'noctcore-monorepo/no-unexported-subpath-import': ['error', { scopes: ['@frisket'] }],
     },
   },
-  // Fail-closed import allowlist for the desktop UI layer.
+  // Fail-closed import allowlist for the desktop UI layer (every JS/TS extension under src/).
   {
-    files: ['apps/desktop/src/**/*.{ts,tsx}'],
-    ignores: ['apps/desktop/src/**/*.test.{ts,tsx}'],
+    files: ['apps/desktop/src/**/*.cts'],
+    languageOptions: { parser: tseslint.parser },
+  },
+  {
+    files: ['apps/desktop/src/**/*.jsx'],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+  },
+  {
+    files: DESKTOP_SRC_FILES,
+    ignores: DESKTOP_TEST_FILES,
     plugins: { frisket: frisketPlugin },
     rules: {
       'frisket/desktop-import-allowlist': ['error', { allow: DESKTOP_ALLOWED_IMPORTS }],
     },
   },
   {
-    files: ['apps/desktop/src/**/*.test.{ts,tsx}'],
+    files: DESKTOP_TEST_FILES,
     plugins: { frisket: frisketPlugin },
     rules: {
       'frisket/desktop-import-allowlist': [
