@@ -361,8 +361,30 @@ new theme key in `tailwind.css` goes into the lists in `cx.ts` too. In forced co
 a Highlight fill and border and keyboard focus a thicker outline outside it. A modal Dialog
 registers in `modal-stack.ts`, and the toast region renders into the top open dialog so toasts stay
 reachable while the rest of the page is inert.
-In a dev build, `?kit` on the dev server opens the component kit (`src/kit`), every component in a
+In a dev build, `#/kit` on the dev server opens the component kit (`src/kit`), every component in a
 light and a dark pane; release builds drop it.
+
+## App shell and routing
+
+`apps/desktop/src/app` holds the shell. Routing uses TanStack Router with code-based routes in
+`router.tsx`: typed params and search (a stage link cannot name a stage that does not exist),
+redirects in `beforeLoad`, and nested layouts, without a hand-written state machine to maintain. It
+uses hash history, because the release build is served from the app bundle, where a reload on a
+deep path has no server to fall back to `index.html`.
+
+Routes: `/` (boot), `/first-boot` and `/onboarding` in the setup layout (top bar, no rail), and
+`/home`, `/settings` and `/projects/$projectId/$stage?panel=` in the shell layout (top bar, the
+64 px rail, stage tabs inside a project). `/projects/$projectId` opens the project where it was
+left. The dev-only `/kit` route is added only when `import.meta.env.DEV` is true, so release
+builds fold it away. Every screen has one `h1` inside the one `<main id="main">`, which the skip
+link focuses directly (following its `#main` href would change the hash route).
+
+The boot decision is the pure `bootState` in `boot.ts` over the detection result and the settings:
+a missing, failed or problem-reporting CLI and a definite sign-out go to first boot, no projects
+folder goes to onboarding, otherwise home. The rail shows the fixed core (Pages, Layers, Tokens),
+then the stage's own panels from `stages.ts`. The last stage and panel per project live in
+localStorage (`last-route.ts`): view state for this machine, cheap to lose, and not worth a
+sidecar round trip and a settings.json write on every tab change.
 
 ## The gate
 
