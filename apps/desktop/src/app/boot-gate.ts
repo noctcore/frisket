@@ -18,10 +18,12 @@ export class BootGate {
 /**
  * The path the start route was asked to return to: an in-app path only (one leading slash), so a
  * crafted `next` can never point the window somewhere else. The start route itself is not a
- * destination.
+ * destination. Tabs and newlines are dropped first, as a URL parser drops them, so `/\t/evil.com`
+ * is judged as the `//evil.com` it becomes.
  */
 export function safeNext(next: unknown): string | undefined {
   if (typeof next !== 'string') return undefined;
-  if (!next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return undefined;
-  return next === '/' ? undefined : next;
+  const path = next.replace(/[\t\n\r]/g, '');
+  if (!path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\')) return undefined;
+  return path === '/' ? undefined : path;
 }
