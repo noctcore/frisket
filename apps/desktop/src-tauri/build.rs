@@ -6,7 +6,11 @@ fn main() {
         println!("cargo:warning=could not create {}: {error}", dist.display());
     }
     require_sidecar_in_release();
-    tauri_build::build();
+    // Declaring the app's own commands turns them into permissions (`allow-sidecar-request`,
+    // `allow-sidecar-status`): a window can call them only when its capability grants them.
+    let manifest = tauri_build::AppManifest::new().commands(&["sidecar_request", "sidecar_status"]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+        .expect("failed to run the Tauri build script");
 }
 
 /// A release build must bundle the compiled sidecar. `tauri.conf.json` leaves `externalBin` out
