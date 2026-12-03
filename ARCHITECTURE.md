@@ -257,7 +257,9 @@ range, package manager) and `writeTemplate`, which copies the files into `<proje
 project name filled in (the package name in `package.json`, the escaped name in `index.html` and
 `src/site.ts`). It never throws and refuses, with a typed code, a relative project path, an `app`
 that is not an empty real folder, a manifest path that could land outside `app/`, and a name that
-has no valid package name. Files are created with the `wx` flag, so nothing is ever overwritten.
+core's `checkProjectName` refuses. The package name is the name's ASCII letters and digits, or the
+project id when it has none (`Москва`). Files are created with the `wx` flag, so nothing is ever
+overwritten, and a failed write removes the files and folders that call created.
 
 **A generated project needs pnpm.** The template ships a pnpm lockfile and the manifest says
 `packageManager: 'pnpm'`, so the dev server (#25) installs with it and first boot should check that
