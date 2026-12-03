@@ -13,6 +13,21 @@ export const PROJECT_MANIFEST_VERSION = 1;
 export const PROJECT_NAME_MAX_LENGTH = 120;
 
 /**
+ * The id rules, mirrored by the contract schemas (a sidecar test holds them together). Ids that
+ * end up in file names or URLs (the project id, the session id that keys transcript files, the
+ * template id) use a safe charset with a length cap, so none can carry a path.
+ */
+export const PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export const TEMPLATE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+export const DEVICE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+/** An ISO 8601 UTC timestamp as `Date.prototype.toISOString` writes it (fraction optional). */
+export const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+export const DEVICE_LABEL_MAX_LENGTH = 40;
+export const DEVICE_SIZE_MAX = 10_000;
+
+/**
  * Where things live inside a project folder, relative to its root, as path segments so the
  * sidecar joins them with the platform separator.
  */
@@ -75,6 +90,11 @@ export interface Project {
 }
 
 export type ProjectErrorCode =
+  | 'invalid-id'
+  | 'invalid-provider'
+  | 'invalid-template'
+  | 'invalid-session'
+  | 'invalid-stage'
   | 'invalid-name'
   | 'invalid-timestamps'
   | 'invalid-devices'
@@ -97,11 +117,17 @@ const fail = (code: ProjectErrorCode, message: string): ProjectResult => ({
   error: { code, message },
 });
 
-/** Control characters would break the title bar, file names and the recent list. */
-function hasControlCharacter(value: string): boolean {
+/**
+ * Characters that would break the title bar, file names or the recent list, or make a name read
+ * differently from how it is stored: C0 and C1 controls, the Unicode line and paragraph
+ * separators, and the bidirectional overrides and isolates.
+ */
+function hasUnsafeCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+    if (code === 0x2028 || code === 0x2029) return true;
+    if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return true;
   }
   return false;
 }
@@ -113,23 +139,35 @@ function checkName(raw: string): { name: string } | { problem: string } {
   if (name.length > PROJECT_NAME_MAX_LENGTH) {
     return { problem: `the name is longer than ${String(PROJECT_NAME_MAX_LENGTH)} characters` };
   }
-  if (hasControlCharacter(name)) return { problem: 'the name contains a control character' };
+  if (hasUnsafeCharacter(name)) {
+    return { problem: 'the name contains a control, line separator or text direction character' };
+  }
   return { name };
 }
+
+const isSize = (size: number): boolean =>
+  Number.isInteger(size) && size > 0 && size <= DEVICE_SIZE_MAX;
 
 function checkDevices(devices: readonly ProofDevice[]): string | null {
   if (devices.length === 0) return 'a project needs at least one proof device';
   const ids = new Set<string>();
   for (const device of devices) {
+    if (!DEVICE_ID_PATTERN.test(device.id)) return `"${device.id}" is not a valid device id`;
     if (ids.has(device.id)) return `the device id "${device.id}" is used twice`;
     ids.add(device.id);
-    const sizes = [device.width, device.height];
-    if (!sizes.every((size) => Number.isInteger(size) && size > 0)) {
-      return `the device "${device.id}" needs a positive whole width and height`;
+    const label = device.label;
+    if (label.length === 0 || label.length > DEVICE_LABEL_MAX_LENGTH || hasUnsafeCharacter(label)) {
+      return `the device "${device.id}" needs a label of 1 to ${String(DEVICE_LABEL_MAX_LENGTH)} plain characters`;
+    }
+    if (!isSize(device.width) || !isSize(device.height)) {
+      return `the device "${device.id}" needs a whole width and height from 1 to ${String(DEVICE_SIZE_MAX)}`;
     }
   }
   return null;
 }
+
+const isTimestamp = (value: string): boolean =>
+  TIMESTAMP_PATTERN.test(value) && !Number.isNaN(Date.parse(value));
 
 const stageIndex = (stage: ProjectStage): number => PROJECT_STAGES.indexOf(stage);
 
@@ -148,24 +186,23 @@ export interface CreateProjectManifestInput {
   readonly devices?: readonly ProofDevice[];
 }
 
-/** A new project at the first stage, with no session yet. */
+/**
+ * A new project at the first stage, with no session yet. The result goes through
+ * `validateManifest`, as does every manifest the functions below return, so an ok result always
+ * meets the contract schema too.
+ */
 export function createProjectManifest(input: CreateProjectManifestInput): ProjectResult {
-  const checked = checkName(input.name);
-  if ('problem' in checked) return fail('invalid-name', checked.problem);
-  const devices = input.devices ?? DEFAULT_PROOF_DEVICES;
-  const deviceProblem = checkDevices(devices);
-  if (deviceProblem !== null) return fail('invalid-devices', deviceProblem);
-  return ok({
+  return validateManifest({
     version: PROJECT_MANIFEST_VERSION,
     id: input.id,
-    name: checked.name,
+    name: input.name.trim(),
     createdAt: input.now,
     updatedAt: input.now,
     stage: PROJECT_STAGES[0],
     providerId: input.providerId,
     sessionId: null,
     templateId: input.templateId,
-    devices: [...devices],
+    devices: [...(input.devices ?? DEFAULT_PROOF_DEVICES)],
   });
 }
 
@@ -187,7 +224,7 @@ export function advanceStage(
   }
   const next = nextStage(manifest.stage);
   if (next === null) return fail('last-stage', `"${manifest.stage}" is the last stage`);
-  return ok({ ...manifest, stage: next, updatedAt: now });
+  return validateManifest({ ...manifest, stage: next, updatedAt: now });
 }
 
 /**
@@ -205,14 +242,12 @@ export function returnToStage(
       `"${target}" is not before the current stage "${manifest.stage}"`,
     );
   }
-  return ok({ ...manifest, stage: target, updatedAt: now });
+  return validateManifest({ ...manifest, stage: target, updatedAt: now });
 }
 
 /** Rename a project. The name is trimmed; the folder name is not touched. */
 export function renameProject(manifest: ProjectManifest, name: string, now: string): ProjectResult {
-  const checked = checkName(name);
-  if ('problem' in checked) return fail('invalid-name', checked.problem);
-  return ok({ ...manifest, name: checked.name, updatedAt: now });
+  return validateManifest({ ...manifest, name: name.trim(), updatedAt: now });
 }
 
 /** Record the provider session the next turn resumes. */
@@ -220,27 +255,40 @@ export function setProjectSession(
   manifest: ProjectManifest,
   sessionId: string | null,
   now: string,
-): ProjectManifest {
-  return { ...manifest, sessionId, updatedAt: now };
+): ProjectResult {
+  return validateManifest({ ...manifest, sessionId, updatedAt: now });
 }
 
 /**
- * The rules a manifest read from disk must meet beyond its shape: contracts' schema checks the
- * shape and version first, this checks what a schema cannot say, such as a name that is only
- * spaces, an update before the creation, or two devices with one id.
+ * Every rule a manifest must meet: the contract schema's (ids, timestamps, devices) and what a
+ * schema cannot say, such as a name that is only spaces, an update before the creation, or two
+ * devices with one id. Used on manifests read from disk and on every manifest core builds.
  */
 export function validateManifest(manifest: ProjectManifest): ProjectResult {
+  if (!PROJECT_ID_PATTERN.test(manifest.id)) {
+    return fail('invalid-id', 'the id must be 1 to 64 letters, digits, - or _');
+  }
   const checked = checkName(manifest.name);
   if ('problem' in checked) return fail('invalid-name', checked.problem);
   if (checked.name !== manifest.name) {
     return fail('invalid-name', 'the name has leading or trailing spaces');
   }
-  const created = Date.parse(manifest.createdAt);
-  const updated = Date.parse(manifest.updatedAt);
-  if (Number.isNaN(created) || Number.isNaN(updated)) {
-    return fail('invalid-timestamps', 'a timestamp is not a valid date');
+  if (!PROJECT_STAGES.includes(manifest.stage)) {
+    return fail('invalid-stage', `"${manifest.stage}" is not a stage`);
   }
-  if (updated < created) {
+  if (!PROVIDER_ID_PATTERN.test(manifest.providerId)) {
+    return fail('invalid-provider', `"${manifest.providerId}" is not a valid provider id`);
+  }
+  if (!TEMPLATE_ID_PATTERN.test(manifest.templateId)) {
+    return fail('invalid-template', `"${manifest.templateId}" is not a valid template id`);
+  }
+  if (manifest.sessionId !== null && !SESSION_ID_PATTERN.test(manifest.sessionId)) {
+    return fail('invalid-session', 'the session id must be 1 to 128 letters, digits, - or _');
+  }
+  if (!isTimestamp(manifest.createdAt) || !isTimestamp(manifest.updatedAt)) {
+    return fail('invalid-timestamps', 'a timestamp is not an ISO 8601 UTC date');
+  }
+  if (Date.parse(manifest.updatedAt) < Date.parse(manifest.createdAt)) {
     return fail('invalid-timestamps', 'the project was updated before it was created');
   }
   const deviceProblem = checkDevices(manifest.devices);
