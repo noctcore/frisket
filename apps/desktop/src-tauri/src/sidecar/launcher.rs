@@ -255,6 +255,23 @@ mod job_tests {
         panic!("the grandchild never reported its pid");
     }
 
+    /// Removes the temp folder and ends the grandchild when the test ends, even when it fails.
+    struct Cleanup {
+        dir: PathBuf,
+        grandchild: std::cell::Cell<Option<u32>>,
+    }
+
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            if let Some(pid) = self.grandchild.get() {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
+                    .output();
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
     async fn gone(pid: u32) -> bool {
         for _ in 0..100 {
             if !pid_is_running(pid) {
@@ -269,6 +286,10 @@ mod job_tests {
     async fn shutdown_kills_the_sidecar_and_its_grandchild() {
         let dir = std::env::temp_dir().join(format!("frisket-job-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        let cleanup = Cleanup {
+            dir: dir.clone(),
+            grandchild: std::cell::Cell::new(None),
+        };
         let pid_file = dir.join("grandchild.pid");
         let supervisor = Supervisor::new(
             TreeLauncher {
@@ -280,6 +301,7 @@ mod job_tests {
         let running = tokio::spawn(supervisor.clone().run());
 
         let grandchild = read_pid(&pid_file).await;
+        cleanup.grandchild.set(Some(grandchild));
         assert!(pid_is_running(grandchild), "the grandchild starts alive");
 
         supervisor.shutdown(Duration::from_millis(500)).await;
@@ -292,6 +314,5 @@ mod job_tests {
             gone(grandchild).await,
             "the grandchild must die with the sidecar"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
