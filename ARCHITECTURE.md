@@ -381,7 +381,9 @@ link focuses directly (following its `#main` href would change the hash route).
 
 The boot decision is the pure `bootState` in `boot.ts` over the detection result and the settings:
 a missing, failed or problem-reporting CLI and a definite sign-out go to first boot, no projects
-folder goes to onboarding, otherwise home. The rail shows the fixed core (Pages, Layers, Tokens),
+folder goes to onboarding, otherwise home. `useBoot` reads the settings through `useSettings` and
+treats settings that fail to load as none, so a broken settings file lands in onboarding rather
+than on a dead end. The rail shows the fixed core (Pages, Layers, Tokens),
 then the stage's own panels from `stages.ts`. The last stage and panel per project live in
 localStorage (`last-route.ts`): view state for this machine, cheap to lose, and not worth a
 sidecar round trip and a settings.json write on every tab change.
