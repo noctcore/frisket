@@ -10,8 +10,8 @@ import {
   type SessionEvent,
   SessionEventSchema,
   SidecarOutboundSchema,
-  WIRE_SAMPLES,
 } from './index.ts';
+import { WIRE_SAMPLES } from './samples.ts';
 
 describe('wire samples', () => {
   it.each(WIRE_SAMPLES.requests.map((sample) => [sample.id, sample] as const))(
