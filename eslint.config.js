@@ -157,6 +157,24 @@ export default tseslint.config(
       'noctcore-monorepo/no-unexported-subpath-import': ['error', { scopes: ['@frisket'] }],
     },
   },
+  // The sidecar's process entry owns its shutdown path, which ends with an explicit exit.
+  {
+    files: TS,
+    rules: {
+      'noctcore-code-quality/no-process-exit': [
+        'error',
+        {
+          allowIn: [
+            '**/scripts/**',
+            '**/bin/**',
+            '**/cli/**',
+            '**/*.config.{ts,js,mjs,cjs,cts,mts}',
+            'apps/sidecar/src/main.ts',
+          ],
+        },
+      ],
+    },
+  },
   // The one file allowed to import the Agent SDK.
   {
     files: ['packages/providers/src/claude/sdk.ts'],

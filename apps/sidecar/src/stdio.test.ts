@@ -48,7 +48,7 @@ describe('createLineWriter', () => {
 });
 
 describe('pumpStdin over fake stdio', () => {
-  it('answers requests written to stdin on stdout and shuts down on close', async () => {
+  it('answers requests written to stdin on stdout until stdin closes', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     const registry = new ProviderRegistry().register(new FakeProvider());
