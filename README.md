@@ -76,7 +76,7 @@ boundaries, and [docs/adding-a-provider.md](docs/adding-a-provider.md) shows how
 - The [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS: WebView2 and the
   MSVC build tools on Windows, Xcode command line tools on macOS, WebKitGTK and friends on Linux.
 
-CI runs the gate on Ubuntu and Windows. macOS is tracked in an issue and works locally.
+CI runs the gate on Ubuntu, Windows and macOS.
 
 ## Getting started
 

@@ -100,7 +100,7 @@ Labels come from the repository's label list; do not invent new ones.
 
 1. Branch from `main` and keep the change to one issue.
 2. Run `pnpm gate` (or the targeted checks for what you touched, then the full gate before you ask
-   for review). CI runs the same gate on Ubuntu and Windows; both checks must be green.
+   for review). CI runs the same gate on Ubuntu, Windows and macOS; the Ubuntu and Windows checks are required and the macOS one is not.
 3. Add a changeset when the change is visible to someone using the app (see below).
 4. Open the pull request with a title in the commit format, fill in the template, link the issue with
    `Closes #n`, and copy that issue's type, `area: *` and priority labels. For a UI change, attach
