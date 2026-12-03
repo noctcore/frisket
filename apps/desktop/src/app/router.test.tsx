@@ -5,6 +5,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/index.ts';
 import { SidecarClient } from '../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../lib/transport.ts';
 import { readLastRoute } from './last-route.ts';
@@ -43,7 +44,11 @@ function clientWith(
 
 function mount(client: SidecarClient, path: string) {
   const router = createAppRouter(client, createMemoryHistory({ initialEntries: [path] }));
-  render(<RouterProvider router={router} />);
+  render(
+    <ToastProvider>
+      <RouterProvider router={router} />
+    </ToastProvider>,
+  );
   return router;
 }
 
@@ -93,7 +98,7 @@ afterEach(() => {
 
 describe('routes', () => {
   it.each([
-    ['/first-boot', 'Agent setup'],
+    ['/first-boot', 'Setting up your table'],
     ['/onboarding', 'Make Frisket yours'],
     ['/home', 'Home'],
     ['/settings', 'Settings'],
