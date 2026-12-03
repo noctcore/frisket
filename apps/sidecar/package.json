@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "build": "node --experimental-strip-types scripts/compile.ts",
+    "build": "node --experimental-strip-types scripts/compile-main.ts",
     "dev": "bun run src/main.ts",
     "prompt": "bun run src/cli.ts prompt"
   },
