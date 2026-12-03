@@ -1,12 +1,13 @@
 import { LoaderCircle } from 'lucide-react';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { cx } from './cx.ts';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
 export type ButtonSize = 'sm' | 'md';
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+/** Native button props, `ref` included (React 19 passes it as a prop). */
+export interface ButtonProps extends ComponentProps<'button'> {
   /** `primary` is the one accent action on a screen; use it once. */
   readonly variant?: ButtonVariant;
   readonly size?: ButtonSize;

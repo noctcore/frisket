@@ -1,11 +1,12 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { BUTTON_BASE, BUTTON_VARIANTS, type ButtonVariant } from './Button.tsx';
 import { cx } from './cx.ts';
+import { useLabelWarning } from './IconButton.hooks.ts';
 import { Tooltip } from './Tooltip.tsx';
 
 type NativeButton = Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
+  ComponentProps<'button'>,
   'aria-label' | 'aria-labelledby' | 'children' | 'title'
 >;
 
@@ -32,6 +33,7 @@ export function IconButton({
   type = 'button',
   ...rest
 }: IconButtonProps) {
+  useLabelWarning(label);
   const button = (
     <button
       type={type}

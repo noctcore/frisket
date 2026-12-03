@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { type Ref, useId } from 'react';
 
 import { cx } from './cx.ts';
 
@@ -11,6 +11,8 @@ export interface SwitchProps {
   /** Put the switch after the text (a settings row) instead of before it. */
   readonly trailing?: boolean;
   readonly className?: string;
+  /** Reaches the switch button itself, for moving focus to it. */
+  readonly ref?: Ref<HTMLButtonElement>;
 }
 
 /** An on and off setting that applies at once. Space or Enter toggles it. */
@@ -22,6 +24,7 @@ export function Switch({
   disabled = false,
   trailing = false,
   className,
+  ref,
 }: SwitchProps) {
   const id = useId();
   const descriptionLine =
@@ -40,6 +43,7 @@ export function Switch({
       )}
     >
       <button
+        ref={ref}
         type="button"
         role="switch"
         id={id}

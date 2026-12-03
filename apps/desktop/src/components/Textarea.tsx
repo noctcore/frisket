@@ -1,10 +1,10 @@
-import { type TextareaHTMLAttributes, useId } from 'react';
+import { type ComponentProps, useId } from 'react';
 
 import { cx } from './cx.ts';
 import { CONTROL_BASE, controlBorder, describedBy, Field, type FieldLabelling } from './Field.tsx';
 
 export interface TextareaProps
-  extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'aria-label'>, FieldLabelling {
+  extends Omit<ComponentProps<'textarea'>, 'aria-label'>, FieldLabelling {
   readonly fieldClassName?: string;
 }
 
