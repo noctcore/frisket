@@ -1,0 +1,74 @@
+import type { z } from 'zod';
+
+import {
+  MethodNameSchema,
+  ProvidersDetectParamsSchema,
+  ProvidersDetectResultSchema,
+  ProvidersListResultSchema,
+  ProvidersModelsParamsSchema,
+  ProvidersModelsResultSchema,
+  SessionRefParamsSchema,
+  SessionSendParamsSchema,
+  SessionSendResultSchema,
+  SessionStartParamsSchema,
+  SessionStartResultSchema,
+} from './methods.ts';
+import {
+  ErrorEnvelopeSchema,
+  EventEnvelopeSchema,
+  RequestEnvelopeSchema,
+  ResponseEnvelopeSchema,
+  SidecarEventSchema,
+  SidecarOutboundSchema,
+  WireErrorCodeSchema,
+  WireErrorSchema,
+} from './protocol.ts';
+import {
+  AuthStateSchema,
+  ModelDescriptorSchema,
+  ProviderCapabilitiesSchema,
+  ProviderDetectionSchema,
+  ProviderErrorCodeSchema,
+  ProviderSummarySchema,
+} from './provider.ts';
+import {
+  FileEditOperationSchema,
+  SessionEventSchema,
+  TurnEndReasonSchema,
+} from './session-events.ts';
+
+/**
+ * The schemas the Rust shell gets generated types for, by Rust type name. Order matters only for
+ * readability of the generated file. A schema used inside another one is emitted once and
+ * referenced by name.
+ */
+export const RUST_EXPORTS: readonly (readonly [string, z.ZodType])[] = [
+  ['AuthState', AuthStateSchema],
+  ['ProviderErrorCode', ProviderErrorCodeSchema],
+  ['ProviderDetection', ProviderDetectionSchema],
+  ['ProviderCapabilities', ProviderCapabilitiesSchema],
+  ['ModelDescriptor', ModelDescriptorSchema],
+  ['ProviderSummary', ProviderSummarySchema],
+  ['FileEditOperation', FileEditOperationSchema],
+  ['TurnEndReason', TurnEndReasonSchema],
+  ['SessionEvent', SessionEventSchema],
+  ['MethodName', MethodNameSchema],
+  ['ProvidersListResult', ProvidersListResultSchema],
+  ['ProvidersDetectParams', ProvidersDetectParamsSchema],
+  ['ProvidersDetectResult', ProvidersDetectResultSchema],
+  ['ProvidersModelsParams', ProvidersModelsParamsSchema],
+  ['ProvidersModelsResult', ProvidersModelsResultSchema],
+  ['SessionStartParams', SessionStartParamsSchema],
+  ['SessionStartResult', SessionStartResultSchema],
+  ['SessionSendParams', SessionSendParamsSchema],
+  ['SessionSendResult', SessionSendResultSchema],
+  ['SessionRefParams', SessionRefParamsSchema],
+  ['WireErrorCode', WireErrorCodeSchema],
+  ['WireError', WireErrorSchema],
+  ['RequestEnvelope', RequestEnvelopeSchema],
+  ['ResponseEnvelope', ResponseEnvelopeSchema],
+  ['ErrorEnvelope', ErrorEnvelopeSchema],
+  ['SidecarEvent', SidecarEventSchema],
+  ['EventEnvelope', EventEnvelopeSchema],
+  ['SidecarOutbound', SidecarOutboundSchema],
+];

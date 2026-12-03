@@ -1,0 +1,65 @@
+import { z } from 'zod';
+
+import {
+  ModelDescriptorSchema,
+  ProviderDetectionSchema,
+  ProviderIdSchema,
+  ProviderSummarySchema,
+} from './provider.ts';
+
+const EmptySchema = z.object({});
+
+export const ProvidersListParamsSchema = EmptySchema;
+export const ProvidersListResultSchema = z.object({ providers: z.array(ProviderSummarySchema) });
+
+export const ProvidersDetectParamsSchema = z.object({ providerId: ProviderIdSchema.optional() });
+export const ProvidersDetectResultSchema = z.object({
+  providers: z.array(ProviderDetectionSchema),
+});
+
+export const ProvidersModelsParamsSchema = z.object({ providerId: ProviderIdSchema });
+export const ProvidersModelsResultSchema = z.object({ models: z.array(ModelDescriptorSchema) });
+
+export const SessionStartParamsSchema = z.object({
+  providerId: ProviderIdSchema,
+  /** Absolute working directory the agent runs in. */
+  cwd: z.string().min(1),
+  model: z.string().optional(),
+  systemPrompt: z.string().optional(),
+});
+export const SessionStartResultSchema = z.object({ sessionId: z.string() });
+
+/** Starts one turn. The reply arrives as `session.event` events, not in the result. */
+export const SessionSendParamsSchema = z.object({
+  sessionId: z.string(),
+  text: z.string().min(1),
+});
+export const SessionSendResultSchema = z.object({ turnId: z.number().int().min(1) });
+
+export const SessionRefParamsSchema = z.object({ sessionId: z.string() });
+export const AckResultSchema = EmptySchema;
+
+/**
+ * Every request the sidecar answers, with its params and result schema. Adding a method is one
+ * entry here plus a handler in the sidecar; the Rust and UI sides pick it up from the codegen.
+ */
+export const METHODS = {
+  'providers.list': { params: ProvidersListParamsSchema, result: ProvidersListResultSchema },
+  'providers.detect': { params: ProvidersDetectParamsSchema, result: ProvidersDetectResultSchema },
+  'providers.models': { params: ProvidersModelsParamsSchema, result: ProvidersModelsResultSchema },
+  'session.start': { params: SessionStartParamsSchema, result: SessionStartResultSchema },
+  'session.send': { params: SessionSendParamsSchema, result: SessionSendResultSchema },
+  'session.interrupt': { params: SessionRefParamsSchema, result: AckResultSchema },
+  'session.close': { params: SessionRefParamsSchema, result: AckResultSchema },
+} as const;
+
+export type MethodName = keyof typeof METHODS;
+export type MethodParams<M extends MethodName> = z.input<(typeof METHODS)[M]['params']>;
+export type MethodResult<M extends MethodName> = z.output<(typeof METHODS)[M]['result']>;
+
+export const METHOD_NAMES = Object.keys(METHODS) as [MethodName, ...MethodName[]];
+export const MethodNameSchema = z.enum(METHOD_NAMES);
+
+export function isMethodName(value: string): value is MethodName {
+  return Object.hasOwn(METHODS, value);
+}

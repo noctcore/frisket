@@ -1,0 +1,115 @@
+import type { RequestEnvelope, SidecarOutbound } from './protocol.ts';
+
+/**
+ * Representative wire messages. The TypeScript tests parse each one with zod, and the codegen
+ * writes them to a fixture the Rust tests deserialize and re-serialize, so both sides are held to
+ * the same bytes.
+ */
+export const WIRE_SAMPLES: {
+  readonly requests: readonly RequestEnvelope[];
+  readonly outbound: readonly SidecarOutbound[];
+} = {
+  requests: [
+    { v: 1, kind: 'request', id: 'r1', method: 'providers.detect', params: {} },
+    {
+      v: 1,
+      kind: 'request',
+      id: 'r2',
+      method: 'session.start',
+      params: { providerId: 'claude', cwd: '/tmp/project' },
+    },
+  ],
+  outbound: [
+    {
+      v: 1,
+      kind: 'event',
+      event: { type: 'sidecar.ready', protocolVersion: 1, sidecarVersion: '0.0.0' },
+    },
+    {
+      v: 1,
+      kind: 'response',
+      id: 'r1',
+      result: {
+        providers: [
+          {
+            providerId: 'claude',
+            displayName: 'Claude',
+            installed: true,
+            executablePath: '/usr/local/bin/claude',
+            version: '2.1.334',
+            auth: 'logged-in',
+            authMethod: 'claude.ai',
+            problems: [],
+          },
+        ],
+      },
+    },
+    {
+      v: 1,
+      kind: 'error',
+      id: null,
+      error: { code: 'parse-error', message: 'line is not JSON' },
+    },
+    {
+      v: 1,
+      kind: 'error',
+      id: 'r3',
+      error: { code: 'provider-error', message: 'session busy', providerCode: 'session-busy' },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'session.event',
+        event: { type: 'text', sessionId: 's1', turnId: 1, text: 'Hello' },
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'session.event',
+        event: {
+          type: 'tool-use',
+          sessionId: 's1',
+          turnId: 1,
+          toolUseId: 't1',
+          toolName: 'Write',
+          input: { file_path: 'index.html', content: '<h1>Hi</h1>' },
+        },
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'session.event',
+        event: {
+          type: 'usage',
+          sessionId: 's1',
+          turnId: 1,
+          inputTokens: 10,
+          outputTokens: 20,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          costUsd: 0.0012,
+        },
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'session.event',
+        event: {
+          type: 'done',
+          sessionId: 's1',
+          turnId: 1,
+          reason: 'completed',
+          result: 'Hello',
+          durationMs: 1200,
+        },
+      },
+    },
+  ],
+};
