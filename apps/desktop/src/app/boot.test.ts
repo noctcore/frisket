@@ -1,7 +1,7 @@
-import type { ProviderDetection } from '@frisket/contracts';
+import { DEFAULT_SETTINGS, type ProviderDetection, type Settings } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { type BootSettings, bootRoute, bootState } from './boot.ts';
+import { bootRoute, bootState } from './boot.ts';
 
 const READY_CLI: ProviderDetection = {
   providerId: 'claude',
@@ -13,10 +13,8 @@ const READY_CLI: ProviderDetection = {
   authMethod: 'claude.ai',
   problems: [],
 };
-const ONBOARDED: BootSettings = {
-  projectsFolder: '/Users/ada/Projects',
-  defaultProviderId: 'claude',
-};
+// The real settings type, so a change to its shape that breaks the boot decision fails here.
+const ONBOARDED: Settings = { ...DEFAULT_SETTINGS, projectsFolder: '/Users/ada/Projects' };
 
 describe('bootState', () => {
   it('CLI missing: not installed, failed detection, or not detected at all goes to first boot', () => {

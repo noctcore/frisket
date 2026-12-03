@@ -1,8 +1,8 @@
 import type { ProviderDetection } from '@frisket/contracts';
 
 /**
- * The part of the settings the boot decision reads. The full settings type (from the settings
- * store) fits it; `projectsFolder` stays null until onboarding picks one.
+ * The part of the settings the boot decision reads. The full `Settings` from the settings store
+ * fits it; `projectsFolder` stays null until onboarding picks one.
  */
 export interface BootSettings {
   readonly projectsFolder: string | null;

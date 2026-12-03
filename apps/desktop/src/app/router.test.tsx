@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { ProviderDetection } from '@frisket/contracts';
+import { DEFAULT_SETTINGS, type ProviderDetection, type Settings } from '@frisket/contracts';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -20,20 +20,33 @@ const CLAUDE: ProviderDetection = {
   problems: [],
 };
 
-function clientWith(providers: readonly ProviderDetection[]): SidecarClient {
+/** Settings as saved after onboarding: a projects folder is set. */
+const ONBOARDED: Settings = { ...DEFAULT_SETTINGS, projectsFolder: '/Users/me/Frisket' };
+
+/** `settings` null makes `settings.get` fail, as when the sidecar cannot read the file. */
+function clientWith(
+  providers: readonly ProviderDetection[],
+  settings: Settings | null = DEFAULT_SETTINGS,
+): SidecarClient {
   const transport: SidecarTransport = {
     name: 'test',
-    request: (method) =>
-      method === 'providers.detect'
-        ? Promise.resolve({ providers })
-        : Promise.reject(new Error(`unexpected ${method}`)),
+    request: (method) => {
+      if (method === 'providers.detect') return Promise.resolve({ providers });
+      if (method === 'settings.get' && settings !== null)
+        return Promise.resolve({ settings, recovery: null });
+      return Promise.reject(new Error(`unexpected ${method}`));
+    },
   };
   return new SidecarClient(transport);
 }
 
-async function open(path: string, providers: readonly ProviderDetection[] = [CLAUDE]) {
+async function open(
+  path: string,
+  providers: readonly ProviderDetection[] = [CLAUDE],
+  settings: Settings | null = DEFAULT_SETTINGS,
+) {
   const router = createAppRouter(
-    clientWith(providers),
+    clientWith(providers, settings),
     createMemoryHistory({ initialEntries: [path] }),
   );
   render(<RouterProvider router={router} />);
@@ -62,6 +75,20 @@ describe('routes', () => {
 
   it('the start route sends a usable CLI with no settings to onboarding', async () => {
     const router = await open('/');
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/onboarding');
+    });
+  });
+
+  it('the start route sends a usable CLI with saved settings home', async () => {
+    const router = await open('/', [CLAUDE], ONBOARDED);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/home');
+    });
+  });
+
+  it('the start route treats settings that fail to load as none', async () => {
+    const router = await open('/', [CLAUDE], null);
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/onboarding');
     });

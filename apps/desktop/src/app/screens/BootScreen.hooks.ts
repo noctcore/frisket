@@ -3,19 +3,23 @@ import { useEffect } from 'react';
 
 import { useProviderDetection } from '../../features/first-boot/FirstBoot.hooks.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
-import { type BootSettings, bootRoute } from '../boot.ts';
+import { useSettings } from '../../lib/use-settings.ts';
+import { bootRoute } from '../boot.ts';
 
 /**
- * Detects the CLI, then replaces the start route with where the app should open. Settings are
- * read through the settings store once it lands; until then there are none, so a usable CLI
- * leads to onboarding.
+ * Detects the CLI and reads the settings, then replaces the start route with where the app
+ * should open. Settings that fail to load count as none, so the person lands in onboarding
+ * instead of on a dead end; onboarding saves them again.
  */
-export function useBoot(client: SidecarClient, settings: BootSettings | null = null): void {
-  const { state } = useProviderDetection(client);
+export function useBoot(client: SidecarClient): void {
+  const { state: detection } = useProviderDetection(client);
+  const { state: settingsState } = useSettings(client);
   const navigate = useNavigate();
   useEffect(() => {
-    if (state.status === 'loading') return;
-    const providers = state.status === 'ready' ? state.providers : null;
+    if (detection.status === 'loading') return;
+    if (settingsState.status === 'idle' || settingsState.status === 'loading') return;
+    const providers = detection.status === 'ready' ? detection.providers : null;
+    const settings = settingsState.status === 'ready' ? settingsState.settings : null;
     void navigate({ to: bootRoute({ providers, settings }), replace: true });
-  }, [state, settings, navigate]);
+  }, [detection, settingsState, navigate]);
 }
