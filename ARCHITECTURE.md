@@ -179,3 +179,8 @@ with `data-theme` on the root. A test keeps the CSS and the exported token names
 (`harness lint-meta`), codegen drift, typecheck, tests, build (including the compiled sidecar), and
 the Rust checks (`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`). It runs every check
 and reports all failures at once. CI runs the same command on macOS, Windows and Linux.
+
+## Related documents
+
+- [docs/design/README.md](docs/design/README.md): the design brief, tokens and the eight designed screens the UI is built to.
+- [docs/product/notes.md](docs/product/notes.md): technical notes on Figma export, element selection, palette and font tooling, the Agent SDK and reference capture.
