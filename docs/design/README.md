@@ -69,7 +69,8 @@ also supported. The implementation is `packages/tokens`.
   selection; the agent composer handles free-form requests only.
 - **Standards run through the flow.** Live checks on the selection, a gate on Export. Failures
   show the cause, the diff and a crop of the failing render, and offer a fix. Warnings offer
-  Fix with agent or Allow with a reason. A failure cannot be waived.
+  Fix with agent or Allow with a reason. Whether a failure can be waived is still open (see Open
+  design items).
 - **Comments stay.** A comment pinned to an element persists until resolved and can be sent to the
   agent as a request.
 - **Devices are always visible.** Desktop, tablet and mobile proofs are side by side, never behind
@@ -183,6 +184,8 @@ panel, then the remaining sections.
 
 ## Open design items
 
+- **Waiving failures.** The principles say a gate failure cannot be waived, but the onboarding
+  screen offers overriding one failure with a reason. Pick one rule before the gate ships (v0.3.0).
 - **Inline explanations.** Help was the weakest heuristic. Lc, Fill only, Propose first and the gate
   are explained only in tooltips; add inline explanations.
 - **One command surface on Design.** Settle the split between the inspector command field and the
