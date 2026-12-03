@@ -34,12 +34,21 @@ export function migrateSettings(
     if (step === undefined) {
       return { ok: false, message: `no migration from settings version ${String(from)}` };
     }
+    // Steps are hand written against old JSON; a buggy one may return anything at runtime.
+    let result: unknown;
     try {
-      current = step(current);
+      result = step(current);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return { ok: false, message: `migration from version ${String(from)} failed: ${reason}` };
     }
+    if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+      return {
+        ok: false,
+        message: `migration from version ${String(from)} did not return an object`,
+      };
+    }
+    current = result as RawSettings;
     if (current.version !== from + 1) {
       return {
         ok: false,
