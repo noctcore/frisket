@@ -188,8 +188,39 @@ const MANIFEST_KEYS = [
 
 /** True when `value` has exactly these own keys, as the strict contract schema requires. */
 function hasExactKeys(value: object, keys: readonly string[]): boolean {
-  const own = Object.keys(value);
-  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+  // `for in` also walks inherited enumerable keys, which a spread or JSON write would pick up.
+  let count = 0;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key) || !keys.includes(key)) return false;
+    count += 1;
+  }
+  return count === keys.length;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isDeviceShape = (value: unknown): value is ProofDevice =>
+  isRecord(value) &&
+  hasExactKeys(value, DEVICE_KEYS) &&
+  typeof value.id === 'string' &&
+  typeof value.label === 'string' &&
+  typeof value.width === 'number' &&
+  typeof value.height === 'number';
+
+/**
+ * The manifest's field types, checked at runtime: the methods that reach core can carry untyped
+ * input, and a number id would otherwise pass the id pattern through string coercion.
+ */
+function isManifestShape(value: unknown): value is ProjectManifest {
+  if (!isRecord(value) || !hasExactKeys(value, MANIFEST_KEYS)) return false;
+  const strings = ['id', 'name', 'createdAt', 'updatedAt', 'stage', 'providerId', 'templateId'];
+  return (
+    value.version === PROJECT_MANIFEST_VERSION &&
+    strings.every((key) => typeof value[key] === 'string') &&
+    (value.sessionId === null || typeof value.sessionId === 'string') &&
+    Array.isArray(value.devices)
+  );
 }
 
 /** A device with only its four fields, so a caller's extra keys never reach the manifest. */
@@ -203,8 +234,8 @@ const pickDevice = (device: ProofDevice): ProofDevice => ({
 function checkDevices(devices: readonly ProofDevice[]): string | null {
   if (devices.length === 0) return 'a project needs at least one proof device';
   const ids = new Set<string>();
-  for (const device of devices) {
-    if (!hasExactKeys(device, DEVICE_KEYS)) {
+  for (const device of devices as readonly unknown[]) {
+    if (!isDeviceShape(device)) {
       return 'a device has only an id, a label, a width and a height';
     }
     if (!DEVICE_ID_PATTERN.test(device.id)) return `"${device.id}" is not a valid device id`;
@@ -332,9 +363,9 @@ export function setProjectSession(
  * schema cannot say, such as a name that is only spaces, an update before the creation, or two
  * devices with one id. Used on manifests read from disk and on every manifest core builds.
  */
-export function validateManifest(manifest: ProjectManifest): ProjectResult {
-  if (!hasExactKeys(manifest, MANIFEST_KEYS)) {
-    return fail('invalid-shape', 'the manifest has missing, extra or unknown fields');
+export function validateManifest(manifest: unknown): ProjectResult {
+  if (!isManifestShape(manifest)) {
+    return fail('invalid-shape', 'the manifest has missing, extra, unknown or mistyped fields');
   }
   if (!PROJECT_ID_PATTERN.test(manifest.id)) {
     return fail('invalid-id', 'the id must be 1 to 64 letters, digits, - or _');
