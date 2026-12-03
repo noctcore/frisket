@@ -214,16 +214,22 @@ search PATH).
   (retried briefly on the Windows errors an indexer or antivirus causes). Updates run one at a
   time in arrival order.
 - **A bad file never stops the app.** At startup a file that is not JSON, has the wrong shape,
-  comes from a newer build, cannot be read, or fails its migration is renamed to
+  comes from a newer build, cannot be read, is over 1 MB, or fails its migration is renamed to
   `settings.json.<reason>-<time>.bak` and the defaults are used; `settings.get` returns that as
   `recovery` so the UI can say so. The schema is strict, like the manifest, so an unknown key
   counts as the wrong shape rather than being dropped on the next write. A leading byte order
-  mark is stripped before parsing.
+  mark is stripped before parsing. Reads and renames retry the transient Windows lock errors;
+  when the bad file still cannot be moved aside, it stays untouched and `settings.update` is
+  refused (`SettingsFileBlockedError`) until a later attempt moves it, so it is never
+  overwritten without a backup.
 - **Versioned migrations.** `SETTINGS_VERSION` bumps when an older file cannot be read into the
   new shape. Each bump adds one step to `SETTINGS_MIGRATIONS` in
   `apps/sidecar/src/settings/migrations.ts` (raw JSON in, next version out), a fixture of the old
   file under `apps/sidecar/src/fixtures/settings/` and a test that loads it. A migrated file is
-  written back and the old one kept as `settings.json.v<n>.bak`.
+  written back and the old one kept as `settings.json.v<n>-<time>.bak` (never overwriting an
+  earlier backup); when that copy fails, the new version is not written and the migration runs
+  again on the next start. A step that throws or returns something other than an object falls
+  back to the defaults like any other unusable file.
 - **The UI** reads settings through `useSettings(client)`, backed by one `SettingsStore` per
   client, so a save in one component shows in every other at once.
 - **Permission modes** decide which agent tool uses wait for the person (the permission bridge
