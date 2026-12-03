@@ -1,0 +1,30 @@
+export { AgentProvider, type DetectOptions } from './agent-provider.ts';
+export {
+  ClaudeProvider,
+  type ClaudeProviderDeps,
+  CLAUDE_PATH_ENV,
+} from './claude/claude-provider.ts';
+export { MIN_CLAUDE_CLI_VERSION } from './claude/detect.ts';
+export {
+  isProviderError,
+  ProviderError,
+  type ProviderErrorOptions,
+  toProviderError,
+} from './errors.ts';
+export {
+  type CommandResult,
+  type CommandRunner,
+  nodeCommandRunner,
+} from './process/command-runner.ts';
+export {
+  ProviderSession,
+  type SessionOptions,
+  type SessionState,
+  type TerminalEvent,
+  type TurnContext,
+  type TurnEventDraft,
+  type TurnHandle,
+  type TurnInput,
+  type TurnOutcome,
+} from './provider-session.ts';
+export { type DetectAllOptions, ProviderRegistry } from './registry.ts';

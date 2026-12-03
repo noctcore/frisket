@@ -1,0 +1,77 @@
+import {
+  ProviderSession,
+  type SessionInit,
+  type TurnContext,
+  type TurnInput,
+  type TurnOutcome,
+} from '../provider-session.ts';
+import { buildSubprocessEnv } from '../process/subprocess-env.ts';
+import { ClaudeEventMapper } from './event-mapper.ts';
+import type { Options, query as sdkQuery } from './sdk.ts';
+
+export type QueryFn = typeof sdkQuery;
+
+export type ClaudeSessionInit = SessionInit & {
+  readonly executablePath: string;
+  readonly query: QueryFn;
+  readonly env: NodeJS.ProcessEnv;
+};
+
+/**
+ * One Claude conversation. Each turn is one Agent SDK `query`, resumed from the previous turn's
+ * SDK session id, against the user's own logged-in `claude` CLI. Filesystem settings are not
+ * loaded (`settingSources: []`), so the user's global Claude setup does not leak into designs.
+ */
+export class ClaudeSession extends ProviderSession {
+  private readonly executablePath: string;
+  private readonly queryFn: QueryFn;
+  private readonly env: NodeJS.ProcessEnv;
+  private sdkSessionId: string | null = null;
+
+  constructor(init: ClaudeSessionInit) {
+    super(init);
+    this.executablePath = init.executablePath;
+    this.queryFn = init.query;
+    this.env = init.env;
+  }
+
+  protected override async runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
+    const abortController = new AbortController();
+    context.signal.addEventListener(
+      'abort',
+      () => {
+        abortController.abort();
+      },
+      { once: true },
+    );
+    const mapper = new ClaudeEventMapper();
+    const stream = this.queryFn({
+      prompt: input.text,
+      options: this.buildOptions(abortController),
+    });
+    for await (const message of stream) {
+      for (const draft of mapper.map(message)) context.emit(draft);
+    }
+    if (mapper.sdkSessionId !== null) this.sdkSessionId = mapper.sdkSessionId;
+    return mapper.finish();
+  }
+
+  private buildOptions(abortController: AbortController): Options {
+    const { cwd, model, systemPrompt } = this.options;
+    return {
+      cwd,
+      abortController,
+      pathToClaudeCodeExecutable: this.executablePath,
+      env: buildSubprocessEnv(this.env),
+      includePartialMessages: true,
+      settingSources: [],
+      permissionMode: 'default',
+      mcpServersDelivery: 'argv',
+      ...(model === undefined ? {} : { model }),
+      ...(this.sdkSessionId === null ? {} : { resume: this.sdkSessionId }),
+      ...(systemPrompt === undefined
+        ? {}
+        : { systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt } }),
+    };
+  }
+}
