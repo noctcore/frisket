@@ -249,6 +249,26 @@ export const BOUNDARY_PROBES: readonly IProbe[] = [
   staticImportProbe('packages/providers/src/boundary-probe.ts', '@frisket/sidecar'),
   staticImportProbe('packages/providers/src/boundary-probe.ts', '@frisket/tokens'),
   staticImportProbe('packages/providers/src/boundary-probe.ts', '@anthropic-ai/claude-agent-sdk'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '@frisket/providers'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '@frisket/providers/testing'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '../../providers/src/index.ts'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '@frisket/contracts'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '../../contracts/src/index.ts'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '@frisket/tokens'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', 'react'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '@anthropic-ai/claude-agent-sdk'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '@frisket/desktop'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '@frisket/sidecar'),
+  staticImportProbe(
+    'packages/templates/src/boundary-probe.ts',
+    '../../../apps/sidecar/src/registry.ts',
+  ),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', 'apps/sidecar/src/registry.ts'),
+  staticImportProbe(
+    'packages/templates/src/boundary-probe.ts',
+    '../../../packages/core/src/index.ts',
+  ),
+  staticImportProbe('packages/templates/scripts/boundary-probe.ts', '@frisket/providers'),
 ];
 
 function loadFixtureProbes(ctx: IMetaCtx): { probes: IProbe[]; violations: IViolation[] } {
