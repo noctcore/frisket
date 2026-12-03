@@ -316,8 +316,16 @@ pub enum WireErrorCode {
     InvalidParams,
     #[serde(rename = "provider-error")]
     ProviderError,
+    #[serde(rename = "settings-error")]
+    SettingsError,
     #[serde(rename = "internal-error")]
     InternalError,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WireErrorSettingsCode {
+    #[serde(rename = "settings-file-blocked")]
+    SettingsFileBlocked,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -327,6 +335,8 @@ pub struct WireError {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<ProviderErrorCode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_code: Option<WireErrorSettingsCode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

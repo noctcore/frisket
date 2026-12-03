@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MethodNameSchema } from './methods.ts';
 import { ProviderErrorCodeSchema } from './provider.ts';
 import { SessionEventSchema } from './session-events.ts';
+import { SettingsErrorCodeSchema } from './settings.ts';
 
 /**
  * The wire protocol between the desktop shell and the sidecar: newline-delimited JSON on stdio.
@@ -36,6 +37,7 @@ export const WireErrorCodeSchema = z.enum([
   'unknown-method',
   'invalid-params',
   'provider-error',
+  'settings-error',
   'internal-error',
 ]);
 export type WireErrorCode = z.infer<typeof WireErrorCodeSchema>;
@@ -45,6 +47,8 @@ export const WireErrorSchema = z.object({
   message: z.string(),
   /** Set when `code` is `provider-error`: the provider's typed failure. */
   providerCode: ProviderErrorCodeSchema.optional(),
+  /** Set when `code` is `settings-error`: why the settings method failed. */
+  settingsCode: SettingsErrorCodeSchema.optional(),
 });
 export type WireError = z.infer<typeof WireErrorSchema>;
 

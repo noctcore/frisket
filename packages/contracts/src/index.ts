@@ -83,6 +83,8 @@ export {
   SETTINGS_VERSION,
   SettingsGetParamsSchema,
   SettingsGetResultSchema,
+  type SettingsErrorCode,
+  SettingsErrorCodeSchema,
   type SettingsPatch,
   SettingsPatchSchema,
   type SettingsRecovery,

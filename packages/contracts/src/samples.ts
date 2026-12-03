@@ -72,6 +72,16 @@ export const WIRE_SAMPLES: {
     {
       v: 1,
       kind: 'error',
+      id: 'r9',
+      error: {
+        code: 'settings-error',
+        message: 'the settings file could not be backed up',
+        settingsCode: 'settings-file-blocked',
+      },
+    },
+    {
+      v: 1,
+      kind: 'error',
       id: null,
       error: { code: 'parse-error', message: 'line is not JSON' },
     },
