@@ -148,7 +148,9 @@ async function prepareAppFolder(
  * path that could land outside `app/`. Every file is created new (never overwritten), so a file
  * that appears while writing fails the write instead of being replaced. Every folder and file it
  * creates is pinned by identity: a folder that changes on the way (renamed away and replaced by a
- * link) stops the write, and a failed write removes only entries that are still its own.
+ * link) stops the write, and a failed write removes only entries that are still its own when it
+ * checks. The checks narrow the race to the moment between a check and the next file system call;
+ * they do not make the write atomic against a process that keeps changing the folder.
  */
 export async function writeTemplate(options: WriteTemplateOptions): Promise<WriteTemplateResult> {
   const { template, projectRoot } = options;
@@ -235,6 +237,9 @@ export async function writeTemplate(options: WriteTemplateOptions): Promise<Writ
       };
     }
   }
+  // A folder swapped during the last write is caught here instead of reporting success.
+  const changedAtEnd = await tree.changedFolder();
+  if (changedAtEnd !== null) return folderChanged(changedAtEnd, tree.writtenFiles);
   return { ok: true, appRoot, files: tree.writtenFiles };
 }
 
