@@ -1,6 +1,7 @@
 import { DEFAULT_SETTINGS, type ProviderDetection, type Settings } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
+import DETECTED from '../features/first-boot/fixtures/claude-detections.json';
 import { bootRoute, bootState } from './boot.ts';
 
 const READY_CLI: ProviderDetection = {
@@ -51,6 +52,19 @@ describe('bootState', () => {
   it('an unknown login does not lock the person out', () => {
     const unknown = { ...READY_CLI, auth: 'unknown' as const };
     expect(bootState({ providers: [unknown], settings: ONBOARDED })).toBe('ready');
+  });
+
+  it.each([
+    ['ready', 'ready'],
+    ['signedOut', 'signed-out'],
+    ['loginUnknown', 'ready'],
+    ['outdated', 'cli-missing'],
+    ['outdatedSignedOut', 'cli-missing'],
+    ['versionUnreadable', 'cli-missing'],
+    ['missing', 'cli-missing'],
+  ] as const)('the real detector output %s boots as %s', (name, expected) => {
+    const detection: ProviderDetection = DETECTED[name];
+    expect(bootState({ providers: [detection], settings: ONBOARDED })).toBe(expected);
   });
 
   it('reads the provider the settings name, not the first one listed', () => {

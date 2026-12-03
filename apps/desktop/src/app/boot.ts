@@ -1,5 +1,7 @@
 import type { ProviderDetection } from '@frisket/contracts';
 
+import { cliProblems } from '../features/first-boot/detection.ts';
+
 /**
  * The part of the settings the boot decision reads. The full `Settings` from the settings store
  * fits it; `projectsFolder` stays null until onboarding picks one.
@@ -33,15 +35,16 @@ export const FALLBACK_PROVIDER_ID = 'claude';
 
 /**
  * Where the app starts. The CLI comes first: without a usable one nothing else works, so first
- * boot shows the fix. A CLI that is missing, failed detection, or reports a problem (such as a
- * version below the supported one) counts as missing. Only a definite `logged-out` blocks on
+ * boot shows the fix. A CLI that is missing, failed detection, or reports a problem other than
+ * its login (such as a version below the supported one) counts as missing. The login is read
+ * from `auth`, not from the problems (see `cliProblems`). Only a definite `logged-out` blocks on
  * sign-in; `unknown` lets the person through, since a CLI that cannot report its login should not
  * lock them out. Then settings: none, or no projects folder yet, means onboarding has not run.
  */
 export function bootState({ providers, settings }: BootInput): BootState {
   const providerId = settings?.defaultProviderId ?? FALLBACK_PROVIDER_ID;
   const cli = providers?.find((detection) => detection.providerId === providerId);
-  if (cli === undefined || !cli.installed || cli.problems.length > 0) return 'cli-missing';
+  if (cli === undefined || !cli.installed || cliProblems(cli).length > 0) return 'cli-missing';
   if (cli.auth === 'logged-out') return 'signed-out';
   if (settings?.projectsFolder == null) return 'not-onboarded';
   return 'ready';
