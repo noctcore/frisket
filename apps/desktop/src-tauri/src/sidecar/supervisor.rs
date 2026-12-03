@@ -166,6 +166,9 @@ impl Supervisor {
             let started = Instant::now();
             match self.inner.launcher.launch() {
                 Ok(launched) => {
+                    // Bind the job guard on purpose: it must outlive `reap`, so the job (and the
+                    // sidecar's process tree) stays alive until the child has been reaped.
+                    let _job = launched.guard;
                     self.inner.alive.send_replace(true);
                     *self.inner.stdin.lock().await = Some(launched.stdin);
                     if let Some(stderr) = launched.stderr {

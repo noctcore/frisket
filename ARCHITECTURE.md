@@ -89,7 +89,9 @@ bounded too). Killing a Windows process does not kill its children, so on Window
 puts each sidecar into its own job object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) right after spawn.
 The supervisor holds the handle until the sidecar has been reaped, and the OS closes it if the app
 dies, so the CLI's tool shells and MCP servers go down with the sidecar even on a hard kill. macOS
-and Linux have no job object and rely on the sidecar closing its sessions.
+and Linux have no job object and rely on the sidecar closing its sessions. If creating the job or
+assigning the sidecar to it fails, the sidecar runs without the job and a warning is logged. There
+is also a gap of a few microseconds between spawn and assign, in which a grandchild would escape.
 
 ## Message flow
 
