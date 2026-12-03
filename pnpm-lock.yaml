@@ -147,6 +147,9 @@ importers:
       '@frisket/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@frisket/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@frisket/providers':
         specifier: workspace:*
         version: link:../../packages/providers

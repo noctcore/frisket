@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "ledgerly",
+  "name": "Ledgerly",
+  "createdAt": "2026-12-01T10:00:00.000Z",
+  "updatedAt": "2026-12-02T14:30:00.000Z",
+  "stage": "direction",
+  "providerId": "claude",
+  "sessionId": "8f2c6f0e-4c1b-4d7a-9a51-1f0b9e7d2c11",
+  "templateId": "vite-react",
+  "devices": [
+    { "id": "desktop", "label": "Desktop", "width": 1280, "height": 800 },
+    { "id": "tablet", "label": "Tablet", "width": 768, "height": 1024 },
+    { "id": "mobile", "label": "Mobile", "width": 390, "height": 844 }
+  ]
+}
