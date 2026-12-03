@@ -1,0 +1,37 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/*
+ * Tailwind reads every colour, font and radius from the project's tokens. The default palette
+ * is cleared, so a utility that is not a token (bg-blue-500) does not exist. `inline` keeps the
+ * variables live: when tokens.css changes, the page restyles without a rebuild.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-background: var(--token-color-background);
+  --color-surface: var(--token-color-surface);
+  --color-text: var(--token-color-text);
+  --color-text-muted: var(--token-color-text-muted);
+  --color-accent: var(--token-color-accent);
+  --color-on-accent: var(--token-color-on-accent);
+  --color-border: var(--token-color-border);
+
+  --font-display: var(--token-font-display);
+  --font-body: var(--token-font-body);
+
+  --radius-token: var(--token-radius);
+}
+
+@layer base {
+  html {
+    background-color: var(--token-color-background);
+    color: var(--token-color-text);
+    font-family: var(--token-font-body);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--token-color-accent);
+    outline-offset: 3px;
+  }
+}

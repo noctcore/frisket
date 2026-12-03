@@ -1,0 +1,5 @@
+# This app is its own pnpm workspace root, so it never joins a workspace in a parent folder.
+# Releases younger than 7 days are held back when dependencies are added or updated. The
+# empty exclude list keeps a machine wide exclude setting from switching that rule off here.
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude: []

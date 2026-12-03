@@ -1,0 +1,19 @@
+/*
+ * The project's design tokens as CSS variables. Frisket writes this file from the project's
+ * tokens whenever the direction changes, so edit the tokens in Frisket rather than here.
+ * The values below are the starting point of a new project.
+ */
+:root {
+  --token-color-background: oklch(0.985 0.004 85);
+  --token-color-surface: oklch(0.955 0.008 85);
+  --token-color-text: oklch(0.24 0.012 60);
+  --token-color-text-muted: oklch(0.47 0.012 60);
+  --token-color-accent: oklch(0.52 0.13 40);
+  --token-color-on-accent: oklch(0.985 0.004 85);
+  --token-color-border: oklch(0.88 0.01 80);
+
+  --token-font-display: ui-serif, Georgia, 'Times New Roman', serif;
+  --token-font-body: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --token-radius: 0.75rem;
+}
