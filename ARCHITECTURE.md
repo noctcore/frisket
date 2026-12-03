@@ -169,8 +169,21 @@ UTC), `stage`, `providerId`, `sessionId` (null before the first turn), `template
   version equal to the contract's.
 
 Every shape change, including a new optional field, bumps `PROJECT_MANIFEST_VERSION`; reading an
-older version is where a migration will go. The shell does not read the manifest, so it has no
-Rust export.
+older version is where a migration will go. The schema is strict (`z.strictObject`): since every
+shape change bumps the version, an unknown key at a known version is a hand edit or a bug, and
+reporting it as `invalid-manifest` (naming the key) beats a plain object silently dropping it on
+the next write. The shell does not read the manifest, so it has no Rust export.
+
+Ids that end up in file or folder names (the project id, the session id that keys transcripts,
+the template id) are limited to letters, digits, `-` and `_` with a length cap, so none can carry
+a path. Core holds the same rules as patterns and every manifest a core function returns goes
+through `validateManifest`, so a core ok always meets the contract; a sidecar test checks that
+core is never looser than the schema.
+
+`readProjectManifest` never throws, because the recent list is rebuilt by scanning folders: a
+missing file or folder is `missing`, any other read failure (a folder named `project.json`, no
+permission, a lock) is `unreadable` with its errno, and a leading byte order mark (Windows
+PowerShell 5 writes one) is stripped before parsing.
 
 **Stages** move one step at a time. `advanceStage(manifest, from, now)` is the only way forward and
 fails with `stage-mismatch` when the project is no longer at `from` (a double click cannot skip a
