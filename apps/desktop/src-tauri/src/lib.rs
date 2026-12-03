@@ -52,7 +52,7 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             let supervisor = handle.state::<Supervisor>().inner().clone();
-            tauri::async_runtime::block_on(supervisor.shutdown());
+            tauri::async_runtime::block_on(supervisor.shutdown(sidecar::SHUTDOWN_GRACE));
         }
     });
 }
