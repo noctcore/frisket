@@ -1,9 +1,10 @@
-import { lstat, mkdir, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PROJECT_LAYOUT } from '@frisket/core';
 
+import { CreatedTree, FolderChangedError } from './created-tree.ts';
 import { type NameEncoding, PROJECT_NAME_PLACEHOLDER, type TemplateManifest } from './manifest.ts';
 import { appNames } from './project-name.ts';
 
@@ -16,11 +17,22 @@ export type WriteTemplateErrorCode =
   | 'unsafe-path'
   | 'template-invalid'
   | 'source-missing'
+  | 'folder-changed'
   | 'write-failed';
 
 export type WriteTemplateResult =
   | { readonly ok: true; readonly appRoot: string; readonly files: readonly string[] }
-  | { readonly ok: false; readonly code: WriteTemplateErrorCode; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly code: WriteTemplateErrorCode;
+      readonly message: string;
+      /**
+       * Template files this call wrote and left in `app/` because removing them was not safe (a
+       * folder on their path changed, or the file is no longer the one written). Empty when the
+       * call wrote nothing or took everything back.
+       */
+      readonly leftFiles?: readonly string[];
+    };
 
 export interface WriteTemplateOptions {
   readonly template: TemplateManifest;
@@ -134,7 +146,9 @@ async function prepareAppFolder(
  * Write a template into `<projectRoot>/app/` with the project name filled in. Never throws. It
  * refuses a relative project path, an `app` that is not an empty real folder, and any manifest
  * path that could land outside `app/`. Every file is created new (never overwritten), so a file
- * that appears while writing fails the write instead of being replaced.
+ * that appears while writing fails the write instead of being replaced. Every folder and file it
+ * creates is pinned by identity: a folder that changes on the way (renamed away and replaced by a
+ * link) stops the write, and a failed write removes only entries that are still its own.
  */
 export async function writeTemplate(options: WriteTemplateOptions): Promise<WriteTemplateResult> {
   const { template, projectRoot } = options;
@@ -196,67 +210,42 @@ export async function writeTemplate(options: WriteTemplateOptions): Promise<Writ
   const prepared = await prepareAppFolder(appRoot);
   if (typeof prepared !== 'string') return prepared;
 
-  // Everything this call creates, so a failed write can take back exactly that and nothing else.
-  const createdFiles: string[] = [];
-  const createdFolders: string[] = prepared === 'created' ? [appRoot] : [];
+  let tree: CreatedTree;
+  try {
+    tree = await CreatedTree.start(appRoot, prepared === 'created');
+  } catch {
+    return fail('folder-changed', `${appRoot} changed before the template was written.`);
+  }
   for (const entry of writes) {
+    // A folder replaced by a link would send this write outside app/, so stop instead.
+    const changed = await tree.changedFolder();
+    if (changed !== null) return folderChanged(changed, tree.writtenFiles);
     try {
-      const folder = dirname(entry.target);
-      createdFolders.push(...(await makeFolders(appRoot, folder)));
-      await writeFile(entry.target, entry.content, { flag: 'wx' });
-      createdFiles.push(entry.target);
+      await tree.makeFolders(dirname(entry.target));
+      await tree.writeNewFile(entry.target, entry.file, entry.content);
     } catch (error) {
-      await removeCreated(createdFiles, createdFolders);
-      return fail('write-failed', `Cannot write ${entry.target}: ${String(error)}`);
+      if (error instanceof FolderChangedError)
+        return folderChanged(error.folder, tree.writtenFiles);
+      const leftFiles = await tree.removeAll();
+      return {
+        ok: false,
+        code: 'write-failed',
+        message: `Cannot write ${entry.target}: ${String(error)}`,
+        ...(leftFiles.length === 0 ? {} : { leftFiles }),
+      };
     }
   }
-  return { ok: true, appRoot, files: writes.map((entry) => entry.file) };
+  return { ok: true, appRoot, files: tree.writtenFiles };
 }
 
-/**
- * Create `folder` and any missing folders between it and `root`, one level at a time, and return
- * the ones this call made, outermost first. `folder` is always inside `root` (checked earlier).
- */
-async function makeFolders(root: string, folder: string): Promise<string[]> {
-  const made: string[] = [];
-  let current = root;
-  for (const segment of relative(root, folder)
-    .split(sep)
-    .filter((part) => part.length > 0)) {
-    current = join(current, segment);
-    try {
-      await mkdir(current);
-      made.push(current);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    }
-  }
-  return made;
-}
-
-/**
- * Remove the files this call wrote, then the folders it made, deepest first. `rmdir` only removes
- * an empty folder, so a file someone else put there in the meantime is never deleted.
- */
-async function removeCreated(files: readonly string[], folders: readonly string[]): Promise<void> {
-  for (const file of files) await withRetry(() => unlink(file));
-  for (const folder of [...folders].reverse()) await withRetry(() => rmdir(folder));
-}
-
-// Windows reports these while an indexer or antivirus briefly holds a just written file.
-const TRANSIENT = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY']);
-
-/** Run `step`, retrying a few times on a transient Windows lock error; give up quietly. */
-async function withRetry(step: () => Promise<unknown>): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      await step();
-      return;
-    } catch (error) {
-      if (!TRANSIENT.has((error as NodeJS.ErrnoException).code ?? '')) return;
-      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
-    }
-  }
+/** A folder on the write path changed: stop, and leave what was written, since removing is unsafe. */
+function folderChanged(folder: string, written: readonly string[]): WriteTemplateResult {
+  return {
+    ok: false,
+    code: 'folder-changed',
+    message: `${folder} changed while the template was being written; the files already written were left in place.`,
+    ...(written.length === 0 ? {} : { leftFiles: written }),
+  };
 }
 
 /** True when `path` is a folder. Follows links: a project folder may sit behind one (macOS /tmp). */
