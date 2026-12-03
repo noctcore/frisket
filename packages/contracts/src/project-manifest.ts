@@ -18,17 +18,37 @@ export const ProjectIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, 'must be 1 to 64 letters, digits, - or _');
 
-/** One viewport the proofs render at. */
-export const ProofDeviceSchema = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
-  label: z.string().min(1),
+/**
+ * A provider session id. Transcript files are keyed by it, so it is limited to a safe charset
+ * with a length cap and can never carry a path.
+ */
+export const SessionIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/, 'must be 1 to 128 letters, digits, - or _');
+
+/** A template id: lowercase letters, digits, `-` and `_`, at most 64 characters. */
+export const TemplateIdSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'must be 1 to 64 lowercase letters, digits, - or _');
+
+/**
+ * One viewport the proofs render at. Strict, like the manifest: an unknown key at a known
+ * version is a hand edit or a bug, and rejecting it beats dropping it on the next write.
+ */
+export const ProofDeviceSchema = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+  label: z.string().min(1).max(40),
   width: z.number().int().min(1).max(10_000),
   height: z.number().int().min(1).max(10_000),
 });
 export type ProofDevice = z.infer<typeof ProofDeviceSchema>;
 
-/** `project.json` at the root of a project folder. Timestamps are ISO 8601 in UTC. */
-export const ProjectManifestSchema = z.object({
+/**
+ * `project.json` at the root of a project folder. Timestamps are ISO 8601 in UTC. Strict: every
+ * shape change bumps the version, so an unknown key at this version is a hand edit or a bug and
+ * is reported as `invalid-manifest` (naming the key) instead of being dropped on the next write.
+ */
+export const ProjectManifestSchema = z.strictObject({
   version: z.literal(PROJECT_MANIFEST_VERSION),
   id: ProjectIdSchema,
   name: z.string().min(1).max(120),
@@ -37,8 +57,8 @@ export const ProjectManifestSchema = z.object({
   stage: ProjectStageSchema,
   providerId: ProviderIdSchema,
   /** The provider session the next turn resumes, or null before the first turn. */
-  sessionId: z.string().min(1).nullable(),
-  templateId: z.string().min(1),
+  sessionId: SessionIdSchema.nullable(),
+  templateId: TemplateIdSchema,
   devices: z.array(ProofDeviceSchema).min(1),
 });
 export type ProjectManifest = z.infer<typeof ProjectManifestSchema>;
