@@ -12,6 +12,7 @@ export {
   SegmentedControl,
   type SegmentOption,
 } from './SegmentedControl.tsx';
+export { Select, type SelectOption, type SelectProps } from './Select.tsx';
 export { SkipLink, type SkipLinkProps } from './SkipLink.tsx';
 export { StatusPill, type StatusPillProps, type StatusTone } from './StatusPill.tsx';
 export { Switch, type SwitchProps } from './Switch.tsx';
