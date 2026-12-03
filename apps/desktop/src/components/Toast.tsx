@@ -6,7 +6,7 @@ import { Button } from './Button.tsx';
 import { cx } from './cx.ts';
 import { IconButton } from './IconButton.tsx';
 import { useTopModal } from './modal-stack.ts';
-import { useToastDismiss, useToastQueue } from './Toast.hooks.ts';
+import { useToastDismiss, useToastHost, useToastQueue } from './Toast.hooks.ts';
 import { ToastContext, type ToastEntry } from './toast-context.ts';
 
 const ICONS = {
@@ -68,11 +68,13 @@ export interface ToastProviderProps {
 /**
  * Holds the toasts and renders them bottom right in a polite live region. `aria-atomic` is off so
  * a new toast is read on its own instead of the whole stack again. While a modal Dialog is open
- * the region moves into it, since everything outside a modal dialog is inert.
+ * the region moves into it, since everything outside a modal dialog is inert; it moves as the
+ * same element (see `useToastHost`), so toasts keep their timers and the live region is not
+ * recreated.
  */
 export function ToastProvider({ children }: ToastProviderProps) {
   const { toasts, api } = useToastQueue();
-  const modal = useTopModal();
+  const host = useToastHost(useTopModal());
   const items = toasts.map((toast) => (
     <ToastItem key={toast.id} toast={toast} onDismiss={api.dismiss} />
   ));
@@ -86,7 +88,7 @@ export function ToastProvider({ children }: ToastProviderProps) {
   return (
     <ToastContext value={api}>
       {children}
-      {modal === null ? region : createPortal(region, modal)}
+      {createPortal(region, host)}
     </ToastContext>
   );
 }

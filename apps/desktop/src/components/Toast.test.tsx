@@ -62,6 +62,10 @@ describe('ToastItem', () => {
 });
 
 describe('ToastProvider', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   function Demo({ open }: { readonly open: boolean }) {
     const toast = useToast();
     return (
@@ -110,5 +114,47 @@ describe('ToastProvider', () => {
     );
     expect(screen.getByRole('status').textContent).toContain('Copied');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the same toast, and its dismiss timer, when a modal opens over it', () => {
+    vi.useFakeTimers();
+    function Late({ open }: { readonly open: boolean }) {
+      const toast = useToast();
+      return (
+        <>
+          <button type="button" onClick={() => toast.show({ title: 'Saved' })}>
+            Save
+          </button>
+          <Dialog open={open} onClose={vi.fn()} title="Settings">
+            <p>Body</p>
+          </Dialog>
+        </>
+      );
+    }
+    const view = render(
+      <ToastProvider>
+        <Late open={false} />
+      </ToastProvider>,
+    );
+    act(() => {
+      screen.getByRole('button', { name: 'Save' }).click();
+    });
+    const before = screen.getByText('Saved').closest('li');
+    act(() => {
+      vi.advanceTimersByTime(TOAST_DURATION_MS - 1000);
+    });
+    view.rerender(
+      <ToastProvider>
+        <Late open />
+      </ToastProvider>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Settings' });
+    const after = screen.getByText('Saved').closest('li');
+    expect(dialog.contains(after)).toBe(true);
+    expect(after).toBe(before);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByText('Saved')).toBeNull();
   });
 });

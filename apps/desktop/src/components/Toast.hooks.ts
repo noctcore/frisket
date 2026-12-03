@@ -1,4 +1,13 @@
-import { useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 
 import { type ToastApi, ToastContext, type ToastEntry, type ToastInput } from './toast-context.ts';
 
@@ -68,4 +77,24 @@ export function useToastDismiss(
     };
   }, [dismiss, autoDismiss]);
   return dismiss;
+}
+
+/**
+ * The element the toast region renders into. It stays the same element for the provider's life
+ * and is moved into `target` (the top modal dialog) or back to the body, instead of the region
+ * being portaled somewhere new: a new portal target would remount every toast, restart its
+ * dismiss timer and insert a fresh, already filled live region.
+ */
+export function useToastHost(target: HTMLElement | null): HTMLElement {
+  const [host] = useState(() => document.createElement('div'));
+  useLayoutEffect(() => {
+    (target ?? document.body).appendChild(host);
+  }, [host, target]);
+  useLayoutEffect(
+    () => () => {
+      host.remove();
+    },
+    [host],
+  );
+  return host;
 }
