@@ -18,6 +18,8 @@ Use GitHub's private vulnerability reporting for this repository:
 <https://github.com/noctcore/frisket/security/advisories/new>. It opens a draft advisory that only
 the maintainer can see.
 
+Maintainer note: private vulnerability reporting is a repository setting that the owner must enable (Settings, Code security). It was off when this file was written, so until it is on, the fallback below applies.
+
 If that page says reporting is not enabled, open a regular issue whose entire body is "security
 report, need a private channel", with no details, and the maintainer will reply with one.
 
