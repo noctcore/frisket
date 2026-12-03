@@ -1,6 +1,8 @@
 //! End to end: spawn the real sidecar with Bun from the repository, as `tauri dev` does, and ask
 //! it which providers are installed. The answer depends on the machine (the Claude CLI may be
 //! missing), so only the shape is checked. Skipped when Bun or the installed workspace is absent.
+//! Debug builds only: release builds have no source launcher.
+#![cfg(debug_assertions)]
 
 use std::process::Command;
 use std::sync::{Arc, Mutex};

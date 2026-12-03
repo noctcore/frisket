@@ -42,6 +42,15 @@ While working, run the targeted command for what you touched, for example
 `pnpm --filter @frisket/providers test` or `pnpm --filter @frisket/desktop typecheck`, and the full
 gate before you push.
 
+## Packaging
+
+```sh
+pnpm --filter @frisket/desktop build:app
+```
+
+This is `tauri build` with `src-tauri/tauri.release.conf.json`, which compiles the sidecar and
+bundles it. A release build without that config stops in `build.rs` with a message saying so.
+
 ## Tests
 
 - TypeScript tests use vitest and sit next to the code as `*.test.ts`.
