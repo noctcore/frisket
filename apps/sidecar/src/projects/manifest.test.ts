@@ -8,7 +8,7 @@ import * as contracts from '@frisket/contracts';
 import * as core from '@frisket/core';
 import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 
-import { checkManifest, readProjectManifest } from './manifest.ts';
+import { checkManifest, MANIFEST_MAX_BYTES, readProjectManifest } from './manifest.ts';
 
 /** `T` with every property and array read only, the way core declares its domain types. */
 type Frozen<T> = {
@@ -177,6 +177,20 @@ describe('readProjectManifest', () => {
       ok: false,
       code: 'unreadable',
     });
+  });
+
+  it('reports a manifest over the size cap as too large', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'frisket-manifest-'));
+    await writeFile(join(dir, 'project.json'), ' '.repeat(MANIFEST_MAX_BYTES + 1));
+    expect(await readProjectManifest(dir)).toMatchObject({ ok: false, code: 'too-large' });
+  });
+
+  it('still reads a valid manifest padded to exactly the cap', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'frisket-manifest-'));
+    const text = await readFile(join(fixture('ledgerly'), 'project.json'), 'utf8');
+    const padded = text + ' '.repeat(MANIFEST_MAX_BYTES - Buffer.byteLength(text));
+    await writeFile(join(dir, 'project.json'), padded);
+    expect(await readProjectManifest(dir)).toMatchObject({ ok: true });
   });
 
   it('reads a manifest that starts with a byte order mark', async () => {
