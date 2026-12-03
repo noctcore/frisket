@@ -1,6 +1,6 @@
 # Architecture
 
-Frisket is three processes and six workspaces. The rules below are enforced by the gate, not just
+Frisket is three processes and seven workspaces. The rules below are enforced by the gate, not just
 written down; each section names the check that holds it.
 
 ## Layers
@@ -243,6 +243,42 @@ search PATH).
   the project folder is approved without asking in any mode.
 - **The API key opt-in** comes from `allowApiKey`, read each time the Claude CLI starts.
   `FRISKET_ALLOW_API_KEY` still wins when it is set: `1` allows, any other value refuses.
+
+## Starter templates
+
+A new project's `app/` folder starts as a copy of a template in `templates/<id>/`, today only
+`templates/landing/`: a Vite, React 19, Tailwind v4 and TypeScript one page site with one component
+per section in `src/sections/`. Templates sit outside the pnpm workspace, each with its own
+`package.json`, `pnpm-lock.yaml` and settings only `pnpm-workspace.yaml`, so a project installs
+exactly what CI built.
+
+`@frisket/templates` (`packages/templates`) holds each template's manifest (id, name, files, Node
+range, package manager) and `writeTemplate`, which copies the files into `<project>/app/` with the
+project name filled in (the package name in `package.json`, the escaped name in `index.html` and
+`src/site.ts`). It never throws and refuses, with a typed code, a relative project path, an `app`
+that is not an empty real folder, a manifest path that could land outside `app/`, and a name that
+has no valid package name. Files are created with the `wx` flag, so nothing is ever overwritten.
+
+**A generated project needs pnpm.** The template ships a pnpm lockfile and the manifest says
+`packageManager: 'pnpm'`, so the dev server (#25) installs with it and first boot should check that
+`pnpm` is on the path.
+
+**Tokens.** `src/styles/tokens.css` holds the project's tokens as `--token-*` CSS variables; Frisket
+writes it from `.frisket/tokens/`. `src/styles/index.css` maps them into Tailwind with
+`@theme inline` and clears the default palette, so only token utilities exist and a token change
+restyles the page without a rebuild.
+
+**Stamps.** `app/frisket/plugins.ts` returns the Vite plugins Frisket adds, run before the React
+plugin; the source stamp plugin (#26) goes there without editing component files.
+
+**Agent instructions.** `packages/providers/src/project-layout.ts` holds the project layout block
+and `withProjectLayout`, which prefixes it to a caller's system prompt. Sessions do not carry a
+project yet, so the Claude session wires it in with the first project session (#21).
+
+**Enforced by:** the `template smoke` CI job (writes a project, installs from the frozen lockfile,
+type checks, builds and checks the built page), the `@frisket/templates` tests (the manifest lists
+exactly the template's files, versions are exact, the writer's path rules), and Prettier. The repo
+ESLint config ignores `templates/**`. Updating a template's dependencies: `templates/README.md`.
 
 ## Provider abstraction
 
