@@ -1,11 +1,11 @@
-import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PROJECT_LAYOUT } from '@frisket/core';
 
 import { type NameEncoding, PROJECT_NAME_PLACEHOLDER, type TemplateManifest } from './manifest.ts';
-import { checkProjectName } from './project-name.ts';
+import { appNames } from './project-name.ts';
 
 export type WriteTemplateErrorCode =
   | 'invalid-name'
@@ -27,6 +27,8 @@ export interface WriteTemplateOptions {
   /** The absolute path of an existing project folder. The app is written to its `app/`. */
   readonly projectRoot: string;
   readonly projectName: string;
+  /** The project's id; it names the app's package when the project name has no ASCII letters. */
+  readonly projectId: string;
   /** The folder the template files are read from. Defaults to the repo's `templates/<id>`. */
   readonly sourceRoot?: string;
 }
@@ -96,8 +98,13 @@ function withPackageName(text: string, packageName: string): string | null {
   return `${JSON.stringify({ ...manifest, name: packageName }, null, 2)}\n`;
 }
 
-/** Make sure `appRoot` is a missing or empty real folder. */
-async function prepareAppFolder(appRoot: string): Promise<WriteTemplateResult | null> {
+/**
+ * Make sure `appRoot` is a missing or empty real folder: `created` when this call made it,
+ * `existing` when it was already there and empty, or the failure.
+ */
+async function prepareAppFolder(
+  appRoot: string,
+): Promise<WriteTemplateResult | 'created' | 'existing'> {
   try {
     const stats = await lstat(appRoot);
     if (stats.isSymbolicLink() || !stats.isDirectory()) {
@@ -109,7 +116,7 @@ async function prepareAppFolder(appRoot: string): Promise<WriteTemplateResult | 
         `${appRoot} is not empty; the template is never written over files.`,
       );
     }
-    return null;
+    return 'existing';
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       return fail('write-failed', `Cannot read ${appRoot}: ${String(error)}`);
@@ -117,7 +124,7 @@ async function prepareAppFolder(appRoot: string): Promise<WriteTemplateResult | 
   }
   try {
     await mkdir(appRoot);
-    return null;
+    return 'created';
   } catch (error) {
     return fail('write-failed', `Cannot create ${appRoot}: ${String(error)}`);
   }
@@ -131,7 +138,7 @@ async function prepareAppFolder(appRoot: string): Promise<WriteTemplateResult | 
  */
 export async function writeTemplate(options: WriteTemplateOptions): Promise<WriteTemplateResult> {
   const { template, projectRoot } = options;
-  const name = checkProjectName(options.projectName);
+  const name = appNames(options.projectName, options.projectId);
   if (!name.ok) return fail('invalid-name', name.message);
   if (!isAbsolute(projectRoot)) {
     return fail('not-absolute', `The project path ${projectRoot} is not absolute.`);
@@ -187,19 +194,43 @@ export async function writeTemplate(options: WriteTemplateOptions): Promise<Writ
     return fail('project-missing', `The project folder ${projectRoot} does not exist.`);
   }
   const prepared = await prepareAppFolder(appRoot);
-  if (prepared !== null) return prepared;
+  if (typeof prepared !== 'string') return prepared;
 
-  const written: string[] = [];
+  // Everything this call creates, so a failed write can take back exactly that and nothing else.
+  const createdFiles: string[] = [];
+  const createdFolders: string[] = prepared === 'created' ? [appRoot] : [];
   for (const entry of writes) {
     try {
-      await mkdir(dirname(entry.target), { recursive: true });
+      const folder = dirname(entry.target);
+      const first = await mkdir(folder, { recursive: true });
+      if (first !== undefined) createdFolders.push(...foldersBetween(first, folder));
       await writeFile(entry.target, entry.content, { flag: 'wx' });
+      createdFiles.push(entry.target);
     } catch (error) {
+      await removeCreated(createdFiles, createdFolders);
       return fail('write-failed', `Cannot write ${entry.target}: ${String(error)}`);
     }
-    written.push(entry.file);
   }
-  return { ok: true, appRoot, files: written };
+  return { ok: true, appRoot, files: writes.map((entry) => entry.file) };
+}
+
+/** `first` and every folder below it down to `last`, outermost first. */
+function foldersBetween(first: string, last: string): string[] {
+  const folders: string[] = [];
+  for (let folder = last; isInside(first, folder); folder = dirname(folder)) {
+    folders.unshift(folder);
+    if (folder === first) break;
+  }
+  return folders;
+}
+
+/**
+ * Remove the files this call wrote, then the folders it made, deepest first. `rmdir` only removes
+ * an empty folder, so a file someone else put there in the meantime is never deleted.
+ */
+async function removeCreated(files: readonly string[], folders: readonly string[]): Promise<void> {
+  for (const file of files) await unlink(file).catch(() => undefined);
+  for (const folder of [...folders].reverse()) await rmdir(folder).catch(() => undefined);
 }
 
 /** True when `path` is a folder. Follows links: a project folder may sit behind one (macOS /tmp). */
