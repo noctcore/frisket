@@ -1,7 +1,6 @@
 /**
- * The template step of `projects.create`, shaped like `@frisket/templates` (`findTemplate` and
- * `writeTemplate`) so the real package plugs in as `{ find: findTemplate, write: writeTemplate }`
- * once it is bundled. Until then the sidecar uses `NO_TEMPLATES` and tests use a fake.
+ * The template step of `projects.create`, the shape of `@frisket/templates`: the sidecar passes
+ * `{ find: findTemplate, write: writeTemplate }`, and host tests pass a fake.
  */
 
 /** What the host needs to know about a template: its id. The package's manifest has more. */
@@ -36,14 +35,3 @@ export interface TemplateWriter<T extends TemplateRef = TemplateRef> {
   find(templateId: string): T | null;
   write(request: WriteTemplateRequest<T>): Promise<WriteTemplateOutcome>;
 }
-
-/** The writer used until the templates package is bundled: it knows no template. */
-export const NO_TEMPLATES: TemplateWriter = {
-  find: () => null,
-  write: ({ template }) =>
-    Promise.resolve({
-      ok: false,
-      code: 'template-invalid',
-      message: `no template "${template.id}" in this build`,
-    }),
-};
