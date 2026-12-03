@@ -535,6 +535,13 @@ const layers = {
         message: 'Import a package by its name and public entry point.',
       },
     ],
+    noTemplatesEscape: [
+      {
+        modules: ['../..', '**/tokens/**'],
+        message:
+          'Stay inside packages/templates; import allowed dependencies by package name instead of relative path.',
+      },
+    ],
     noAgentSdk: [
       {
         modules: ['@anthropic-ai/claude-agent-sdk'],
@@ -550,7 +557,14 @@ const layers = {
     { files: ['packages/providers/src/**'], bans: ['noUi'] },
     {
       files: ['packages/templates/**'],
-      bans: ['noUi', 'noProviders', 'noContracts', 'noPackageSources', 'noAgentSdk'],
+      bans: [
+        'noUi',
+        'noProviders',
+        'noContracts',
+        'noPackageSources',
+        'noTemplatesEscape',
+        'noAgentSdk',
+      ],
     },
     { files: ['apps/sidecar/**'], bans: ['noUi', 'noPackageSources', 'notDesktop'] },
     { files: ['apps/desktop/**'], bans: ['notSidecar'] },
