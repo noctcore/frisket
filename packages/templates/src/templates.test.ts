@@ -1,0 +1,307 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, relative, sep } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  APP_FOLDER,
+  checkProjectName,
+  findTemplate,
+  LANDING_TEMPLATE,
+  PROJECT_NAME_PLACEHOLDER,
+  type TemplateManifest,
+  templateSourceRoot,
+  writeTemplate,
+} from './index.ts';
+
+/** Every file under `root`, relative with forward slashes, skipping what the template ignores. */
+async function listFiles(root: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .filter((file) => !/^(node_modules|dist)\//.test(file) && !file.endsWith('.tsbuildinfo'))
+    .sort();
+}
+
+let dir: string;
+let projectRoot: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'frisket-templates-'));
+  projectRoot = join(dir, 'project');
+  await mkdir(projectRoot);
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('the landing template manifest', () => {
+  it('lists exactly the files in templates/landing', async () => {
+    const files = await listFiles(templateSourceRoot(LANDING_TEMPLATE));
+    expect([...LANDING_TEMPLATE.files].sort()).toEqual(files);
+  });
+
+  it('pins every dependency to an exact version', async () => {
+    const text = await readFile(join(templateSourceRoot(LANDING_TEMPLATE), 'package.json'), 'utf8');
+    const manifest = JSON.parse(text) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+      engines: { node: string };
+    };
+    const versions = Object.values({ ...manifest.dependencies, ...manifest.devDependencies });
+    expect(versions.length).toBeGreaterThan(0);
+    for (const version of versions) expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(manifest.engines.node).toBe(LANDING_TEMPLATE.nodeVersion);
+  });
+
+  it('is found by its id', () => {
+    expect(findTemplate('landing')).toBe(LANDING_TEMPLATE);
+    expect(findTemplate('nope')).toBeNull();
+  });
+});
+
+describe('checkProjectName', () => {
+  it.each([
+    ['Ledgerly', 'ledgerly'],
+    ['  Acme Coffee  ', 'acme-coffee'],
+    ['Café Über Studio', 'cafe-uber-studio'],
+    ['Ledgerly & Co\'s "Studio"', 'ledgerly-co-s-studio'],
+    ['--Rocket 9--', 'rocket-9'],
+  ])('derives a package name from %j', (raw, packageName) => {
+    expect(checkProjectName(raw)).toEqual({ ok: true, name: raw.trim(), packageName });
+  });
+
+  it.each([
+    ['empty', ''],
+    ['blank', '   '],
+    ['without an ascii letter or digit', '日本語'],
+    ['with a newline', 'Two\nlines'],
+    ['with a control character', 'Bell\u0007'],
+    ['with a line separator', 'Split\u2028here'],
+    ['too long', 'a'.repeat(81)],
+  ])('rejects a name that is %s', (_label, raw) => {
+    expect(checkProjectName(raw).ok).toBe(false);
+  });
+});
+
+describe('writeTemplate', () => {
+  it('writes the landing template with the project name filled in', async () => {
+    const name = 'Ledgerly & Co\'s "Studio" $&';
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot,
+      projectName: name,
+    });
+    expect(result).toEqual({
+      ok: true,
+      appRoot: join(projectRoot, APP_FOLDER),
+      files: LANDING_TEMPLATE.files,
+    });
+    const appRoot = join(projectRoot, APP_FOLDER);
+    expect(await listFiles(appRoot)).toEqual([...LANDING_TEMPLATE.files].sort());
+
+    const pkg = JSON.parse(await readFile(join(appRoot, 'package.json'), 'utf8')) as {
+      name: string;
+      dependencies: Record<string, string>;
+    };
+    expect(pkg.name).toBe('ledgerly-co-s-studio');
+    expect(pkg.dependencies.react).toBeDefined();
+
+    const html = await readFile(join(appRoot, 'index.html'), 'utf8');
+    expect(html).toContain('<title>Ledgerly &amp; Co&#39;s &quot;Studio&quot; $&amp;</title>');
+    const site = await readFile(join(appRoot, 'src/site.ts'), 'utf8');
+    expect(site).toContain(`name: 'Ledgerly & Co\\'s "Studio" $&',`);
+
+    for (const file of LANDING_TEMPLATE.files) {
+      expect(await readFile(join(appRoot, file), 'utf8')).not.toContain(PROJECT_NAME_PLACEHOLDER);
+    }
+  });
+
+  it('copies files that take no name byte for byte', async () => {
+    await writeTemplate({ template: LANDING_TEMPLATE, projectRoot, projectName: 'Ledgerly' });
+    const source = templateSourceRoot(LANDING_TEMPLATE);
+    for (const file of ['pnpm-lock.yaml', 'src/sections/Hero.tsx', 'public/favicon.svg']) {
+      expect(await readFile(join(projectRoot, APP_FOLDER, file))).toEqual(
+        await readFile(join(source, file)),
+      );
+    }
+  });
+
+  it('writes into an existing empty app folder', async () => {
+    await mkdir(join(projectRoot, APP_FOLDER));
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot,
+      projectName: 'A',
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it('refuses an app folder that is not empty and leaves it alone', async () => {
+    const appRoot = join(projectRoot, APP_FOLDER);
+    await mkdir(appRoot);
+    await writeFile(join(appRoot, 'index.html'), 'mine');
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot,
+      projectName: 'A',
+    });
+    expect(result).toMatchObject({ ok: false, code: 'app-not-empty' });
+    expect(await readdir(appRoot)).toEqual(['index.html']);
+    expect(await readFile(join(appRoot, 'index.html'), 'utf8')).toBe('mine');
+  });
+
+  it('refuses an app that is a file', async () => {
+    await writeFile(join(projectRoot, APP_FOLDER), '');
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot,
+      projectName: 'A',
+    });
+    expect(result).toMatchObject({ ok: false, code: 'app-not-a-folder' });
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses an app that links elsewhere', async () => {
+    const elsewhere = join(dir, 'elsewhere');
+    await mkdir(elsewhere);
+    await symlink(elsewhere, join(projectRoot, APP_FOLDER));
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot,
+      projectName: 'A',
+    });
+    expect(result).toMatchObject({ ok: false, code: 'app-not-a-folder' });
+    expect(await readdir(elsewhere)).toEqual([]);
+  });
+
+  it('refuses a relative project path', async () => {
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot: 'project',
+      projectName: 'A',
+    });
+    expect(result).toMatchObject({ ok: false, code: 'not-absolute' });
+  });
+
+  it('refuses a project folder that does not exist', async () => {
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot: join(dir, 'missing'),
+      projectName: 'A',
+    });
+    expect(result).toMatchObject({ ok: false, code: 'project-missing' });
+  });
+
+  it('refuses an invalid name before touching the disk', async () => {
+    const result = await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot,
+      projectName: '',
+    });
+    expect(result).toMatchObject({ ok: false, code: 'invalid-name' });
+    expect(await readdir(projectRoot)).toEqual([]);
+  });
+
+  describe('with a hand made template', () => {
+    let sourceRoot: string;
+
+    beforeEach(async () => {
+      sourceRoot = join(dir, 'source');
+      await mkdir(join(sourceRoot, 'nested'), { recursive: true });
+      await writeFile(join(sourceRoot, 'package.json'), '{ "name": "x" }');
+      await writeFile(join(sourceRoot, 'nested', 'page.html'), '<h1>__PROJECT_NAME__</h1>');
+      await writeFile(join(dir, 'escape.txt'), 'outside');
+    });
+
+    const manifest = (files: readonly string[], fill: TemplateManifest['fill'] = []) => ({
+      ...LANDING_TEMPLATE,
+      files,
+      fill,
+    });
+
+    it.each([
+      '../escape.txt',
+      'nested/../../escape.txt',
+      '/etc/passwd',
+      'C:/escape.txt',
+      'nested\\..\\..\\escape.txt',
+      './package.json',
+      'nested//page.html',
+      '',
+    ])('refuses the manifest path %j and writes nothing', async (file) => {
+      const result = await writeTemplate({
+        template: manifest(['package.json', file]),
+        projectRoot,
+        projectName: 'A',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'unsafe-path' });
+      expect(await readdir(projectRoot)).toEqual([]);
+      expect(await readFile(join(dir, 'escape.txt'), 'utf8')).toBe('outside');
+    });
+
+    it('fills a nested file', async () => {
+      const result = await writeTemplate({
+        template: manifest(
+          ['package.json', 'nested/page.html'],
+          [{ file: 'nested/page.html', encoding: 'html' }],
+        ),
+        projectRoot,
+        projectName: 'A <b>',
+        sourceRoot,
+      });
+      expect(result.ok).toBe(true);
+      expect(await readFile(join(projectRoot, APP_FOLDER, 'nested/page.html'), 'utf8')).toBe(
+        '<h1>A &lt;b&gt;</h1>',
+      );
+    });
+
+    it('reports a filled file without the placeholder as an invalid template', async () => {
+      const result = await writeTemplate({
+        template: manifest(
+          ['package.json', 'nested/page.html'],
+          [{ file: 'nested/page.html', encoding: 'js-string' }],
+        ),
+        projectRoot,
+        projectName: 'A',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'template-invalid' });
+      expect(await readdir(projectRoot)).toEqual([]);
+    });
+
+    it('reports a fill entry that is not a template file', async () => {
+      const result = await writeTemplate({
+        template: manifest(['package.json'], [{ file: 'nested/page.html', encoding: 'html' }]),
+        projectRoot,
+        projectName: 'A',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'template-invalid' });
+    });
+
+    it('reports a missing source file and writes nothing', async () => {
+      const result = await writeTemplate({
+        template: manifest(['package.json', 'nested/gone.txt']),
+        projectRoot,
+        projectName: 'A',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'source-missing' });
+      expect(await readdir(projectRoot)).toEqual([]);
+    });
+
+    it('reports a package.json that is not an object', async () => {
+      await writeFile(join(sourceRoot, 'package.json'), '[1]');
+      const result = await writeTemplate({
+        template: manifest(['package.json']),
+        projectRoot,
+        projectName: 'A',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'template-invalid' });
+    });
+  });
+});

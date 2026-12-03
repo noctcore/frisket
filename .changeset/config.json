@@ -12,6 +12,7 @@
     "@frisket/core",
     "@frisket/providers",
     "@frisket/sidecar",
+    "@frisket/templates",
     "@frisket/tokens"
   ],
   "privatePackages": { "version": true, "tag": false }

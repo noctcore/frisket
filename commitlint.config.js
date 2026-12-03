@@ -17,6 +17,7 @@ export default {
         'providers',
         'core',
         'tokens',
+        'templates',
       ],
     ],
     'scope-empty': [2, 'never'],
