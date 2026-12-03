@@ -216,7 +216,9 @@ search PATH).
 - **A bad file never stops the app.** At startup a file that is not JSON, has the wrong shape,
   comes from a newer build, cannot be read, or fails its migration is renamed to
   `settings.json.<reason>-<time>.bak` and the defaults are used; `settings.get` returns that as
-  `recovery` so the UI can say so.
+  `recovery` so the UI can say so. The schema is strict, like the manifest, so an unknown key
+  counts as the wrong shape rather than being dropped on the next write. A leading byte order
+  mark is stripped before parsing.
 - **Versioned migrations.** `SETTINGS_VERSION` bumps when an older file cannot be read into the
   new shape. Each bump adds one step to `SETTINGS_MIGRATIONS` in
   `apps/sidecar/src/settings/migrations.ts` (raw JSON in, next version out), a fixture of the old

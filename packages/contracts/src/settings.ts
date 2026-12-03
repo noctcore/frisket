@@ -26,8 +26,12 @@ export type Theme = z.infer<typeof ThemeSchema>;
 export const PermissionModeSchema = z.enum(['always-ask', 'ask-before-shell', 'trust-project']);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
 
-/** Durable app settings, stored by the sidecar as `settings.json` in the app config dir. */
-export const SettingsSchema = z.object({
+/**
+ * Durable app settings, stored by the sidecar as `settings.json` in the app config dir. Strict,
+ * like the project manifest: an unknown key at a known version is a hand edit or a bug, and the
+ * store moves such a file aside to a backup instead of dropping the key on the next write.
+ */
+export const SettingsSchema = z.strictObject({
   version: z.literal(SETTINGS_VERSION),
   /** Where new projects are created. Null until onboarding picks one. */
   projectsFolder: AbsolutePathSchema.nullable(),

@@ -138,6 +138,8 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
       const message = error instanceof Error ? error.message : String(error);
       return { kind: 'broken', reason: 'unreadable', message };
     }
+    // Windows PowerShell 5 writes UTF-8 with a byte order mark, which JSON.parse refuses.
+    if (text.startsWith('\uFEFF')) text = text.slice(1);
     let raw: unknown;
     try {
       raw = JSON.parse(text);
