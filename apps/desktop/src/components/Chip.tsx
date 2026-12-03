@@ -54,13 +54,13 @@ export function Chip({
         type="button"
         onClick={onRemove}
         aria-label={`Remove ${removeLabel ?? (typeof children === 'string' ? children : 'item')}`}
-        className="press focus-ring -mr-1 grid size-5 place-items-center rounded-pill text-ink-3 hover:bg-surface-3 hover:text-ink"
+        className="press focus-ring -mr-1 grid size-6 place-items-center rounded-pill text-ink-3 hover:bg-surface-3 hover:text-ink"
       >
         <X aria-hidden="true" />
       </button>
     );
   return (
-    <span className={cx(BASE, ring, remove === null ? 'px-3' : 'pl-3 pr-1.5', className)}>
+    <span className={cx(BASE, ring, remove === null ? 'px-3' : 'pl-3 pr-1', className)}>
       {leading}
       <span className="truncate">{children}</span>
       {remove}
