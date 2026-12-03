@@ -1,0 +1,165 @@
+# Architecture
+
+Frisket is three processes and six workspaces. The rules below are enforced by the gate, not just
+written down; each section names the check that holds it.
+
+## Layers
+
+```mermaid
+flowchart LR
+  subgraph desktop["apps/desktop"]
+    UI["React UI<br/>(src)"]
+    Rust["Rust shell<br/>(src-tauri)"]
+  end
+  subgraph sidecar["apps/sidecar (Bun)"]
+    Proto["protocol core"]
+    Registry["ProviderRegistry"]
+  end
+  Contracts["packages/contracts<br/>zod schemas"]
+  Providers["packages/providers<br/>AgentProvider, ClaudeProvider"]
+  Core["packages/core<br/>domain types"]
+  Tokens["packages/tokens<br/>CSS variables"]
+  CLI["claude CLI<br/>(user's login)"]
+
+  UI -- "invoke / events" --> Rust
+  Rust -- "NDJSON on stdio" --> Proto
+  Proto --> Registry --> Providers
+  Providers -- "Agent SDK" --> CLI
+  UI --> Contracts
+  UI --> Core
+  UI --> Tokens
+  Proto --> Contracts
+  Providers --> Contracts
+  Contracts -. "codegen" .-> Rust
+```
+
+| Workspace            | May import                               | Never imports                                   |
+| -------------------- | ---------------------------------------- | ----------------------------------------------- |
+| `packages/core`      | nothing from the workspace               | any `@frisket/*`, Node builtins, UI libraries   |
+| `packages/contracts` | `zod`                                    | any `@frisket/*`, Node builtins, UI libraries   |
+| `packages/tokens`    | nothing                                  | any `@frisket/*`                                |
+| `packages/providers` | `contracts`, the Agent SDK (one file)    | `tokens`, React, Tauri, apps                    |
+| `apps/sidecar`       | `contracts`, `providers`                 | `tokens`, React, Tauri, package sources by path |
+| `apps/desktop/src`   | `contracts`, `core`, `tokens`, Tauri API | `providers`, the Agent SDK, Node builtins       |
+
+The Agent SDK may only be imported by `packages/providers/src/claude/sdk.ts`; the rest of the Claude
+provider uses its re-exports, so an SDK upgrade touches one file.
+
+**Enforced by:** `noctcore-architecture/no-restricted-imports-layered` (the table above, as named ban
+sets per layer in `eslint.config.js`), `noctcore-monorepo/no-deep-package-imports` and
+`no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
+`workspace-deps-declared` lint-meta rule (every `@frisket/*` import is a declared `workspace:*`
+dependency).
+
+## Process model
+
+1. **Desktop shell (Rust).** Owns the window and the sidecar. The `Supervisor` launches the sidecar,
+   writes requests to its stdin, reads NDJSON from its stdout, correlates responses to requests by
+   id, forwards events to the UI as Tauri events (`sidecar://event`, `sidecar://status`), and
+   restarts the sidecar with backoff when it exits (three consecutive restarts, then it reports
+   `failed`). It holds no provider logic. A request made while the sidecar is starting waits for the
+   `sidecar.ready` handshake; a sidecar that reports another protocol version is refused.
+2. **Sidecar (Bun).** Hosts the `ProviderRegistry` and open sessions. stdin carries requests, stdout
+   carries responses, errors and events, stderr carries logs only. In a packaged app it is the
+   `bun build --compile` binary that Tauri ships as an `externalBin`
+   (`binaries/frisket-sidecar-<target-triple>`); in development the shell runs `bun run` on the
+   TypeScript entry.
+3. **The agent CLI.** `ClaudeProvider` drives the user's installed, signed-in `claude` executable
+   through the Agent SDK (`pathToClaudeCodeExecutable`). Frisket never ships the CLI inside an
+   archive and never handles credentials; detection reads only the login state and its method, never
+   the account.
+
+The UI can also run in a plain browser (`pnpm dev:web`): a dev-only Vite plugin spawns the sidecar
+and relays requests over one local endpoint. It is excluded from builds (`apply: 'serve'`).
+
+## Message flow
+
+```mermaid
+sequenceDiagram
+  participant UI as React UI
+  participant Rust as Rust Supervisor
+  participant SC as Sidecar
+  participant P as ClaudeProvider
+  Rust->>SC: spawn
+  SC-->>Rust: event sidecar.ready {protocolVersion}
+  UI->>Rust: invoke sidecar_request("providers.detect", {})
+  Rust->>SC: {"v":1,"kind":"request","id":"r1","method":"providers.detect","params":{}}
+  SC->>P: detect()
+  P-->>SC: ProviderDetection
+  SC-->>Rust: {"v":1,"kind":"response","id":"r1","result":{...}}
+  Rust-->>UI: result (validated again with zod in the UI)
+  UI->>Rust: session.send
+  SC-->>Rust: event session.event {started, text..., tool-use, usage, done}
+  Rust-->>UI: emit sidecar://event
+```
+
+Every message is one JSON object on one line with `v` (the protocol version) and `kind`
+(`request`, `response`, `error`, `event`). Errors carry a typed code (`parse-error`,
+`invalid-request`, `unknown-method`, `invalid-params`, `provider-error`, `internal-error`) and, for
+provider errors, the provider's own code. A line that is not JSON gets an error with `id: null`;
+neither side ever crashes on a bad line, and both cap line length.
+
+## Contracts and codegen
+
+`packages/contracts` is the single source of truth for the wire. `METHODS` maps every method to its
+params and result schema; adding a method is one entry there plus a handler in the sidecar (the
+handler map is a mapped type, so a missing handler does not compile).
+
+`pnpm codegen` turns the schemas listed in `RUST_EXPORTS` into
+`apps/desktop/src-tauri/src/contracts/generated.rs` (zod to JSON Schema to serde types:
+discriminated unions become internally tagged enums, optional fields become skipped `Option`s) and
+writes `WIRE_SAMPLES` to a fixture. The TypeScript tests parse every sample with zod; the Rust tests
+deserialize and re-serialize every sample through the generated types and require identical JSON.
+
+**Enforced by:** the `codegen` gate step (`pnpm codegen:check` fails when a generated file is stale)
+and the round-trip tests on both sides.
+
+## Provider abstraction
+
+```ts
+abstract class AgentProvider {
+  abstract readonly id: ProviderId;
+  abstract readonly displayName: string;
+  abstract detect(options?: DetectOptions): Promise<ProviderDetection>;
+  abstract capabilities(): ProviderCapabilities;
+  abstract listModels(): Promise<ModelDescriptor[]>;
+  protected abstract createSession(id: string, options: SessionOptions): ProviderSession;
+  startSession(options: SessionOptions): Promise<ProviderSession>; // preflight, then createSession
+}
+
+abstract class ProviderSession {
+  send(input: TurnInput): TurnHandle; // one turn at a time
+  interrupt(): Promise<void>;
+  close(): Promise<void>;
+  events(): AsyncIterable<SessionEvent>;
+  onEvent(listener): () => void;
+  protected abstract runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome>;
+  protected dispose(): Promise<void>;
+}
+```
+
+The base classes own the lifecycle, so every provider behaves the same on the wire: each turn opens
+with `started` and closes with exactly one `done` or `error`; a second turn while one runs is refused
+with `session-busy`; `interrupt` aborts through an `AbortSignal` and the turn ends as
+`done { reason: "interrupted" }`; anything a provider throws becomes a typed `error` event via
+`ProviderError` and its `ProviderErrorCode`. A provider implements detection, capabilities, models
+and `runTurn`. Session events are `started`, `text`, `tool-use`, `tool-result`, `file-edit`,
+`usage`, `done` and `error`.
+
+`describeProviderConformance` (from `@frisket/providers/testing`) is the contract as a vitest suite.
+It runs against `FakeProvider` in every test run and against `ClaudeProvider` when
+`FRISKET_LIVE_CLAUDE=1` is set. See [docs/adding-a-provider.md](docs/adding-a-provider.md).
+
+## Design tokens
+
+`packages/tokens/src/tokens.css` defines colours (each with `light-dark()`), type, spacing, radii,
+shadow and motion as CSS variables; `tailwind.css` maps them onto Tailwind v4 theme keys so the UI
+writes `bg-surface`, `text-ink-2`, `rounded-panel`. The theme follows the system and can be pinned
+with `data-theme` on the root. A test keeps the CSS and the exported token names in sync.
+
+## The gate
+
+`pnpm gate` runs `@noctcore/harness check` over `.noctcore/harness.json`: format, lint, repo rules
+(`harness lint-meta`), codegen drift, typecheck, tests, build (including the compiled sidecar), and
+the Rust checks (`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`). It runs every check
+and reports all failures at once. CI runs the same command on macOS, Windows and Linux.
