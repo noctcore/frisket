@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { focusableIn, trapTab } from './focusable.ts';
+import { popModal, pushModal } from './modal-stack.ts';
 
 export interface ModalDialog {
   readonly ref: RefObject<HTMLDialogElement | null>;
@@ -32,10 +33,29 @@ function initialFocus(dialog: HTMLDialogElement): HTMLElement {
 }
 
 /**
+ * Where focus lands on close when the element that opened the dialog is gone (a deleted row, a
+ * replaced screen): the caller's fallback, else the `<main>` landmark (focusable through its
+ * tabindex, as the skip link target), else the document body.
+ */
+function returnTarget(
+  previous: HTMLElement | null,
+  fallback: RefObject<HTMLElement | null> | undefined,
+): HTMLElement | null {
+  if (previous?.isConnected === true) return previous;
+  const preferred = fallback?.current;
+  if (preferred?.isConnected === true) return preferred;
+  return document.querySelector<HTMLElement>('main[tabindex]');
+}
+
+/**
  * Drives a native modal dialog from React state: opens it in the top layer, moves focus in, keeps
  * Tab inside, closes on Escape through `onClose`, and gives focus back to what had it before.
  */
-export function useModalDialog(open: boolean, onClose: () => void): ModalDialog {
+export function useModalDialog(
+  open: boolean,
+  onClose: () => void,
+  fallbackFocus?: RefObject<HTMLElement | null>,
+): ModalDialog {
   const ref = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
@@ -43,12 +63,16 @@ export function useModalDialog(open: boolean, onClose: () => void): ModalDialog 
     if (!open || dialog === null) return undefined;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     openModal(dialog);
+    pushModal(dialog);
     initialFocus(dialog).focus();
     return () => {
+      popModal(dialog);
       closeModal(dialog);
-      if (previous?.isConnected === true) previous.focus();
+      // With no target at all the browser drops focus to the body on its own.
+      returnTarget(previous, fallbackFocus)?.focus({ preventScroll: true });
     };
-  }, [open]);
+    // Pass a stable ref (useRef) as the fallback: a new object each render reopens the dialog.
+  }, [open, fallbackFocus]);
 
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDialogElement>) => {

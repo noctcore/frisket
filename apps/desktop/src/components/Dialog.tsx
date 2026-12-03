@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, type RefObject, useId } from 'react';
 
 import { cx } from './cx.ts';
 import { useModalDialog } from './Dialog.hooks.ts';
@@ -15,6 +15,11 @@ export interface DialogProps {
   /** Actions at the bottom right; put the primary one last. */
   readonly footer?: ReactNode;
   readonly className?: string;
+  /**
+   * Where focus goes on close if the element that opened the dialog is gone. Defaults to the
+   * `<main>` landmark. Pass a stable ref from useRef.
+   */
+  readonly returnFocus?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -29,9 +34,10 @@ export function Dialog({
   children,
   footer,
   className,
+  returnFocus,
 }: DialogProps) {
   const id = useId();
-  const { ref, onKeyDown, onCancel } = useModalDialog(open, onClose);
+  const { ref, onKeyDown, onCancel } = useModalDialog(open, onClose, returnFocus);
   if (!open) return null;
   const descriptionLine =
     description === undefined ? null : (

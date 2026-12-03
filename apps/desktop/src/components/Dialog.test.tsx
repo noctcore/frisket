@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { Dialog } from './Dialog.tsx';
@@ -103,5 +104,56 @@ describe('Dialog', () => {
     view.rerender(scene({ open: false, onClose }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe('Dialog focus fallback', () => {
+  function Scene({ open, withTrigger }: { readonly open: boolean; readonly withTrigger: boolean }) {
+    return (
+      <>
+        {withTrigger ? <button type="button">Delete row</button> : null}
+        <main id="main" tabIndex={-1}>
+          Rows
+        </main>
+        <Dialog open={open} onClose={vi.fn()} title="Delete this row?" />
+      </>
+    );
+  }
+
+  it('sends focus to the main landmark when the trigger was removed while open', () => {
+    const view = render(<Scene open={false} withTrigger />);
+    screen.getByRole('button', { name: 'Delete row' }).focus();
+    view.rerender(<Scene open withTrigger />);
+    view.rerender(<Scene open withTrigger={false} />);
+    view.rerender(<Scene open={false} withTrigger={false} />);
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+
+  it('prefers the returnFocus ref over the main landmark', () => {
+    const fallback = createRef<HTMLButtonElement>();
+    function WithFallback({
+      open,
+      trigger,
+    }: {
+      readonly open: boolean;
+      readonly trigger: boolean;
+    }) {
+      return (
+        <>
+          {trigger ? <button type="button">Remove</button> : null}
+          <button ref={fallback} type="button">
+            Add row
+          </button>
+          <main tabIndex={-1}>Rows</main>
+          <Dialog open={open} onClose={vi.fn()} title="Remove?" returnFocus={fallback} />
+        </>
+      );
+    }
+    const view = render(<WithFallback open={false} trigger />);
+    screen.getByRole('button', { name: 'Remove' }).focus();
+    view.rerender(<WithFallback open trigger />);
+    view.rerender(<WithFallback open trigger={false} />);
+    view.rerender(<WithFallback open={false} trigger={false} />);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add row' }));
   });
 });

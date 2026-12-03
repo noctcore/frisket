@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastItem } from './Toast.tsx';
-import { TOAST_DURATION_MS, TOAST_LIMIT, toastReducer } from './Toast.hooks.ts';
+import { Dialog } from './Dialog.tsx';
+import { ToastItem, ToastProvider } from './Toast.tsx';
+import { TOAST_DURATION_MS, TOAST_LIMIT, toastReducer, useToast } from './Toast.hooks.ts';
 
 describe('toastReducer', () => {
   it('appends, keeps at most TOAST_LIMIT and dismisses by id', () => {
@@ -56,5 +58,57 @@ describe('ToastItem', () => {
     });
     expect(onDismiss).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Open' })).toBeTruthy();
+  });
+});
+
+describe('ToastProvider', () => {
+  function Demo({ open }: { readonly open: boolean }) {
+    const toast = useToast();
+    return (
+      <>
+        <button type="button" onClick={() => toast.show({ title: 'Saved', action: ACTION })}>
+          Notify
+        </button>
+        <Dialog open={open} onClose={vi.fn()} title="Settings">
+          <button type="button" onClick={() => toast.show({ title: 'Copied' })}>
+            Copy
+          </button>
+        </Dialog>
+      </>
+    );
+  }
+  const ACTION = { label: 'Undo', onAction: vi.fn() };
+
+  it('announces politely without re-reading the whole stack', async () => {
+    render(
+      <ToastProvider>
+        <Demo open={false} />
+      </ToastProvider>,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Notify' }));
+    const region = screen.getByRole('status');
+    expect(region.getAttribute('aria-live')).toBe('polite');
+    expect(region.getAttribute('aria-atomic')).toBe('false');
+    expect(region.textContent).toContain('Saved');
+  });
+
+  it('moves into an open modal Dialog so its toasts stay reachable, and back out on close', async () => {
+    const user = userEvent.setup();
+    const view = render(
+      <ToastProvider>
+        <Demo open />
+      </ToastProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+    const dialog = screen.getByRole('dialog', { name: 'Settings' });
+    expect(dialog.contains(screen.getByRole('status'))).toBe(true);
+    expect(dialog.contains(screen.getByRole('button', { name: 'Dismiss' }))).toBe(true);
+    view.rerender(
+      <ToastProvider>
+        <Demo open={false} />
+      </ToastProvider>,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Copied');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
