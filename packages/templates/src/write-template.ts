@@ -202,8 +202,7 @@ export async function writeTemplate(options: WriteTemplateOptions): Promise<Writ
   for (const entry of writes) {
     try {
       const folder = dirname(entry.target);
-      const first = await mkdir(folder, { recursive: true });
-      if (first !== undefined) createdFolders.push(...foldersBetween(first, folder));
+      createdFolders.push(...(await makeFolders(appRoot, folder)));
       await writeFile(entry.target, entry.content, { flag: 'wx' });
       createdFiles.push(entry.target);
     } catch (error) {
@@ -214,14 +213,25 @@ export async function writeTemplate(options: WriteTemplateOptions): Promise<Writ
   return { ok: true, appRoot, files: writes.map((entry) => entry.file) };
 }
 
-/** `first` and every folder below it down to `last`, outermost first. */
-function foldersBetween(first: string, last: string): string[] {
-  const folders: string[] = [];
-  for (let folder = last; isInside(first, folder); folder = dirname(folder)) {
-    folders.unshift(folder);
-    if (folder === first) break;
+/**
+ * Create `folder` and any missing folders between it and `root`, one level at a time, and return
+ * the ones this call made, outermost first. `folder` is always inside `root` (checked earlier).
+ */
+async function makeFolders(root: string, folder: string): Promise<string[]> {
+  const made: string[] = [];
+  let current = root;
+  for (const segment of relative(root, folder)
+    .split(sep)
+    .filter((part) => part.length > 0)) {
+    current = join(current, segment);
+    try {
+      await mkdir(current);
+      made.push(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
   }
-  return folders;
+  return made;
 }
 
 /**
@@ -229,8 +239,24 @@ function foldersBetween(first: string, last: string): string[] {
  * an empty folder, so a file someone else put there in the meantime is never deleted.
  */
 async function removeCreated(files: readonly string[], folders: readonly string[]): Promise<void> {
-  for (const file of files) await unlink(file).catch(() => undefined);
-  for (const folder of [...folders].reverse()) await rmdir(folder).catch(() => undefined);
+  for (const file of files) await withRetry(() => unlink(file));
+  for (const folder of [...folders].reverse()) await withRetry(() => rmdir(folder));
+}
+
+// Windows reports these while an indexer or antivirus briefly holds a just written file.
+const TRANSIENT = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY']);
+
+/** Run `step`, retrying a few times on a transient Windows lock error; give up quietly. */
+async function withRetry(step: () => Promise<unknown>): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      await step();
+      return;
+    } catch (error) {
+      if (!TRANSIENT.has((error as NodeJS.ErrnoException).code ?? '')) return;
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
 }
 
 /** True when `path` is a folder. Follows links: a project folder may sit behind one (macOS /tmp). */
