@@ -76,6 +76,29 @@ export {
   type ProviderSummary,
   ProviderSummarySchema,
 } from './provider.ts';
+export {
+  type ProjectEntry,
+  ProjectEntrySchema,
+  type ProjectErrorCode,
+  ProjectErrorCodeSchema,
+  type ProjectLocation,
+  ProjectLocationSchema,
+  ProjectRefParamsSchema,
+  ProjectsCreateParamsSchema,
+  ProjectsCreateResultSchema,
+  ProjectsListParamsSchema,
+  ProjectsListResultSchema,
+  ProjectsOpenResultSchema,
+  ProjectsRemoveResultSchema,
+  ProjectsRenameParamsSchema,
+  ProjectsRenameResultSchema,
+  type ProjectSummary,
+  ProjectSummarySchema,
+  type ProjectUnavailableReason,
+  ProjectUnavailableReasonSchema,
+  type UnavailableProject,
+  UnavailableProjectSchema,
+} from './projects.ts';
 export { RUST_EXPORTS } from './rust-exports.ts';
 export {
   DEFAULT_SETTINGS,

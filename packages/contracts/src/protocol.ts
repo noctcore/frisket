@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { MethodNameSchema } from './methods.ts';
+import { ProjectErrorCodeSchema } from './projects.ts';
 import { ProviderErrorCodeSchema } from './provider.ts';
 import { SessionEventSchema } from './session-events.ts';
 import { SettingsErrorCodeSchema } from './settings.ts';
@@ -38,6 +39,7 @@ export const WireErrorCodeSchema = z.enum([
   'invalid-params',
   'provider-error',
   'settings-error',
+  'project-error',
   'internal-error',
 ]);
 export type WireErrorCode = z.infer<typeof WireErrorCodeSchema>;
@@ -49,6 +51,8 @@ export const WireErrorSchema = z.object({
   providerCode: ProviderErrorCodeSchema.optional(),
   /** Set when `code` is `settings-error`: why the settings method failed. */
   settingsCode: SettingsErrorCodeSchema.optional(),
+  /** Set when `code` is `project-error`: why the project method failed. */
+  projectCode: ProjectErrorCodeSchema.optional(),
 });
 export type WireError = z.infer<typeof WireErrorSchema>;
 

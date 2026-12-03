@@ -4,6 +4,9 @@ import { FakeProvider } from '@frisket/providers/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { SettingsHost } from './handlers.ts';
+import { ProjectOperationError } from './projects/errors.ts';
+import type { ProjectsHost } from './projects/projects-host.ts';
+import { stubProjects } from './projects/stub-projects.ts';
 import { memorySettings } from './settings/memory-settings.ts';
 import { SettingsFileBlockedError } from './settings/settings-store.ts';
 import { createSidecar } from './sidecar.ts';
@@ -11,6 +14,7 @@ import { createSidecar } from './sidecar.ts';
 function harness(
   registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' })),
   settings: SettingsHost = memorySettings(),
+  projects: ProjectsHost = stubProjects(),
 ) {
   const out: SidecarOutbound[] = [];
   const logs: string[] = [];
@@ -24,6 +28,7 @@ function harness(
       log: (message) => logs.push(message),
     },
     settings,
+    projects,
   );
   const request = async (id: string, method: string, params: unknown = {}) => {
     await sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
@@ -202,5 +207,121 @@ describe('error messages on the wire', () => {
       error: { code: 'internal-error', message: 'a file system operation failed (EACCES)' },
     });
     expect(logs.join('\n')).toContain('/Users/someone');
+  });
+});
+
+describe('project methods on the wire', () => {
+  const manifest = {
+    version: 1 as const,
+    id: 'p1',
+    name: 'Ledgerly',
+    createdAt: '2026-12-03T09:00:00.000Z',
+    updatedAt: '2026-12-03T09:00:00.000Z',
+    stage: 'references' as const,
+    providerId: 'claude',
+    sessionId: null,
+    templateId: 'landing',
+    devices: [{ id: 'mobile', label: 'Mobile', width: 390, height: 844 }],
+  };
+  const project = {
+    status: 'available' as const,
+    id: 'p1',
+    name: 'Ledgerly',
+    rootPath: 'C:\\Users\\me\\Frisket\\ledgerly',
+    stage: 'references' as const,
+    createdAt: manifest.createdAt,
+    updatedAt: manifest.updatedAt,
+    lastOpenedAt: manifest.createdAt,
+  };
+
+  it('relays create, list, open, rename and remove to the projects host', async () => {
+    const calls: unknown[] = [];
+    const projects = stubProjects({
+      create: (input) => {
+        calls.push(['create', input]);
+        return Promise.resolve({ project, manifest });
+      },
+      list: () => Promise.resolve([project]),
+      open: (id) => {
+        calls.push(['open', id]);
+        return Promise.resolve({ project, manifest });
+      },
+      rename: (id, name) => {
+        calls.push(['rename', id, name]);
+        return Promise.resolve({ project, manifest });
+      },
+      remove: (id) => {
+        calls.push(['remove', id]);
+        return Promise.resolve();
+      },
+    });
+    const { request } = harness(undefined, undefined, projects);
+    const created = await request('c1', 'projects.create', {
+      name: 'Ledgerly',
+      templateId: 'landing',
+      location: { kind: 'picked', path: '\\\\nas\\share\\ledgerly' },
+    });
+    expect(created).toMatchObject({ kind: 'response', result: { project, manifest } });
+    expect(await request('c2', 'projects.list')).toMatchObject({
+      kind: 'response',
+      result: { projects: [project] },
+    });
+    expect(await request('c3', 'projects.open', { projectId: 'p1' })).toMatchObject({
+      kind: 'response',
+    });
+    expect(await request('c4', 'projects.rename', { projectId: 'p1', name: 'L2' })).toMatchObject({
+      kind: 'response',
+    });
+    expect(await request('c5', 'projects.remove', { projectId: 'p1' })).toMatchObject({
+      kind: 'response',
+      result: {},
+    });
+    expect(calls).toEqual([
+      [
+        'create',
+        {
+          name: 'Ledgerly',
+          templateId: 'landing',
+          location: { kind: 'picked', path: '\\\\nas\\share\\ledgerly' },
+        },
+      ],
+      ['open', 'p1'],
+      ['rename', 'p1', 'L2'],
+      ['remove', 'p1'],
+    ]);
+  });
+
+  it('sends a project failure as a typed project-error', async () => {
+    const projects = stubProjects({
+      open: () =>
+        Promise.reject(new ProjectOperationError('folder-missing', 'The folder is gone.')),
+    });
+    const { request } = harness(undefined, undefined, projects);
+    expect(await request('e1', 'projects.open', { projectId: 'p1' })).toMatchObject({
+      kind: 'error',
+      error: {
+        code: 'project-error',
+        projectCode: 'folder-missing',
+        message: 'The folder is gone.',
+      },
+    });
+  });
+
+  it.each([
+    [
+      'a relative picked path',
+      { name: 'x', templateId: 'landing', location: { kind: 'picked', path: 'here' } },
+    ],
+    [
+      'a path on a default location',
+      { name: 'x', templateId: 'landing', location: { kind: 'default', path: '/tmp/x' } },
+    ],
+    ['a template id with a separator', { name: 'x', templateId: '../evil' }],
+  ])('refuses %s as invalid params', async (_label, params) => {
+    const { request } = harness();
+    expect(await request('v1', 'projects.create', params)).toMatchObject({
+      kind: 'error',
+      error: { code: 'invalid-params' },
+    });
   });
 });

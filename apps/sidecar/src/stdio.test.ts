@@ -6,6 +6,7 @@ import { FakeProvider } from '@frisket/providers/testing';
 import { describe, expect, it } from 'vitest';
 
 import { LineBuffer } from './line-buffer.ts';
+import { stubProjects } from './projects/stub-projects.ts';
 import { memorySettings } from './settings/memory-settings.ts';
 import { createSidecar } from './sidecar.ts';
 import { createLineWriter, pumpStdin } from './stdio.ts';
@@ -80,6 +81,7 @@ describe('pumpStdin over fake stdio', () => {
         log: () => undefined,
       },
       memorySettings(),
+      stubProjects(),
     );
     sidecar.ready();
     const done = pumpStdin(stdin, sidecar, () => undefined);

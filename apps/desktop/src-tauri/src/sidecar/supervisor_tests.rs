@@ -232,6 +232,7 @@ fn maps_errors_to_stable_codes() {
         message: "bad".into(),
         provider_code: None,
         settings_code: None,
+        project_code: None,
     });
     assert_eq!(remote.code(), "invalid-params");
     assert_eq!(remote.message(), "bad");

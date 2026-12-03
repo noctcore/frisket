@@ -2,6 +2,7 @@ import {
   type MethodName,
   type MethodResult,
   METHODS,
+  ProjectManifestSchema,
   type SessionEvent,
   type Settings,
   type SettingsPatch,
@@ -9,6 +10,8 @@ import {
 } from '@frisket/contracts';
 import { type ProviderRegistry, type ProviderSession, ProviderError } from '@frisket/providers';
 import type { z } from 'zod';
+
+import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 
 type ParsedParams<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
 type Handler<M extends MethodName> = (params: ParsedParams<M>) => Promise<MethodResult<M>>;
@@ -35,8 +38,18 @@ export interface SettingsHost {
   update(patch: SettingsPatch): Promise<Settings>;
 }
 
+/** A project as the wire carries it; parsing also holds core's manifest to the contract. */
+const wireProject = ({ project, manifest }: OpenedProject) => ({
+  project,
+  manifest: ProjectManifestSchema.parse(manifest),
+});
+
 /** One handler per method in the contract. The mapped type fails to compile if one is missing. */
-export function createHandlers(host: SessionHost, settings: SettingsHost): Handlers {
+export function createHandlers(
+  host: SessionHost,
+  settings: SettingsHost,
+  projects: ProjectsHost,
+): Handlers {
   return {
     'providers.list': () => Promise.resolve({ providers: host.registry.summaries() }),
 
@@ -87,6 +100,20 @@ export function createHandlers(host: SessionHost, settings: SettingsHost): Handl
       Promise.resolve({ settings: settings.current(), recovery: settings.recovery() }),
 
     'settings.update': async (patch) => ({ settings: await settings.update(patch) }),
+
+    'projects.create': async (params) => wireProject(await projects.create(params)),
+
+    'projects.list': async () => ({ projects: await projects.list() }),
+
+    'projects.open': async ({ projectId }) => wireProject(await projects.open(projectId)),
+
+    'projects.rename': async ({ projectId, name }) =>
+      wireProject(await projects.rename(projectId, name)),
+
+    'projects.remove': async ({ projectId }) => {
+      await projects.remove(projectId);
+      return {};
+    },
   };
 }
 

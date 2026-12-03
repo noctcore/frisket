@@ -32,6 +32,13 @@ export const WIRE_SAMPLES: {
       method: 'settings.update',
       params: { theme: 'dark', claudePath: null },
     },
+    {
+      v: 1,
+      kind: 'request',
+      id: 'r6',
+      method: 'projects.create',
+      params: { name: 'Ledgerly', templateId: 'landing', location: { kind: 'default' } },
+    },
   ],
   outbound: [
     {
@@ -75,6 +82,44 @@ export const WIRE_SAMPLES: {
           claudePath: null,
         },
         recovery: null,
+      },
+    },
+    {
+      v: 1,
+      kind: 'response',
+      id: 'r7',
+      result: {
+        projects: [
+          {
+            status: 'available',
+            id: 'ledgerly',
+            name: 'Ledgerly',
+            rootPath: '\\\\nas\\share\\Frisket\\ledgerly',
+            stage: 'direction',
+            createdAt: '2026-12-01T10:00:00.000Z',
+            updatedAt: '2026-12-02T14:30:00.000Z',
+            lastOpenedAt: '2026-12-03T09:00:00.000Z',
+          },
+          {
+            status: 'unavailable',
+            id: 'old-site',
+            name: 'Old site',
+            rootPath: '/Users/me/Frisket/old-site',
+            lastOpenedAt: '2026-11-20T09:00:00.000Z',
+            reason: 'folder-missing',
+            message: 'the folder is gone or was moved',
+          },
+        ],
+      },
+    },
+    {
+      v: 1,
+      kind: 'error',
+      id: 'r8',
+      error: {
+        code: 'project-error',
+        message: 'no projects folder is set',
+        projectCode: 'projects-folder-unset',
       },
     },
     {
