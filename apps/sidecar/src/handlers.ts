@@ -40,12 +40,18 @@ export function createHandlers(host: SessionHost, settings: SettingsHost): Handl
   return {
     'providers.list': () => Promise.resolve({ providers: host.registry.summaries() }),
 
-    'providers.detect': async ({ providerId }) => ({
-      providers:
-        providerId === undefined
-          ? await host.registry.detectAll()
-          : [await host.registry.get(providerId).detect()],
-    }),
+    'providers.detect': async ({ providerId, candidatePath }) => {
+      if (providerId === undefined) {
+        if (candidatePath !== undefined) {
+          throw new ProviderError('invalid-input', 'candidatePath needs a providerId');
+        }
+        return { providers: await host.registry.detectAll() };
+      }
+      const provider = host.registry.get(providerId);
+      return {
+        providers: [await provider.detect(candidatePath === undefined ? {} : { candidatePath })],
+      };
+    },
 
     'providers.models': async ({ providerId }) => ({
       models: await host.registry.get(providerId).listModels(),
