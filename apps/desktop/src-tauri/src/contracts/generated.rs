@@ -45,6 +45,20 @@ pub enum ProviderErrorCode {
     ProviderFailure,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PathOverrideIssue {
+    #[serde(rename = "not-absolute")]
+    NotAbsolute,
+    #[serde(rename = "not-found")]
+    NotFound,
+    #[serde(rename = "not-a-file")]
+    NotAFile,
+    #[serde(rename = "not-executable")]
+    NotExecutable,
+    #[serde(rename = "env-override")]
+    EnvOverride,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderDetection {
@@ -59,6 +73,8 @@ pub struct ProviderDetection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_method: Option<String>,
     pub problems: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_override_issue: Option<PathOverrideIssue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -248,6 +264,8 @@ pub struct ProvidersListResult {
 pub struct ProvidersDetectParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

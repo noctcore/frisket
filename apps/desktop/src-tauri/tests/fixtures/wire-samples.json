@@ -10,6 +10,16 @@
     {
       "v": 1,
       "kind": "request",
+      "id": "r1b",
+      "method": "providers.detect",
+      "params": {
+        "providerId": "claude",
+        "candidatePath": "/opt/claude/bin/claude"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
       "id": "r2",
       "method": "session.start",
       "params": {
@@ -52,7 +62,8 @@
             "version": "2.1.334",
             "auth": "logged-in",
             "authMethod": "claude.ai",
-            "problems": []
+            "problems": [],
+            "pathOverrideIssue": "not-executable"
           }
         ]
       }
