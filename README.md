@@ -72,7 +72,7 @@ boundaries, and [docs/adding-a-provider.md](docs/adding-a-provider.md) shows how
   development: without it the first-boot screen says so.
 - Node 22.18 or newer and pnpm 10 (the version in `packageManager`).
 - Bun 1.4, which runs the sidecar and compiles it for release builds.
-- A Rust toolchain (1.85 or newer).
+- A Rust toolchain (1.90 or newer).
 - The [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS: WebView2 and the
   MSVC build tools on Windows, Xcode command line tools on macOS, WebKitGTK and friends on Linux.
 
