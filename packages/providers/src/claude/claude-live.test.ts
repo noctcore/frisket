@@ -31,5 +31,8 @@ describe.runIf(live)('claude against the real CLI', () => {
       // The default dispose bound is 5 s; close should never need more than that.
       closeWithinMs: 6_000,
     },
+    permissions: {
+      prompt: 'Use the Bash tool to run exactly this command: echo frisket',
+    },
   });
 });

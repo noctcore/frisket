@@ -1,5 +1,11 @@
 import { describeProviderConformance } from './conformance.ts';
-import { FakeProvider } from './fake-provider.ts';
+import { echoScript, FakeProvider, type FakeScript } from './fake-provider.ts';
+
+/** The echo turn with one Write that needs approval first. */
+const askingScript: FakeScript = (input) => [
+  { type: 'permission', toolName: 'Write', input: { file_path: 'a.txt' } },
+  ...echoScript(input),
+];
 
 describeProviderConformance('fake', {
   createProvider: () => new FakeProvider({ stepDelayMs: 2 }),
@@ -14,5 +20,11 @@ describeProviderConformance('fake', {
         timeouts: { interruptMs: 50, disposeMs: 200 },
       }),
     closeWithinMs: 400,
+  },
+  permissions: {
+    createProvider: () => new FakeProvider({ stepDelayMs: 2, script: askingScript }),
+    prompt: 'write a file',
+    createShortTimeoutProvider: () =>
+      new FakeProvider({ script: askingScript, timeouts: { permissionMs: 50 } }),
   },
 });
