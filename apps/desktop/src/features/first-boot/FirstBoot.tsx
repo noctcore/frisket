@@ -69,7 +69,6 @@ export function FirstBoot({ client, onContinue, providerId = 'claude' }: FirstBo
           Its background process did not answer. Check again; if it keeps failing, quit and reopen
           Frisket.
         </p>
-        <p className="mono break-words text-ink-2">{state.message}</p>
       </section>
     ) : (
       <CliCard status={status} detection={detection}>

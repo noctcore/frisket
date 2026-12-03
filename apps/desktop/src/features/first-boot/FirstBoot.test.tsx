@@ -123,9 +123,18 @@ describe('FirstBoot states', () => {
     expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy();
   });
 
-  it('sidecar unreachable: says so in an alert and offers Check again', async () => {
-    setup(new Error('sidecar exited'));
-    expect((await screen.findByRole('alert')).textContent).toContain('sidecar exited');
+  it('sidecar unreachable: a fixed sentence in an alert, the raw error only in the console', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setup(new Error('sidecar exited with code 1 (/Users/me/Library/frisket)'));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Frisket could not check this computer');
+    expect(alert.textContent).not.toContain('sidecar exited');
+    expect(document.body.textContent).not.toContain('/Users/me');
+    expect(warn).toHaveBeenCalledWith(
+      'Claude CLI detection failed:',
+      'sidecar exited with code 1 (/Users/me/Library/frisket)',
+    );
+    warn.mockRestore();
     expect(primaryActions().map((button) => button.textContent)).toEqual(['Check again']);
   });
 

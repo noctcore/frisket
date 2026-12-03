@@ -24,15 +24,14 @@ export function useProviderDetection(client: SidecarClient): {
     client
       .request('providers.detect', {}, controller.signal)
       .then((result) => {
-        if (!controller.signal.aborted) setState({ status: 'ready', providers: result.providers });
+        if (controller.signal.aborted) return;
+        setState({ status: 'ready', providers: result.providers });
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setState({
-            status: 'failed',
-            message: error instanceof Error ? error.message : String(error),
-          });
-        }
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn('Claude CLI detection failed:', message);
+        setState({ status: 'failed', message });
       });
     return () => {
       controller.abort();
