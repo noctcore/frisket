@@ -1,8 +1,6 @@
 /**
- * Generates the Rust contract types and the shared wire fixture from the zod schemas.
- *
- *   pnpm codegen         write the generated files
- *   pnpm codegen:check   exit 1 when a generated file is missing or out of date
+ * Generates the Rust contract types and the shared wire fixture from the zod schemas. This module
+ * has no side effects on import; `codegen-main.ts` is the entry the package scripts run.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -54,8 +52,8 @@ function readOrNull(path: string): string | null {
   }
 }
 
-function main(): void {
-  const check = process.argv.includes('--check');
+/** Writes the generated files, or with `check` only compares them. Returns the exit code. */
+export function runCodegen(check: boolean): number {
   const stale: string[] = [];
   for (const output of OUTPUTS) {
     const next = output.generate();
@@ -70,10 +68,8 @@ function main(): void {
   if (stale.length > 0) {
     console.error(`Generated contract files are out of date:\n  ${stale.join('\n  ')}`);
     console.error('Run `pnpm codegen` and commit the result.');
-    process.exitCode = 1;
-    return;
+    return 1;
   }
   if (check) console.log('generated contract files are current');
+  return 0;
 }
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
