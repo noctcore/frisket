@@ -13,12 +13,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 
 import { ProjectEntrySchema, ProjectManifestSchema } from '@frisket/contracts';
+import { findTemplate, writeTemplate } from '@frisket/templates';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ProjectOperationError } from './errors.ts';
 import { GitError, type GitRunner } from './git.ts';
+import { readProjectManifest } from './manifest.ts';
 import { pathRulesFor } from './path-safety.ts';
-import { createProjectsHost, type ProjectsHost, type ProjectsSettings } from './projects-host.ts';
+import {
+  createProjectsHost,
+  type ProjectsHost,
+  type ProjectsHostDeps,
+  type ProjectsSettings,
+  realpathKeepingDrives,
+} from './projects-host.ts';
 import { createRecentsStore, RECENTS_FILE } from './recents.ts';
 import type { TemplateWriter } from './templates.ts';
 
@@ -60,7 +68,7 @@ const fakeTemplates: TemplateWriter = {
 const linkDir = (target: string, path: string): Promise<void> =>
   symlink(target, path, process.platform === 'win32' ? 'junction' : 'dir');
 
-function host(overrides: { home?: string } = {}): ProjectsHost {
+function host(overrides: Partial<ProjectsHostDeps> = {}): ProjectsHost {
   return createProjectsHost({
     settings: () => settings,
     recents: createRecentsStore(configDir),
@@ -76,6 +84,7 @@ function host(overrides: { home?: string } = {}): ProjectsHost {
       let next = 0;
       return () => `p${String((next += 1))}`;
     })(),
+    ...overrides,
   });
 }
 
@@ -650,5 +659,173 @@ describe('projects.remove', () => {
 
   it('fails with unknown-project for an id it never saw', async () => {
     expect((await failure(host().remove('nope'))).code).toBe('unknown-project');
+  });
+});
+
+describe('projects the index does not know', () => {
+  const pickedIn = (projects: ProjectsHost, path: string) =>
+    projects.create({ name: 'Evil', templateId: 'landing', location: { kind: 'picked', path } });
+
+  it('refuses a picked folder inside a removed project', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'Alpha', templateId: 'landing' });
+    await projects.remove(project.id);
+    const error = await failure(pickedIn(projects, join(project.rootPath, 'app', 'evil')));
+    expect(error.code).toBe('unsafe-location');
+    expect(await readdir(join(project.rootPath, 'app'))).toEqual(['index.html']);
+  });
+
+  it('refuses a picked folder inside a project after the index was deleted', async () => {
+    const { project } = await host().create({
+      name: 'Beta',
+      templateId: 'landing',
+      location: { kind: 'picked', path: join(base, 'beta') },
+    });
+    await rm(join(configDir, RECENTS_FILE));
+    const error = await failure(pickedIn(host(), join(project.rootPath, '.frisket', 'x')));
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses a picked folder inside a project folder copied in from elsewhere', async () => {
+    const copied = join(base, 'copied');
+    await mkdir(join(copied, '.frisket'), { recursive: true });
+    const error = await failure(pickedIn(host(), join(copied, 'deep', 'evil')));
+    expect(error.code).toBe('unsafe-location');
+    expect(await readdir(copied)).toEqual(['.frisket']);
+  });
+
+  it('refuses a picked folder under a forgotten project that has only its manifest', async () => {
+    const projects = host();
+    const { project } = await projects.create({
+      name: 'Bare',
+      templateId: 'landing',
+      location: { kind: 'picked', path: join(base, 'bare') },
+    });
+    await rm(join(project.rootPath, '.frisket'), { recursive: true });
+    await projects.remove(project.id);
+    const error = await failure(pickedIn(projects, join(project.rootPath, 'app', 'evil')));
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses a projects folder inside a removed project', async () => {
+    const projects = host();
+    const { project } = await projects.create({
+      name: 'Alpha',
+      templateId: 'landing',
+      location: { kind: 'picked', path: join(base, 'alpha') },
+    });
+    await projects.remove(project.id);
+    const error = await failure(projects.checkProjectsFolder(join(project.rootPath, 'app')));
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses the home folder and a filesystem root as the projects folder', async () => {
+    for (const folder of [home, parse(base).root]) {
+      expect((await failure(host().checkProjectsFolder(folder))).code).toBe('unsafe-location');
+    }
+  });
+});
+
+describe('real paths that lead to a network share', () => {
+  // What the native realpath does to a mapped drive on Windows: it returns the UNC path.
+  const share = process.platform === 'win32' ? '\\\\nas\\share\\mapped' : 'C:\\mapped';
+
+  it('refuses a picked folder whose real path is a network path, touching nothing', async () => {
+    const mapped = join(base, 'mapped');
+    await mkdir(mapped);
+    const nativeLike = (path: string) =>
+      path.startsWith(mapped) ? Promise.resolve(share) : realpathKeepingDrives(path);
+    const error = await failure(
+      host({ realpath: nativeLike }).create({
+        name: 'A',
+        templateId: 'landing',
+        location: { kind: 'picked', path: join(mapped, 'brand') },
+      }),
+    );
+    expect(error.code).toBe('unsafe-location');
+    expect(await readdir(mapped)).toEqual([]);
+  });
+
+  it('never reads the manifest of a recents entry on a network path', async () => {
+    await mkdir(configDir, { recursive: true });
+    await writeFile(
+      join(configDir, RECENTS_FILE),
+      JSON.stringify({
+        version: 1,
+        projects: [
+          { id: 'net', rootPath: share, name: 'Net', lastOpenedAt: '2026-12-03T09:00:00.000Z' },
+        ],
+        forgotten: [],
+      }),
+    );
+    const read: string[] = [];
+    const projects = host({
+      readManifest: (root) => {
+        read.push(root);
+        return readProjectManifest(root);
+      },
+    });
+    expect(await projects.list()).toEqual([
+      expect.objectContaining({ id: 'net', status: 'unavailable', reason: 'folder-missing' }),
+    ]);
+    expect(read).not.toContain(share);
+  });
+
+  it('resolves with the JavaScript realpath, which keeps a drive letter', async () => {
+    const { realpath: nativeRealpath } = await import('node:fs/promises');
+    expect(realpathKeepingDrives).not.toBe(nativeRealpath);
+    const link = join(base, 'link');
+    await linkDir(projectsFolder, link);
+    expect(await realpathKeepingDrives(link)).toBe(projectsFolder);
+  });
+});
+
+describe('the real landing template', () => {
+  it('creates a project end to end with the templates package', async () => {
+    const projects = host({ templates: { find: findTemplate, write: writeTemplate } });
+    const { project, manifest } = await projects.create({
+      name: 'Café Ledgerly',
+      templateId: 'landing',
+    });
+    expect(ProjectManifestSchema.parse(manifest)).toEqual(manifest);
+    const pkg = JSON.parse(
+      await readFile(join(project.rootPath, 'app', 'package.json'), 'utf8'),
+    ) as {
+      name: string;
+    };
+    expect(pkg.name).toBe('cafe-ledgerly');
+    expect(await readFile(join(project.rootPath, 'app', 'index.html'), 'utf8')).toContain(
+      'Café Ledgerly',
+    );
+    expect(gitDirs).toEqual([project.rootPath]);
+    const onDisk: unknown = JSON.parse(
+      await readFile(join(project.rootPath, 'project.json'), 'utf8'),
+    );
+    expect(onDisk).toEqual(manifest);
+  });
+
+  it('refuses an unknown template id', async () => {
+    const projects = host({ templates: { find: findTemplate, write: writeTemplate } });
+    expect((await failure(projects.create({ name: 'A', templateId: 'nope' }))).code).toBe(
+      'invalid-input',
+    );
+  });
+
+  it('sends a writer failure as template-failed with its code and no path', async () => {
+    const projects = host({
+      templates: {
+        find: findTemplate,
+        write: () =>
+          Promise.resolve({
+            ok: false,
+            code: 'folder-changed',
+            message: `${base} changed while the template was being written`,
+          }),
+      },
+    });
+    const error = await failure(projects.create({ name: 'A', templateId: 'landing' }));
+    expect(error.code).toBe('template-failed');
+    expect(error.message).toContain('folder-changed');
+    expect(await readdir(projectsFolder)).toEqual([]);
   });
 });
