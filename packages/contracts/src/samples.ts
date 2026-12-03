@@ -39,6 +39,13 @@ export const WIRE_SAMPLES: {
       method: 'projects.create',
       params: { name: 'Ledgerly', templateId: 'landing', location: { kind: 'default' } },
     },
+    {
+      v: 1,
+      kind: 'request',
+      id: 'r10',
+      method: 'session.permission-reply',
+      params: { sessionId: 's1', requestId: 'p1', decision: 'deny', reason: 'not now' },
+    },
   ],
   outbound: [
     {
@@ -164,6 +171,22 @@ export const WIRE_SAMPLES: {
           toolUseId: 't1',
           toolName: 'Write',
           input: { file_path: 'index.html', content: '<h1>Hi</h1>' },
+        },
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'session.event',
+        event: {
+          type: 'permission-request',
+          sessionId: 's1',
+          turnId: 1,
+          requestId: 'p1',
+          toolName: 'Bash',
+          inputSummary: '{"command":"ls"}',
+          projectPath: '/tmp/project',
         },
       },
     },
