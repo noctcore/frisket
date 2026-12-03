@@ -126,12 +126,25 @@
     background: HighlightText;
   }
 
+  /*
+   * Selection is a Highlight fill with a Highlight border; keyboard focus is a thicker outline
+   * outside it (below), so a focused current item never looks merely selected. Box shadows and
+   * rings do not exist here, and transparent borders turn visible, so unselected items get a
+   * Canvas border (a system colour, kept as is) to stay quiet.
+   */
+  .rail-item,
+  .tab,
+  .segment {
+    border-color: Canvas;
+  }
   .segment[aria-checked='true'],
-  .tab[aria-selected='true'] {
+  .tab[aria-selected='true'],
+  .rail-item[aria-current='page'],
+  .chip[data-selected] {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
-    outline: 1px solid Highlight;
+    border-color: Highlight;
   }
 
   .progress-track {
@@ -148,7 +161,8 @@
   }
 
   .focus-ring:focus-visible {
-    outline-color: Highlight;
+    outline: 3px solid CanvasText;
+    outline-offset: 2px;
   }
 
   .dot-table {

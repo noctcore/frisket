@@ -41,10 +41,10 @@ function RailGroup({ items, current, onSelect }: RailGroupProps) {
             onSelect(item.id);
           }}
           className={cx(
-            'press focus-ring flex w-14 flex-col items-center gap-1 rounded-node-sm px-1 py-2 text-sm leading-none [&_svg]:size-[18px]',
+            'rail-item press focus-ring flex w-14 flex-col items-center gap-1 rounded-node-sm border px-1 py-2 text-sm leading-none [&_svg]:size-[18px]',
             active
-              ? 'bg-surface-3 font-medium text-ink ring-1 ring-line-2 forced-colors:ring-[Highlight]'
-              : 'text-ink-2 hover:bg-surface-2 hover:text-ink',
+              ? 'border-line-2 bg-surface-3 font-medium text-ink'
+              : 'border-transparent text-ink-2 hover:bg-surface-2 hover:text-ink',
           )}
         >
           <span aria-hidden="true">{item.icon}</span>
