@@ -20,6 +20,16 @@ export interface ConformanceTarget {
   readonly cwd: string;
   /** Per-test timeout. Real CLIs need tens of seconds. */
   readonly timeoutMs?: number;
+  /**
+   * The same provider in a mode whose turns ignore the abort signal, such as a fake CLI or a
+   * query wrapper that drops the abort. Every provider must still end such a turn with one
+   * `interrupt-timeout` error and close cleanly.
+   */
+  readonly abortIgnoring: {
+    readonly createProvider: () => AgentProvider;
+    /** Upper bound for `close()` after the forced stop (the provider's dispose bound). */
+    readonly closeWithinMs: number;
+  };
 }
 
 function captureError(run: () => unknown): unknown {
@@ -134,6 +144,34 @@ export function describeProviderConformance(name: string, target: ConformanceTar
         await session.interrupt();
         expect(await handle.finished).toMatchObject({ type: 'done', reason: 'interrupted' });
         expect(session.state).toBe('idle');
+      },
+      timeout,
+    );
+
+    it(
+      'force-stops a turn that ignores the abort with one interrupt-timeout error',
+      async () => {
+        const session = await target.abortIgnoring.createProvider().startSession({
+          cwd: target.cwd,
+        });
+        open.push(session);
+        const events = collect(session);
+        const handle = session.send({ text: target.longPrompt });
+        await session.interrupt();
+        const terminal = await handle.finished;
+        expect(terminal).toMatchObject({ type: 'error', code: 'interrupt-timeout' });
+        expect(session.state).toBe('idle');
+        for (const event of events) SessionEventSchema.parse(event);
+        const terminals = events.filter((event) => event.type === 'done' || event.type === 'error');
+        expect(terminals).toEqual([terminal]);
+        expect(events.at(-1)).toEqual(terminal);
+        const closeStarted = performance.now();
+        await session.close();
+        expect(performance.now() - closeStarted).toBeLessThan(target.abortIgnoring.closeWithinMs);
+        expect(session.state).toBe('closed');
+        expect(events.filter((event) => event.type === 'done' || event.type === 'error')).toEqual([
+          terminal,
+        ]);
       },
       timeout,
     );
