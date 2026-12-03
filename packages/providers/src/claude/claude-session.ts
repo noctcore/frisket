@@ -52,8 +52,10 @@ export class ClaudeSession extends ProviderSession {
     });
     for await (const message of stream) {
       for (const draft of mapper.map(message)) context.emit(draft);
+      // Kept as soon as the SDK reports it, so a turn that is interrupted or fails before its
+      // result can still be resumed by the next one.
+      if (mapper.sdkSessionId !== null) this.sdkSessionId = mapper.sdkSessionId;
     }
-    if (mapper.sdkSessionId !== null) this.sdkSessionId = mapper.sdkSessionId;
     return mapper.finish();
   }
 
