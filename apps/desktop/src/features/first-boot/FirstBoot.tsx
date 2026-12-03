@@ -16,6 +16,8 @@ export interface FirstBootProps {
   readonly client: SidecarClient;
   /** Go on to the next screen; offered once the CLI can run prompts. */
   readonly onContinue: () => void;
+  /** Opens Settings at the CLI path; the missing state links to it when given. */
+  readonly onSetPath?: () => void;
   /** The provider first boot checks. */
   readonly providerId?: string;
 }
@@ -33,7 +35,12 @@ const SUMMARIES: Record<CliStatus, string> = {
  * First boot: can this computer run prompts? It checks the Claude CLI, shows its state with the
  * next step, and offers one primary action: Check again until the CLI is usable, then Continue.
  */
-export function FirstBoot({ client, onContinue, providerId = 'claude' }: FirstBootProps) {
+export function FirstBoot({
+  client,
+  onContinue,
+  onSetPath,
+  providerId = 'claude',
+}: FirstBootProps) {
   const { state, retry } = useProviderDetection(client);
   const [os, setOs] = useInstallOs();
   const copy = useCopyCommand();
@@ -55,6 +62,7 @@ export function FirstBoot({ client, onContinue, providerId = 'claude' }: FirstBo
         onOsChange={setOs}
         onCopy={copy}
         onOpenLoginDoc={openLoginDoc}
+        onSetPath={onSetPath}
       />
     );
   const card =

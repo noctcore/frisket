@@ -11,6 +11,8 @@ export interface CliCardProps {
   readonly detection: ProviderDetection | undefined;
   /** The next step for the status, under the facts. */
   readonly children?: ReactNode;
+  /** A narrow column (the settings aside): the description goes under the header row. */
+  readonly compact?: boolean;
 }
 
 /** A neutral pill for states that are not pass, warn or fail. Icon plus word, never colour alone. */
@@ -56,12 +58,21 @@ function loginText(detection: ProviderDetection): string {
  * and the next step. The card stays neutral in every state; only the status pill carries colour,
  * so nothing competes with the one primary action below it.
  */
-export function CliCard({ status, detection, children }: CliCardProps) {
+export function CliCard({ status, detection, children, compact = false }: CliCardProps) {
   const facts =
     detection?.installed !== true ? null : (
-      <dl className="mono grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+      <dl
+        className={
+          compact
+            ? 'mono grid grid-cols-1 [&_dd+dt]:mt-2'
+            : 'mono grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1'
+        }
+      >
         <dt className="text-ink-2">Path</dt>
-        <dd className="truncate text-ink" title={detection.executablePath}>
+        <dd
+          className={compact ? 'break-all text-ink' : 'truncate text-ink'}
+          title={detection.executablePath}
+        >
           {detection.executablePath ?? 'on PATH'}
         </dd>
         <dt className="text-ink-2">Version</dt>
@@ -70,6 +81,12 @@ export function CliCard({ status, detection, children }: CliCardProps) {
         <dd className="text-ink">{loginText(detection)}</dd>
       </dl>
     );
+  const description = (
+    <p className="text-sm text-ink-2">
+      Runs every prompt through your own <code>claude</code> command and its login. No API key
+      needed.
+    </p>
+  );
   return (
     <section
       aria-labelledby="cli-card-title"
@@ -86,15 +103,13 @@ export function CliCard({ status, detection, children }: CliCardProps) {
           <h2 id="cli-card-title" className="text-md font-semibold text-ink">
             Claude CLI
           </h2>
-          <p className="text-sm text-ink-2">
-            Runs every prompt through your own <code>claude</code> command and its login. No API key
-            needed.
-          </p>
+          {compact ? null : description}
         </div>
         <div className="shrink-0" role="status">
           {statusPill(status)}
         </div>
       </header>
+      {compact ? description : null}
       {facts}
       {children === undefined || children === null ? null : (
         <div className="border-t border-line pt-4">{children}</div>

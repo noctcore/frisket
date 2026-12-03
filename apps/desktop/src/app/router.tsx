@@ -7,6 +7,7 @@ import {
   type RouterHistory,
 } from '@tanstack/react-router';
 
+import type { SettingsSectionId } from '../features/settings/SettingsView.tsx';
 import type { SidecarClient } from '../lib/sidecar-client.ts';
 import { AppRoot } from './AppRoot.tsx';
 import { BootGate, safeNext } from './boot-gate.ts';
@@ -18,7 +19,7 @@ import { HomeScreen } from './screens/HomeScreen.tsx';
 import { NotFoundScreen } from './screens/NotFoundScreen.tsx';
 import { OnboardingScreen } from './screens/OnboardingScreen.tsx';
 import { ProjectStageScreen } from './screens/ProjectStageScreen.tsx';
-import { SettingsScreen } from './screens/SettingsScreen.tsx';
+import { SETTINGS_SECTIONS, SettingsScreen } from './screens/SettingsScreen.tsx';
 import { SetupLayout } from './shell/SetupLayout.tsx';
 import { ShellLayout } from './shell/ShellLayout.tsx';
 import { DEFAULT_PANEL, FIRST_STAGE, isStage, panelOn } from './stages.ts';
@@ -100,10 +101,20 @@ const homeRoute = createRoute({
   path: 'home',
   component: HomeScreen,
 });
+interface SettingsSearch {
+  readonly section?: SettingsSectionId | undefined;
+}
+
 const settingsRoute = createRoute({
   getParentRoute: () => shellLayout,
   path: 'settings',
-  component: SettingsScreen,
+  validateSearch: (search: Record<string, unknown>): SettingsSearch => ({
+    section: SETTINGS_SECTIONS.find((id) => id === search.section),
+  }),
+  component: function SettingsRouteScreen() {
+    const { section } = settingsRoute.useSearch();
+    return <SettingsScreen section={section ?? 'agent'} />;
+  },
   staticData: { crumb: 'Settings' },
 });
 
