@@ -1,0 +1,198 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  advanceStage,
+  createProjectManifest,
+  DEFAULT_PROOF_DEVICES,
+  PROJECT_MANIFEST_VERSION,
+  PROJECT_STAGES,
+  type ProjectManifest,
+  projectFromManifest,
+  type ProjectResult,
+  renameProject,
+  returnToStage,
+  setProjectSession,
+  validateManifest,
+} from './index.ts';
+
+const T0 = '2026-12-01T10:00:00.000Z';
+const T1 = '2026-12-02T10:00:00.000Z';
+
+function unwrap(result: ProjectResult): ProjectManifest {
+  if (!result.ok) throw new Error(`expected ok, got ${result.error.code}: ${result.error.message}`);
+  return result.manifest;
+}
+
+function errorCode(result: ProjectResult): string {
+  if (result.ok) throw new Error('expected an error');
+  return result.error.code;
+}
+
+const base = (): ProjectManifest =>
+  unwrap(
+    createProjectManifest({
+      id: 'p1',
+      name: '  Ledgerly  ',
+      providerId: 'claude',
+      templateId: 'vite-react',
+      now: T0,
+    }),
+  );
+
+const atStage = (stage: ProjectManifest['stage']): ProjectManifest => ({ ...base(), stage });
+
+describe('createProjectManifest', () => {
+  it('starts at the first stage with no session, the default devices and a trimmed name', () => {
+    expect(base()).toEqual({
+      version: PROJECT_MANIFEST_VERSION,
+      id: 'p1',
+      name: 'Ledgerly',
+      createdAt: T0,
+      updatedAt: T0,
+      stage: 'references',
+      providerId: 'claude',
+      sessionId: null,
+      templateId: 'vite-react',
+      devices: DEFAULT_PROOF_DEVICES,
+    });
+  });
+
+  it.each([
+    ['empty', '   '],
+    ['too long', 'x'.repeat(121)],
+    ['a control character', 'Line\nbreak'],
+  ])('refuses a name that is %s', (_label, name) => {
+    const result = createProjectManifest({
+      id: 'p1',
+      name,
+      providerId: 'claude',
+      templateId: 't',
+      now: T0,
+    });
+    expect(errorCode(result)).toBe('invalid-name');
+  });
+
+  it('accepts a name of exactly the maximum length', () => {
+    const name = 'x'.repeat(120);
+    const manifest = unwrap(
+      createProjectManifest({ id: 'p1', name, providerId: 'claude', templateId: 't', now: T0 }),
+    );
+    expect(manifest.name).toBe(name);
+  });
+
+  it.each([
+    ['no devices', []],
+    [
+      'a duplicate id',
+      [
+        { id: 'a', label: 'A', width: 10, height: 10 },
+        { id: 'a', label: 'B', width: 20, height: 20 },
+      ],
+    ],
+    ['a zero width', [{ id: 'a', label: 'A', width: 0, height: 10 }]],
+    ['a fractional height', [{ id: 'a', label: 'A', width: 10, height: 10.5 }]],
+  ])('refuses %s', (_label, devices) => {
+    const result = createProjectManifest({
+      id: 'p1',
+      name: 'Ok',
+      providerId: 'claude',
+      templateId: 't',
+      now: T0,
+      devices,
+    });
+    expect(errorCode(result)).toBe('invalid-devices');
+  });
+});
+
+describe('advanceStage', () => {
+  it('walks every stage once, in order, and stops at the last', () => {
+    let manifest = base();
+    const visited = [manifest.stage];
+    let result = advanceStage(manifest, manifest.stage, T1);
+    while (result.ok) {
+      manifest = result.manifest;
+      visited.push(manifest.stage);
+      result = advanceStage(manifest, manifest.stage, T1);
+    }
+    expect(errorCode(result)).toBe('last-stage');
+    expect(visited).toEqual([...PROJECT_STAGES]);
+    expect(manifest.updatedAt).toBe(T1);
+  });
+
+  it('refuses to advance from a stage the project is no longer at', () => {
+    const moved = unwrap(advanceStage(base(), 'references', T1));
+    // A second click that still thinks the project is at references must not skip direction.
+    expect(errorCode(advanceStage(moved, 'references', T1))).toBe('stage-mismatch');
+  });
+
+  it('does not change the manifest it was given', () => {
+    const manifest = base();
+    advanceStage(manifest, 'references', T1);
+    expect(manifest.stage).toBe('references');
+  });
+});
+
+describe('returnToStage', () => {
+  it('goes back to an earlier stage', () => {
+    const back = unwrap(returnToStage(atStage('design'), 'direction', T1));
+    expect(back.stage).toBe('direction');
+    expect(back.updatedAt).toBe(T1);
+  });
+
+  it.each([
+    ['the current stage', 'design'],
+    ['a later stage', 'export'],
+  ] as const)('refuses %s', (_label, target) => {
+    expect(errorCode(returnToStage(atStage('design'), target, T1))).toBe('not-an-earlier-stage');
+  });
+});
+
+describe('renameProject and setProjectSession', () => {
+  it('renames with a trimmed name and bumps updatedAt', () => {
+    const renamed = unwrap(renameProject(base(), ' Ledgerly 2 ', T1));
+    expect(renamed.name).toBe('Ledgerly 2');
+    expect(renamed.updatedAt).toBe(T1);
+  });
+
+  it('refuses an empty name', () => {
+    expect(errorCode(renameProject(base(), '', T1))).toBe('invalid-name');
+  });
+
+  it('records and clears the session', () => {
+    const withSession = setProjectSession(base(), 's-42', T1);
+    expect(withSession.sessionId).toBe('s-42');
+    expect(setProjectSession(withSession, null, T1).sessionId).toBeNull();
+  });
+});
+
+describe('validateManifest', () => {
+  it('accepts a fresh manifest', () => {
+    expect(validateManifest(base()).ok).toBe(true);
+  });
+
+  it.each([
+    ['a name with outer spaces', { name: ' Ledgerly' }, 'invalid-name'],
+    [
+      'an update before the creation',
+      { updatedAt: '2026-11-30T10:00:00.000Z' },
+      'invalid-timestamps',
+    ],
+    ['a timestamp that is not a date', { createdAt: 'yesterday' }, 'invalid-timestamps'],
+    ['no devices', { devices: [] }, 'invalid-devices'],
+  ] as const)('rejects %s', (_label, change, code) => {
+    expect(errorCode(validateManifest({ ...base(), ...change }))).toBe(code);
+  });
+});
+
+describe('projectFromManifest', () => {
+  it('keeps the recent list fields and adds the folder', () => {
+    expect(projectFromManifest(base(), '/Users/me/Projects/ledgerly')).toEqual({
+      id: 'p1',
+      name: 'Ledgerly',
+      rootPath: '/Users/me/Projects/ledgerly',
+      stage: 'references',
+      createdAt: T0,
+      updatedAt: T0,
+    });
+  });
+});
