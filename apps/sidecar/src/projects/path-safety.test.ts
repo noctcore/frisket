@@ -132,8 +132,21 @@ describe('checkProjectsFolder', () => {
     ['a folder inside a project', '/home/me/Frisket/alpha/app', 'unsafe-location'],
     ['the folder holding the projects', '/home/me/Frisket', undefined],
     ['a sibling of a project', '/home/me/Frisket/alpha-2', undefined],
+    ['the filesystem root', '/', 'unsafe-location'],
+    ['the home folder', '/home/me/', 'unsafe-location'],
+    ['a folder in home', '/home/me/Documents', undefined],
   ])('%s: %s', (_label, folder, code) => {
-    expect(checkProjectsFolder(linux, { folder, projectRoots })?.code).toBe(code);
+    expect(checkProjectsFolder(linux, { folder, home: '/home/me', projectRoots })?.code).toBe(code);
+  });
+
+  it('refuses a drive root and home on Windows', () => {
+    const input = { home: 'C:\\Users\\Me', projectRoots: [] };
+    expect(checkProjectsFolder(windows, { ...input, folder: 'D:\\' })?.code).toBe(
+      'unsafe-location',
+    );
+    expect(checkProjectsFolder(windows, { ...input, folder: 'c:\\users\\me' })?.code).toBe(
+      'unsafe-location',
+    );
   });
 });
 
@@ -142,6 +155,8 @@ describe('checkPathShape', () => {
     [windows, '\\\\nas\\share\\Frisket', 'unsafe-location'],
     [windows, '//nas/share/Frisket', 'unsafe-location'],
     [windows, '\\\\?\\C:\\Frisket', 'unsafe-location'],
+    [windows, '\\??\\C:\\Frisket', 'unsafe-location'],
+    [windows, '\\??\\UNC\\nas\\share', 'unsafe-location'],
     [windows, 'C:\\Users\\Me\\Frisket', undefined],
     [mac, 'C:\\Users\\Me\\Frisket', 'unsafe-location'],
     [mac, 'c:/Users/Me', 'unsafe-location'],

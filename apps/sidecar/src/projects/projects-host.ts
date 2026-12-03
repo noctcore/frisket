@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { realpath as realpathCallback } from 'node:fs';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 
 import type {
@@ -53,7 +55,19 @@ export interface ProjectsHostDeps {
   readonly now: () => Date;
   readonly newId?: () => string;
   readonly log?: (message: string) => void;
+  /** Resolves links to a real path; `realpathKeepingDrives` unless a test swaps it. */
+  readonly realpath?: (path: string) => Promise<string>;
+  /** Reads a folder's manifest; injected so a test can see which folders are read. */
+  readonly readManifest?: (root: string) => Promise<ReadManifestResult>;
 }
+
+/**
+ * Node's JavaScript `fs.realpath`, not `fs.promises.realpath`. On Windows the promise version is
+ * the native one, which turns a mapped network drive (`Z:\...`) into its UNC path, so a project on
+ * a mapped drive would be stored and compared under a path the sidecar refuses. The JavaScript
+ * version resolves links segment by segment and keeps the drive letter.
+ */
+export const realpathKeepingDrives: (path: string) => Promise<string> = promisify(realpathCallback);
 
 export interface CreateProjectInput {
   readonly name: string;
@@ -162,6 +176,47 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
   const newId = deps.newId ?? randomUUID;
   const log = deps.log ?? (() => undefined);
   const nowIso = (): string => deps.now().toISOString();
+  const realpath = deps.realpath ?? realpathKeepingDrives;
+  const readManifest = deps.readManifest ?? readProjectManifest;
+
+  /** The real path of `path`, refused when it resolves to a network path (a link to a share). */
+  async function resolveLocal(path: string): Promise<string> {
+    const real = await realpath(path);
+    const shape = checkPathShape(rules, real);
+    if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
+    return real;
+  }
+
+  /** True when `folder` holds a project: a `.frisket` folder, or a manifest this build knows. */
+  async function holdsProject(folder: string): Promise<boolean> {
+    const data = await stat(join(folder, ...PROJECT_LAYOUT.data)).then(
+      (info) => info.isDirectory(),
+      () => false,
+    );
+    if (data) return true;
+    const read = await readManifest(folder);
+    return read.ok || read.code === 'newer-version';
+  }
+
+  /**
+   * Walk from `real` up to the filesystem root and throw when any of those folders holds a
+   * project. This catches projects the index does not know: forgotten ones, ones past the index
+   * cap, an index that was deleted, a project copied in from elsewhere.
+   */
+  async function refuseUnderAnyProject(real: string): Promise<void> {
+    let current = real;
+    for (;;) {
+      if (await holdsProject(current)) {
+        throw new ProjectOperationError(
+          'unsafe-location',
+          'A project cannot be created inside another project.',
+        );
+      }
+      const parent = rules.path.dirname(current);
+      if (parent === current) return;
+      current = parent;
+    }
+  }
 
   let queue: Promise<unknown> = Promise.resolve();
   const exclusive = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -182,10 +237,10 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     const shape = checkPathShape(rules, folder);
     if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
     try {
-      const real = await realpath(folder);
+      const real = await resolveLocal(folder);
       if ((await stat(real)).isDirectory()) return real;
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (error instanceof ProjectOperationError || !isMissing(error)) throw error;
     }
     throw new ProjectOperationError(
       'projects-folder-missing',
@@ -203,10 +258,18 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     }
   }
 
-  /** Throw when `folder` (a real path) is at or inside a known project. */
+  /**
+   * Throw when `folder` (a real path) cannot be the projects folder: a filesystem root, home, at
+   * or inside a known project, or under any folder that holds a project.
+   */
   async function refuseInsideProject(folder: string): Promise<void> {
-    const problem = checkProjectsFolder(rules, { folder, projectRoots: await knownRoots() });
+    const problem = checkProjectsFolder(rules, {
+      folder,
+      home: await realpath(deps.home).catch(() => deps.home),
+      projectRoots: await knownRoots(),
+    });
     if (problem !== null) throw new ProjectOperationError(problem.code, problem.message);
+    await refuseUnderAnyProject(folder);
   }
 
   async function claimDefaultFolder(name: string): Promise<ClaimedFolder> {
@@ -247,7 +310,7 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     let current = resolved;
     for (;;) {
       try {
-        const real = await realpath(current);
+        const real = await resolveLocal(current);
         return { real: rules.path.join(real, ...rest.reverse()), exists: rest.length === 0 };
       } catch (error) {
         if (!isMissing(error)) throw error;
@@ -271,6 +334,7 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
       projectRoots: await knownRoots(),
     });
     if (problem !== null) throw new ProjectOperationError(problem.code, problem.message);
+    await refuseUnderAnyProject(real);
     // One mkdir decides who owns the folder: it returns the first folder it made, or undefined
     // when the target was already there. Only a folder this call made is ever removed whole.
     let created: string | undefined;
@@ -320,7 +384,10 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     if (!written.ok) {
       // The writer's message names paths: the log keeps it, the UI gets a message of its own.
       log(`projects: template ${template.id} failed (${written.code}): ${written.message}`);
-      throw new ProjectOperationError('template-failed', 'The template could not be written.');
+      throw new ProjectOperationError(
+        'template-failed',
+        `The template could not be written (${written.code}).`,
+      );
     }
     for (const segments of [
       PROJECT_LAYOUT.references,
@@ -339,7 +406,7 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     if (checkPathShape(rules, entry.rootPath) !== null) {
       return { entry, manifest: null, reason: 'folder-missing' };
     }
-    const read = await readProjectManifest(entry.rootPath);
+    const read = await readManifest(entry.rootPath);
     if (read.ok) {
       if (read.manifest.id === entry.id) return { entry, manifest: read.manifest, reason: null };
       return { entry, manifest: null, reason: 'id-mismatch' };
@@ -374,7 +441,7 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     const found = await Promise.all(
       names.map(async (name) => {
         const root = join(folder, name);
-        const read = await readProjectManifest(root);
+        const read = await readManifest(root);
         return read.ok ? { root, manifest: read.manifest } : null;
       }),
     );
@@ -456,9 +523,8 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
   /** The root folder of every project this machine knows, from the index and the scan. */
   async function knownRoots(): Promise<string[]> {
     const { described } = await reconcile();
-    return [...described.values()]
-      .map((item) => item.entry.rootPath)
-      .filter((root) => checkPathShape(rules, root) === null);
+    // Every root, network paths included: comparing paths touches no disk.
+    return [...described.values()].map((item) => item.entry.rootPath);
   }
 
   const withEntry = (recents: RecentsFile, entry: RecentEntry): RecentsFile => ({

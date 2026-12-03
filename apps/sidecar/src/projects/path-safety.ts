@@ -56,13 +56,13 @@ const refuse = (message: string): LocationProblem => ({ code: 'unsafe-location',
 
 /**
  * A path the sidecar refuses before touching the disk. On Windows: a UNC or device path
- * (`\\server\share`, `\\?\...`), because resolving or reading it makes Windows connect to the
+ * (`\\server\share`, `\\?\...`, the NT prefix `\??\...`), because resolving or reading it makes Windows connect to the
  * server over SMB and offer the user's credentials. On macOS and Linux: a Windows drive or UNC
  * path, which would otherwise resolve as a relative name inside the sidecar's working directory.
  */
 export function checkPathShape(rules: PathRules, value: string): LocationProblem | null {
   if (rules.path === win32) {
-    return /^[\\/]{2}/.test(value)
+    return /^[\\/]{2}/.test(value) || value.startsWith('\\??\\')
       ? refuse('Network folders are not supported; pick a folder on this computer.')
       : null;
   }
@@ -118,8 +118,15 @@ export function checkPickedLocation(
  */
 export function checkProjectsFolder(
   rules: PathRules,
-  input: { readonly folder: string; readonly projectRoots: readonly string[] },
+  input: {
+    readonly folder: string;
+    readonly home: string;
+    readonly projectRoots: readonly string[];
+  },
 ): LocationProblem | null {
+  if (isFilesystemRoot(rules, input.folder) || isSamePath(rules, input.folder, input.home)) {
+    return refuse('The projects folder cannot be a drive or the home folder; pick a folder in it.');
+  }
   if (input.projectRoots.some((root) => isSameOrInside(rules, input.folder, root))) {
     return refuse('The projects folder cannot be inside a project.');
   }
