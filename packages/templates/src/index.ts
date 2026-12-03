@@ -7,11 +7,7 @@ export {
   type TemplateManifest,
   TEMPLATES,
 } from './manifest.ts';
-export {
-  checkProjectName,
-  MAX_PROJECT_NAME_LENGTH,
-  type ProjectNameCheck,
-} from './project-name.ts';
+export { type AppNames, appNames } from './project-name.ts';
 export {
   templateSourceRoot,
   type WriteTemplateErrorCode,

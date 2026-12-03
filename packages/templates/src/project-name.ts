@@ -1,43 +1,40 @@
-/** The longest project name accepted, in characters. */
-export const MAX_PROJECT_NAME_LENGTH = 80;
+import { checkProjectName, PROJECT_ID_PATTERN } from '@frisket/core';
 
-export type ProjectNameCheck =
+export type AppNames =
   | { readonly ok: true; readonly name: string; readonly packageName: string }
   | { readonly ok: false; readonly message: string };
 
-// Control characters, plus the line and paragraph separators that end a line in some parsers.
-const FORBIDDEN = /[\p{Cc}\u2028\u2029]/u;
 const COMBINING_MARKS = /\p{M}/gu;
 
-/**
- * Check a project's display name and derive the npm package name for its app. The display name
- * is kept as typed (trimmed); the package name is lower case ASCII letters, digits and single
- * hyphens, which is always a valid package.json `name`. A name with no ASCII letter or digit has
- * no package name and is rejected.
- */
-export function checkProjectName(raw: string): ProjectNameCheck {
-  const name = raw.trim();
-  if (name.length === 0) return { ok: false, message: 'The project name is empty.' };
-  if (name.length > MAX_PROJECT_NAME_LENGTH) {
-    return {
-      ok: false,
-      message: `The project name is longer than ${MAX_PROJECT_NAME_LENGTH} characters.`,
-    };
-  }
-  if (FORBIDDEN.test(name)) {
-    return { ok: false, message: 'The project name contains a control character or line break.' };
-  }
-  const packageName = name
+/** Lower case ASCII letters, digits and single hyphens, or an empty string when none are left. */
+function slug(text: string): string {
+  return text
     .normalize('NFKD')
     .replace(COMBINING_MARKS, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  if (packageName.length === 0) {
-    return {
-      ok: false,
-      message: 'The project name needs at least one letter from a to z or a digit.',
-    };
+}
+
+/**
+ * The names the app is written with: the project's display name, checked by core's project name
+ * rule, and the npm package name for its `package.json`. The package name comes from the display
+ * name when it has ASCII letters or digits (`Café Studio` becomes `cafe-studio`), and from the
+ * project id otherwise (`Москва` with id `moskva-1` becomes `moskva-1`). Both shapes are always a
+ * valid package.json `name`.
+ */
+export function appNames(rawName: string, projectId: string): AppNames {
+  const checked = checkProjectName(rawName);
+  if ('problem' in checked) {
+    return { ok: false, message: `The project name is invalid: ${checked.problem}.` };
   }
-  return { ok: true, name, packageName };
+  if (!PROJECT_ID_PATTERN.test(projectId)) {
+    return { ok: false, message: `The project id ${JSON.stringify(projectId)} is invalid.` };
+  }
+  const fromName = slug(checked.name);
+  return {
+    ok: true,
+    name: checked.name,
+    packageName: fromName.length > 0 ? fromName : projectId.toLowerCase(),
+  };
 }

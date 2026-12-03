@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PROJECT_LAYOUT, TEMPLATE_ID_PATTERN } from '@frisket/core';
 
 import {
-  checkProjectName,
+  appNames,
   findTemplate,
   LANDING_TEMPLATE,
   PROJECT_NAME_PLACEHOLDER,
@@ -70,28 +70,54 @@ describe('the landing template manifest', () => {
   });
 });
 
-describe('checkProjectName', () => {
+describe('appNames', () => {
   it.each([
     ['Ledgerly', 'ledgerly'],
     ['  Acme Coffee  ', 'acme-coffee'],
     ['Café Über Studio', 'cafe-uber-studio'],
     ['Ledgerly & Co\'s "Studio"', 'ledgerly-co-s-studio'],
     ['--Rocket 9--', 'rocket-9'],
-  ])('derives a package name from %j', (raw, packageName) => {
-    expect(checkProjectName(raw)).toEqual({ ok: true, name: raw.trim(), packageName });
+    ['Москва 2', '2'],
+  ])('derives the package name %j from the name', (raw, packageName) => {
+    expect(appNames(raw, 'p1')).toEqual({ ok: true, name: raw.trim(), packageName });
+  });
+
+  it.each([
+    ['Москва', 'Moskva_1', 'moskva_1'],
+    ['日本語', 'jp-site', 'jp-site'],
+    ['★ ☆', 'Stars', 'stars'],
+  ])('takes the package name for %j from the project id', (raw, id, packageName) => {
+    expect(appNames(raw, id)).toEqual({ ok: true, name: raw, packageName });
+  });
+
+  it.each([
+    ['81 characters', 'a'.repeat(81)],
+    ['120 characters', 'a'.repeat(120)],
+  ])('accepts a name of %s, as core does', (_label, raw) => {
+    expect(appNames(raw, 'p1').ok).toBe(true);
   });
 
   it.each([
     ['empty', ''],
     ['blank', '   '],
-    ['without an ascii letter or digit', '日本語'],
+    ['longer than core allows', 'a'.repeat(121)],
     ['with a newline', 'Two\nlines'],
     ['with a control character', 'Bell\u0007'],
     ['with a line separator', 'Split\u2028here'],
-    ['too long', 'a'.repeat(81)],
+    ['with a right to left override', 'evil\u202Etxt'],
+    ['with a zero width space', 'zero\u200Bwidth'],
+    ['with a lone high surrogate', 'half\uD83D'],
+    ['with a lone low surrogate', 'half\uDE00'],
   ])('rejects a name that is %s', (_label, raw) => {
-    expect(checkProjectName(raw).ok).toBe(false);
+    expect(appNames(raw, 'p1').ok).toBe(false);
   });
+
+  it.each(['', '-leading', 'has space', '../up', 'a'.repeat(65)])(
+    'rejects the project id %j',
+    (id) => {
+      expect(appNames('Ledgerly', id).ok).toBe(false);
+    },
+  );
 });
 
 describe('writeTemplate', () => {
@@ -101,6 +127,7 @@ describe('writeTemplate', () => {
       template: LANDING_TEMPLATE,
       projectRoot,
       projectName: name,
+      projectId: 'p1',
     });
     expect(result).toEqual({
       ok: true,
@@ -128,7 +155,12 @@ describe('writeTemplate', () => {
   });
 
   it('copies files that take no name byte for byte', async () => {
-    await writeTemplate({ template: LANDING_TEMPLATE, projectRoot, projectName: 'Ledgerly' });
+    await writeTemplate({
+      template: LANDING_TEMPLATE,
+      projectRoot,
+      projectName: 'Ledgerly',
+      projectId: 'p1',
+    });
     const source = templateSourceRoot(LANDING_TEMPLATE);
     for (const file of ['pnpm-lock.yaml', 'src/sections/Hero.tsx', 'public/favicon.svg']) {
       expect(await readFile(join(projectRoot, APP_FOLDER, file))).toEqual(
@@ -143,6 +175,7 @@ describe('writeTemplate', () => {
       template: LANDING_TEMPLATE,
       projectRoot,
       projectName: 'A',
+      projectId: 'p1',
     });
     expect(result.ok).toBe(true);
   });
@@ -155,6 +188,7 @@ describe('writeTemplate', () => {
       template: LANDING_TEMPLATE,
       projectRoot,
       projectName: 'A',
+      projectId: 'p1',
     });
     expect(result).toMatchObject({ ok: false, code: 'app-not-empty' });
     expect(await readdir(appRoot)).toEqual(['index.html']);
@@ -167,18 +201,21 @@ describe('writeTemplate', () => {
       template: LANDING_TEMPLATE,
       projectRoot,
       projectName: 'A',
+      projectId: 'p1',
     });
     expect(result).toMatchObject({ ok: false, code: 'app-not-a-folder' });
   });
 
-  it.skipIf(process.platform === 'win32')('refuses an app that links elsewhere', async () => {
+  it('refuses an app that links elsewhere', async () => {
     const elsewhere = join(dir, 'elsewhere');
     await mkdir(elsewhere);
-    await symlink(elsewhere, join(projectRoot, APP_FOLDER));
+    // A junction on Windows needs no extra privilege; the type is ignored elsewhere.
+    await symlink(elsewhere, join(projectRoot, APP_FOLDER), 'junction');
     const result = await writeTemplate({
       template: LANDING_TEMPLATE,
       projectRoot,
       projectName: 'A',
+      projectId: 'p1',
     });
     expect(result).toMatchObject({ ok: false, code: 'app-not-a-folder' });
     expect(await readdir(elsewhere)).toEqual([]);
@@ -189,6 +226,7 @@ describe('writeTemplate', () => {
       template: LANDING_TEMPLATE,
       projectRoot: 'project',
       projectName: 'A',
+      projectId: 'p1',
     });
     expect(result).toMatchObject({ ok: false, code: 'not-absolute' });
   });
@@ -198,6 +236,7 @@ describe('writeTemplate', () => {
       template: LANDING_TEMPLATE,
       projectRoot: join(dir, 'missing'),
       projectName: 'A',
+      projectId: 'p1',
     });
     expect(result).toMatchObject({ ok: false, code: 'project-missing' });
   });
@@ -207,6 +246,7 @@ describe('writeTemplate', () => {
       template: LANDING_TEMPLATE,
       projectRoot,
       projectName: '',
+      projectId: 'p1',
     });
     expect(result).toMatchObject({ ok: false, code: 'invalid-name' });
     expect(await readdir(projectRoot)).toEqual([]);
@@ -243,6 +283,7 @@ describe('writeTemplate', () => {
         template: manifest(['package.json', file]),
         projectRoot,
         projectName: 'A',
+        projectId: 'p1',
         sourceRoot,
       });
       expect(result).toMatchObject({ ok: false, code: 'unsafe-path' });
@@ -258,6 +299,7 @@ describe('writeTemplate', () => {
         ),
         projectRoot,
         projectName: 'A <b>',
+        projectId: 'p1',
         sourceRoot,
       });
       expect(result.ok).toBe(true);
@@ -274,6 +316,7 @@ describe('writeTemplate', () => {
         ),
         projectRoot,
         projectName: 'A',
+        projectId: 'p1',
         sourceRoot,
       });
       expect(result).toMatchObject({ ok: false, code: 'template-invalid' });
@@ -285,6 +328,7 @@ describe('writeTemplate', () => {
         template: manifest(['package.json'], [{ file: 'nested/page.html', encoding: 'html' }]),
         projectRoot,
         projectName: 'A',
+        projectId: 'p1',
         sourceRoot,
       });
       expect(result).toMatchObject({ ok: false, code: 'template-invalid' });
@@ -295,10 +339,49 @@ describe('writeTemplate', () => {
         template: manifest(['package.json', 'nested/gone.txt']),
         projectRoot,
         projectName: 'A',
+        projectId: 'p1',
         sourceRoot,
       });
       expect(result).toMatchObject({ ok: false, code: 'source-missing' });
       expect(await readdir(projectRoot)).toEqual([]);
+    });
+
+    it('never overwrites a file: a file listed twice fails the write', async () => {
+      const result = await writeTemplate({
+        template: manifest(['package.json', 'nested/page.html', 'nested/page.html']),
+        projectRoot,
+        projectName: 'A',
+        projectId: 'p1',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'write-failed' });
+    });
+
+    it('takes back only what it created when a write fails', async () => {
+      const result = await writeTemplate({
+        template: manifest(['package.json', 'nested/page.html', 'nested/page.html']),
+        projectRoot,
+        projectName: 'A',
+        projectId: 'p1',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'write-failed' });
+      expect(await readdir(projectRoot)).toEqual([]);
+    });
+
+    it('keeps an app folder it did not create, and only removes its own files', async () => {
+      const appRoot = join(projectRoot, APP_FOLDER);
+      await mkdir(appRoot);
+      const result = await writeTemplate({
+        template: manifest(['package.json', 'nested/page.html', 'nested/page.html']),
+        projectRoot,
+        projectName: 'A',
+        projectId: 'p1',
+        sourceRoot,
+      });
+      expect(result).toMatchObject({ ok: false, code: 'write-failed' });
+      expect(await readdir(projectRoot)).toEqual([APP_FOLDER]);
+      expect(await readdir(appRoot)).toEqual([]);
     });
 
     it('reports a package.json that is not an object', async () => {
@@ -307,6 +390,7 @@ describe('writeTemplate', () => {
         template: manifest(['package.json']),
         projectRoot,
         projectName: 'A',
+        projectId: 'p1',
         sourceRoot,
       });
       expect(result).toMatchObject({ ok: false, code: 'template-invalid' });

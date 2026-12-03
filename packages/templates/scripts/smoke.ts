@@ -43,7 +43,12 @@ function check(condition: boolean, message: string): void {
 async function smoke(template: TemplateManifest, root: string): Promise<void> {
   const projectRoot = join(root, template.id);
   await mkdir(projectRoot);
-  const written = await writeTemplate({ template, projectRoot, projectName: PROJECT_NAME });
+  const written = await writeTemplate({
+    template,
+    projectRoot,
+    projectName: PROJECT_NAME,
+    projectId: 'smoke',
+  });
   if (!written.ok) throw new Error(`writing ${template.id} failed: ${written.message}`);
   console.log(`wrote ${String(written.files.length)} files to ${written.appRoot}`);
 
