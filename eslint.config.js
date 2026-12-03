@@ -85,15 +85,32 @@ function staticStringValue(node) {
   return null;
 }
 
+const PLAIN_JS_EXT = /\.(?:js|mjs|cjs|jsx)$/i;
+const BANNED_GLOBALS = new Set([
+  'require',
+  'module',
+  'exports',
+  '__dirname',
+  '__filename',
+  'process',
+  'createRequire',
+]);
+const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
+
 /**
- * Fail-closed import allowlist for `apps/desktop/src`. Covers static imports, re-exports, dynamic
- * `import()` and TS `import = require(...)`. Relative imports must stay inside `apps/desktop/src`.
+ * Fail-closed import allowlist for `apps/desktop/src`. Enforces TypeScript-only sources (rejects
+ * `.js`, `.mjs`, `.cjs`, `.jsx`), static imports, re-exports, dynamic `import()` (static string
+ * literals only), TS `import = require(...)`, intra-`src` relative imports, and rejects global
+ * references to Node/CJS loader globals (`require`, `module`, `exports`, `__dirname`,
+ * `__filename`, `process`, `createRequire`) including static or computed access via
+ * `globalThis`/`window`/`self`.
  */
 const desktopImportAllowlistRule = {
   meta: {
     type: 'problem',
     docs: {
-      description: 'Allow only listed packages and intra-src relative imports in apps/desktop/src.',
+      description:
+        'Allow only TypeScript files, listed packages, and intra-src relative imports in apps/desktop/src.',
     },
     schema: [
       {
@@ -106,21 +123,40 @@ const desktopImportAllowlistRule = {
       },
     ],
     messages: {
+      noPlainJs: 'Plain JavaScript files are not allowed in apps/desktop/src; use TypeScript.',
       notAllowed:
         '`{{source}}` is not in the desktop UI import allowlist (DESKTOP_ALLOWED_IMPORTS in eslint.config.js).',
       escapesSrc:
         'Relative import `{{source}}` escapes apps/desktop/src; import shared code through an allowlisted package.',
       dynamicImport:
         'Dynamic import() in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
-      dynamicRequire:
-        'require() in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
-      noCreateRequire: 'createRequire() is not allowed in apps/desktop/src.',
+      bannedGlobal: 'Global `{{name}}` is not allowed in apps/desktop/src.',
+      bannedGlobalAccess:
+        'Accessing `{{name}}` on a global object is not allowed in apps/desktop/src.',
+      dynamicGlobalAccess:
+        'Computed property access on globalThis/window/self in apps/desktop/src must use a static string literal.',
     },
   },
   /** @param {import('eslint').Rule.RuleContext} context */
   create(context) {
     const option = /** @type {{ allow?: readonly string[] } | undefined} */ (context.options[0]);
     const allow = option?.allow ?? [];
+
+    /**
+     * @param {import('estree').Node} node
+     * @param {import('eslint').Scope.Scope} scope
+     */
+    function isGlobalObject(node, scope) {
+      if (node.type !== 'Identifier' || !GLOBAL_OBJECTS.has(node.name)) return false;
+      /** @type {import('eslint').Scope.Scope | null} */
+      let current = scope;
+      while (current !== null) {
+        const variable = current.set.get(node.name);
+        if (variable !== undefined) return variable.defs.length === 0;
+        current = current.upper;
+      }
+      return true;
+    }
 
     /**
      * @param {import('estree').Node} node
@@ -141,6 +177,40 @@ const desktopImportAllowlistRule = {
     }
 
     return {
+      Program(node) {
+        if (PLAIN_JS_EXT.test(context.filename)) {
+          context.report({ node, messageId: 'noPlainJs' });
+        }
+      },
+      'Program:exit'(programNode) {
+        /** @type {import('eslint').Scope.Scope} */
+        let globalScope = context.sourceCode.getScope(programNode);
+        while (globalScope.upper !== null) globalScope = globalScope.upper;
+        const reported = new Set();
+        for (const ref of globalScope.through) {
+          if (BANNED_GLOBALS.has(ref.identifier.name) && !reported.has(ref.identifier)) {
+            reported.add(ref.identifier);
+            context.report({
+              node: ref.identifier,
+              messageId: 'bannedGlobal',
+              data: { name: ref.identifier.name },
+            });
+          }
+        }
+        for (const variable of globalScope.variables) {
+          if (variable.defs.length > 0 || !BANNED_GLOBALS.has(variable.name)) continue;
+          for (const ref of variable.references) {
+            if (!reported.has(ref.identifier)) {
+              reported.add(ref.identifier);
+              context.report({
+                node: ref.identifier,
+                messageId: 'bannedGlobal',
+                data: { name: variable.name },
+              });
+            }
+          }
+        }
+      },
       ImportDeclaration(node) {
         const source = staticStringValue(node.source);
         if (source !== null) check(node.source, source);
@@ -161,35 +231,66 @@ const desktopImportAllowlistRule = {
         }
         check(node.source, source);
       },
-      CallExpression(node) {
-        const { callee } = node;
-        const isDirectRequire = callee.type === 'Identifier' && callee.name === 'require';
-        const isMemberRequire =
-          callee.type === 'MemberExpression' &&
-          !callee.computed &&
-          callee.property.type === 'Identifier' &&
-          (callee.property.name === 'require' ||
-            (callee.object.type === 'Identifier' &&
-              callee.object.name === 'require' &&
-              callee.property.name === 'resolve'));
-        if (isDirectRequire || isMemberRequire) {
-          const arg = node.arguments[0];
-          const source = arg && arg.type !== 'SpreadElement' ? staticStringValue(arg) : null;
-          if (source === null) {
-            context.report({ node: arg ?? node, messageId: 'dynamicRequire' });
-            return;
+      MemberExpression(node) {
+        if (!isGlobalObject(node.object, context.sourceCode.getScope(node))) return;
+        if (!node.computed) {
+          if (node.property.type === 'Identifier' && BANNED_GLOBALS.has(node.property.name)) {
+            context.report({
+              node: node.property,
+              messageId: 'bannedGlobalAccess',
+              data: { name: node.property.name },
+            });
           }
-          check(arg, source);
           return;
         }
-        const isCreateRequire =
-          (callee.type === 'Identifier' && callee.name === 'createRequire') ||
-          (callee.type === 'MemberExpression' &&
-            !callee.computed &&
-            callee.property.type === 'Identifier' &&
-            callee.property.name === 'createRequire');
-        if (isCreateRequire) {
-          context.report({ node, messageId: 'noCreateRequire' });
+        const key = staticStringValue(node.property);
+        if (key === null) {
+          context.report({ node: node.property, messageId: 'dynamicGlobalAccess' });
+          return;
+        }
+        if (BANNED_GLOBALS.has(key)) {
+          context.report({
+            node: node.property,
+            messageId: 'bannedGlobalAccess',
+            data: { name: key },
+          });
+        }
+      },
+      VariableDeclarator(node) {
+        if (
+          node.id.type !== 'ObjectPattern' ||
+          !node.init ||
+          !isGlobalObject(node.init, context.sourceCode.getScope(node))
+        ) {
+          return;
+        }
+        for (const prop of node.id.properties) {
+          if (prop.type === 'RestElement') {
+            context.report({ node: prop, messageId: 'dynamicGlobalAccess' });
+            continue;
+          }
+          if (prop.computed) {
+            const key = staticStringValue(prop.key);
+            if (key === null) {
+              context.report({ node: prop.key, messageId: 'dynamicGlobalAccess' });
+            } else if (BANNED_GLOBALS.has(key)) {
+              context.report({
+                node: prop.key,
+                messageId: 'bannedGlobalAccess',
+                data: { name: key },
+              });
+            }
+          } else {
+            const name =
+              prop.key.type === 'Identifier' ? prop.key.name : staticStringValue(prop.key);
+            if (name !== null && BANNED_GLOBALS.has(name)) {
+              context.report({
+                node: prop.key,
+                messageId: 'bannedGlobalAccess',
+                data: { name },
+              });
+            }
+          }
         }
       },
       TSImportEqualsDeclaration(/** @type {any} */ node) {
