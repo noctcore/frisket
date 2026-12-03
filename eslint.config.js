@@ -500,7 +500,20 @@ const layers = {
     noUi: [
       {
         modules: ['@frisket/tokens', '@frisket/tokens/*', 'react', 'react-dom', '@tauri-apps/*'],
-        message: 'Providers and the sidecar never depend on the UI.',
+        message: 'Non-UI packages and the sidecar never depend on the UI.',
+      },
+    ],
+    noProviders: [
+      {
+        modules: ['@frisket/providers', '@frisket/providers/*', '**/providers/**'],
+        message: 'Templates never depend on the provider layer.',
+      },
+    ],
+    noContracts: [
+      {
+        modules: ['@frisket/contracts', '@frisket/contracts/*', '**/contracts/**'],
+        message:
+          'Templates stay below the wire contracts layer; share domain types through @frisket/core.',
       },
     ],
     noWorkspaceDeps: [
@@ -535,6 +548,10 @@ const layers = {
     { files: ['packages/contracts/src/**'], bans: ['noWorkspaceDeps', 'noIo', 'noUi'] },
     { files: ['packages/tokens/src/**'], bans: ['noWorkspaceDeps'] },
     { files: ['packages/providers/src/**'], bans: ['noUi'] },
+    {
+      files: ['packages/templates/**'],
+      bans: ['noUi', 'noProviders', 'noContracts', 'noPackageSources', 'noAgentSdk'],
+    },
     { files: ['apps/sidecar/**'], bans: ['noUi', 'noPackageSources', 'notDesktop'] },
     { files: ['apps/desktop/**'], bans: ['notSidecar'] },
     { files: ['packages/providers/src/**', 'apps/**'], bans: ['noAgentSdk'] },
