@@ -99,7 +99,13 @@ export function createHandlers(
     'settings.get': () =>
       Promise.resolve({ settings: settings.current(), recovery: settings.recovery() }),
 
-    'settings.update': async (patch) => ({ settings: await settings.update(patch) }),
+    'settings.update': async (patch) => {
+      // A projects folder inside a project, or on a network share, is refused before it is saved.
+      if (typeof patch.projectsFolder === 'string') {
+        await projects.checkProjectsFolder(patch.projectsFolder);
+      }
+      return { settings: await settings.update(patch) };
+    },
 
     'projects.create': async (params) => wireProject(await projects.create(params)),
 

@@ -325,3 +325,41 @@ describe('project methods on the wire', () => {
     });
   });
 });
+
+describe('settings.update and the projects folder', () => {
+  it('refuses a projects folder the projects host refuses, and saves nothing', async () => {
+    const settings = memorySettings();
+    const projects = stubProjects({
+      checkProjectsFolder: () =>
+        Promise.reject(
+          new ProjectOperationError(
+            'unsafe-location',
+            'The projects folder cannot be inside a project.',
+          ),
+        ),
+    });
+    const { request } = harness(undefined, settings, projects);
+    expect(
+      await request('s1', 'settings.update', { projectsFolder: '/home/me/Frisket/alpha/app' }),
+    ).toMatchObject({
+      kind: 'error',
+      error: { code: 'project-error', projectCode: 'unsafe-location' },
+    });
+    expect(settings.current().projectsFolder).toBeNull();
+  });
+
+  it('asks the projects host only when the folder changes to a path', async () => {
+    const checked: string[] = [];
+    const projects = stubProjects({
+      checkProjectsFolder: (folder) => {
+        checked.push(folder);
+        return Promise.resolve();
+      },
+    });
+    const { request } = harness(undefined, undefined, projects);
+    await request('s2', 'settings.update', { theme: 'dark' });
+    await request('s3', 'settings.update', { projectsFolder: null });
+    await request('s4', 'settings.update', { projectsFolder: '/home/me/Frisket' });
+    expect(checked).toEqual(['/home/me/Frisket']);
+  });
+});

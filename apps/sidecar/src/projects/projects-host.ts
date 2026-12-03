@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type {
@@ -20,7 +20,9 @@ import { ProjectOperationError } from './errors.ts';
 import { GitError, type GitRunner } from './git.ts';
 import { manifestPath, type ReadManifestResult, readProjectManifest } from './manifest.ts';
 import {
+  checkPathShape,
   checkPickedLocation,
+  checkProjectsFolder,
   folderNameFor,
   isSameOrInside,
   isSamePath,
@@ -33,7 +35,7 @@ import {
   type RecentsFile,
   type RecentsStore,
 } from './recents.ts';
-import type { TemplateWriter } from './templates.ts';
+import type { TemplateRef, TemplateWriter } from './templates.ts';
 
 /** The settings the projects host reads on every call, so a changed projects folder applies at once. */
 export interface ProjectsSettings {
@@ -70,6 +72,11 @@ export interface ProjectsHost {
   open(projectId: string): Promise<OpenedProject>;
   rename(projectId: string, name: string): Promise<OpenedProject>;
   remove(projectId: string): Promise<void>;
+  /**
+   * Refuse a projects folder that new projects could not safely be created in: a network or
+   * foreign path, or one at or inside a known project. Called before the setting is saved.
+   */
+  checkProjectsFolder(folder: string): Promise<void>;
 }
 
 /** The most folders a scan of the projects folder reads, so a huge folder cannot stall the list. */
@@ -172,6 +179,8 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         'Choose a projects folder before creating a project.',
       );
     }
+    const shape = checkPathShape(rules, folder);
+    if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
     try {
       const real = await realpath(folder);
       if ((await stat(real)).isDirectory()) return real;
@@ -194,8 +203,16 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     }
   }
 
+  /** Throw when `folder` (a real path) is at or inside a known project. */
+  async function refuseInsideProject(folder: string): Promise<void> {
+    const problem = checkProjectsFolder(rules, { folder, projectRoots: await knownRoots() });
+    if (problem !== null) throw new ProjectOperationError(problem.code, problem.message);
+  }
+
   async function claimDefaultFolder(name: string): Promise<ClaimedFolder> {
     const folder = await projectsFolderReal();
+    // The setting is checked when it is saved; a settings file edited by hand is checked here.
+    await refuseInsideProject(folder);
     const base = folderNameFor(name);
     for (let attempt = 1; attempt <= FOLDER_SUFFIX_MAX; attempt += 1) {
       const candidate = join(folder, attempt === 1 ? base : `${base}-${String(attempt)}`);
@@ -205,6 +222,8 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         if (errnoOf(error) === 'EEXIST') continue;
         throw error;
       }
+      // Defence in depth: the name has no separators and the folder is a real path, so this only
+      // fires if something swaps the new folder for a link between mkdir and realpath.
       const real = await realpath(candidate);
       if (isSamePath(rules, real, folder) || !isSameOrInside(rules, real, folder)) {
         await rm(candidate, { recursive: true, force: true });
@@ -241,28 +260,32 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
   }
 
   async function claimPickedFolder(picked: string): Promise<ClaimedFolder> {
-    const { real, exists } = await realTarget(picked);
+    const shape = checkPathShape(rules, picked);
+    if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
+    const { real } = await realTarget(picked);
     const home = await realpath(deps.home).catch(() => deps.home);
     const problem = checkPickedLocation(rules, {
       target: real,
       home,
       projectsFolder: await projectsFolderIfPresent(),
+      projectRoots: await knownRoots(),
     });
-    if (problem !== null) {
-      throw new ProjectOperationError(
-        problem,
-        'A project cannot take over a drive, the home folder or the projects folder.',
-      );
-    }
-    if (exists) {
-      const info = await lstat(real);
-      if (!info.isDirectory() || (await readdir(real)).length > 0) {
+    if (problem !== null) throw new ProjectOperationError(problem.code, problem.message);
+    // One mkdir decides who owns the folder: it returns the first folder it made, or undefined
+    // when the target was already there. Only a folder this call made is ever removed whole.
+    let created: string | undefined;
+    try {
+      created = await mkdir(real, { recursive: true });
+    } catch (error) {
+      if (errnoOf(error) === 'EEXIST' || errnoOf(error) === 'ENOTDIR') {
         throw new ProjectOperationError('not-empty', 'Pick an empty folder for the new project.');
       }
-      return { root: real, created: null };
+      throw error;
     }
-    const created = await mkdir(real, { recursive: true });
-    return { root: real, created: created ?? real };
+    if (created === undefined && (await readdir(real)).length > 0) {
+      throw new ProjectOperationError('not-empty', 'Pick an empty folder for the new project.');
+    }
+    return { root: real, created: created ?? null };
   }
 
   /** Undo a failed create: only what create made, never a file that was there before. */
@@ -282,14 +305,21 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     );
   }
 
-  async function fill(root: string, manifest: ProjectManifest): Promise<void> {
+  async function fill(
+    root: string,
+    manifest: ProjectManifest,
+    template: TemplateRef,
+  ): Promise<void> {
     await deps.git.init(root);
-    const appDir = join(root, ...PROJECT_LAYOUT.app);
-    await mkdir(appDir);
-    try {
-      await deps.templates.write(manifest.templateId, appDir);
-    } catch (error) {
-      log(`projects: template ${manifest.templateId} failed: ${String(error)}`);
+    const written = await deps.templates.write({
+      template,
+      projectRoot: root,
+      projectName: manifest.name,
+      projectId: manifest.id,
+    });
+    if (!written.ok) {
+      // The writer's message names paths: the log keeps it, the UI gets a message of its own.
+      log(`projects: template ${template.id} failed (${written.code}): ${written.message}`);
       throw new ProjectOperationError('template-failed', 'The template could not be written.');
     }
     for (const segments of [
@@ -305,6 +335,10 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
   }
 
   async function describe(entry: RecentEntry): Promise<Described> {
+    // Never touch a network path, not even to see whether it is there.
+    if (checkPathShape(rules, entry.rootPath) !== null) {
+      return { entry, manifest: null, reason: 'folder-missing' };
+    }
     const read = await readProjectManifest(entry.rootPath);
     if (read.ok) {
       if (read.manifest.id === entry.id) return { entry, manifest: read.manifest, reason: null };
@@ -419,6 +453,14 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     return { recents, item: { ...item, manifest: item.manifest } };
   }
 
+  /** The root folder of every project this machine knows, from the index and the scan. */
+  async function knownRoots(): Promise<string[]> {
+    const { described } = await reconcile();
+    return [...described.values()]
+      .map((item) => item.entry.rootPath)
+      .filter((root) => checkPathShape(rules, root) === null);
+  }
+
   const withEntry = (recents: RecentsFile, entry: RecentEntry): RecentsFile => ({
     ...recents,
     projects: [entry, ...recents.projects.filter((other) => other.id !== entry.id)],
@@ -427,7 +469,8 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
   return {
     create(input) {
       return exclusive(async () => {
-        if (!deps.templates.has(input.templateId)) {
+        const template = deps.templates.find(input.templateId);
+        if (template === null) {
           throw new ProjectOperationError(
             'invalid-input',
             `There is no template "${input.templateId}".`,
@@ -450,7 +493,7 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
             ? await claimDefaultFolder(manifest.name)
             : await claimPickedFolder(location.path);
         try {
-          await fill(claimed.root, manifest);
+          await fill(claimed.root, manifest, template);
         } catch (error) {
           await release(claimed);
           if (error instanceof GitError) throw new ProjectOperationError(error.code, error.message);
@@ -534,6 +577,14 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
             -FORGOTTEN_MAX,
           ),
         });
+      });
+    },
+
+    checkProjectsFolder(folder) {
+      return exclusive(async () => {
+        const shape = checkPathShape(rules, folder);
+        if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
+        await refuseInsideProject((await realTarget(folder)).real);
       });
     },
   };
