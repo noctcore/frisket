@@ -1,0 +1,48 @@
+# Starter templates
+
+Each folder here is a standalone Vite app that Frisket copies into a new project's `app/` folder.
+The manifest that lists a template's files, its Node range and its package manager, and the
+function that writes it into a project, live in `packages/templates` (`@frisket/templates`).
+
+A template is outside the repo's pnpm workspace on purpose: it has its own `package.json`,
+`pnpm-lock.yaml` and a settings only `pnpm-workspace.yaml`, so a generated project installs exactly
+what was tested here and never joins a workspace in a parent folder.
+
+## What covers a template
+
+| Check                          | Covers the template? | Why                                                                                           |
+| ------------------------------ | -------------------- | --------------------------------------------------------------------------------------------- |
+| `template smoke` CI job        | yes                  | writes a project, installs from the frozen lockfile, type checks, builds and checks the page  |
+| `@frisket/templates` tests     | yes                  | the manifest lists exactly the files here and pins exact versions                             |
+| Prettier (`pnpm format:check`) | yes                  | the files follow the repo style (the lockfile is ignored)                                     |
+| ESLint (`pnpm lint`)           | no                   | the repo rules need the repo's tsconfig and dependencies; ignored in `eslint.config.js`       |
+| Turborepo, typecheck, build    | no                   | not a workspace; the smoke job runs the template's own `build` (`tsc --noEmit && vite build`) |
+
+## Adding or removing a file
+
+Add the path to the template's `files` list in `packages/templates/src/manifest.ts`. A test fails
+when the list and the folder differ. A file that shows the project name carries the placeholder
+`__PROJECT_NAME__` and gets an entry in `fill` (`html` for markup, `js-string` for a quoted string
+in code).
+
+## Updating dependencies
+
+Versions are exact, and every release in the lockfile is at least 7 days old, the same rule as the
+repo (`minimumReleaseAge` in the template's `pnpm-workspace.yaml`; its empty
+`minimumReleaseAgeExclude` keeps a machine wide exclude setting from switching the rule off).
+
+1. In `templates/<id>/`, run `pnpm outdated`, then edit the exact versions in `package.json`.
+   Keep `react`, `react-dom`, `tailwindcss` and `typescript` on the versions the desktop app uses
+   where possible, so the studio and the generated app agree.
+2. Run `pnpm install`. pnpm refuses a version younger than 7 days; pick an older one.
+3. Run `pnpm --filter @frisket/templates test` and `pnpm --filter @frisket/templates smoke` from the
+   repo root, then commit `package.json` and `pnpm-lock.yaml` together as `chore(templates): ...`.
+
+A new version reaches only projects created after it. Existing projects keep the lockfile they were
+created with.
+
+## Source stamps
+
+The template carries no source location stamps. `frisket/plugins.ts` returns the Vite plugins
+Frisket adds, and `vite.config.ts` runs them before the React plugin, so the stamp plugin is added
+there and no component file is edited by hand.
