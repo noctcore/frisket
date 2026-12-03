@@ -1,0 +1,26 @@
+{
+  "name": "@frisket/sidecar",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "node --experimental-strip-types scripts/compile.ts",
+    "dev": "bun run src/main.ts",
+    "prompt": "bun run src/cli.ts prompt"
+  },
+  "dependencies": {
+    "@frisket/contracts": "workspace:*",
+    "@frisket/providers": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "vitest": "5.1.2"
+  }
+}
