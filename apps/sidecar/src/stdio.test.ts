@@ -45,6 +45,26 @@ describe('createLineWriter', () => {
     expect(written).toEqual(['a\n']);
     await expect.poll(() => written.join('')).toBe('a\nb\nc\n');
   });
+
+  it('drops lines and reports them once the queue for a stalled reader is full', () => {
+    const stalled = new Writable({
+      highWaterMark: 1,
+      // Never calls back: the reader on the other end has stopped reading.
+      write() {
+        return undefined;
+      },
+    });
+    const dropped: number[] = [];
+    const write = createLineWriter(stalled, {
+      maxQueuedChars: 10,
+      onDrop: (chars) => dropped.push(chars),
+    });
+    write('first\n');
+    write('12345\n');
+    write('678\n');
+    write('this line does not fit\n');
+    expect(dropped).toEqual([23]);
+  });
 });
 
 describe('pumpStdin over fake stdio', () => {

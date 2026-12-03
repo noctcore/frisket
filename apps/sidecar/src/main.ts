@@ -16,7 +16,11 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const sidecar = createSidecar(createDefaultRegistry(), {
-  write: createLineWriter(process.stdout),
+  write: createLineWriter(process.stdout, {
+    onDrop: (chars) => {
+      log(`sidecar: dropped a ${String(chars)} character line, the shell is not reading stdout`);
+    },
+  }),
   log,
 });
 
