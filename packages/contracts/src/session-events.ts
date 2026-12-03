@@ -59,6 +59,24 @@ export const SessionUsageEventSchema = z.object({
   costUsd: z.number().min(0).optional(),
 });
 
+/**
+ * The agent wants to use a tool that needs approval. The turn waits until the shell answers with
+ * `session.permission-reply`; an unanswered request is denied after the session's timeout and the
+ * turn ends with a `permission-timeout` error. Requests for paths outside the project are denied
+ * without asking, so they never appear here.
+ */
+export const SessionPermissionRequestEventSchema = z.object({
+  type: z.literal('permission-request'),
+  ...turnBase,
+  /** Unique within the session. The reply names it. */
+  requestId: z.string().min(1),
+  toolName: z.string(),
+  /** A short, bounded rendering of the tool input for people to read. Not the full input. */
+  inputSummary: z.string(),
+  /** The project folder the session runs in. Approvals never reach outside it. */
+  projectPath: z.string(),
+});
+
 export const TurnEndReasonSchema = z.enum(['completed', 'interrupted', 'max-turns']);
 export type TurnEndReason = z.infer<typeof TurnEndReasonSchema>;
 
@@ -86,6 +104,7 @@ export const SessionEventSchema = z.discriminatedUnion('type', [
   SessionToolResultEventSchema,
   SessionFileEditEventSchema,
   SessionUsageEventSchema,
+  SessionPermissionRequestEventSchema,
   SessionDoneEventSchema,
   SessionErrorEventSchema,
 ]);

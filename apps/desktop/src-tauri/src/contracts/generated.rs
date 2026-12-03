@@ -39,6 +39,8 @@ pub enum ProviderErrorCode {
     Timeout,
     #[serde(rename = "interrupt-timeout")]
     InterruptTimeout,
+    #[serde(rename = "permission-timeout")]
+    PermissionTimeout,
     #[serde(rename = "rate-limited")]
     RateLimited,
     #[serde(rename = "provider-failure")]
@@ -88,6 +90,7 @@ pub struct ProviderCapabilities {
     pub file_edits: bool,
     pub cost_reporting: bool,
     pub images: bool,
+    pub permissions: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,6 +196,17 @@ pub struct SessionEventUsage {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SessionEventPermissionRequest {
+    pub session_id: String,
+    pub turn_id: u64,
+    pub request_id: String,
+    pub tool_name: String,
+    pub input_summary: String,
+    pub project_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionEventDone {
     pub session_id: String,
     pub turn_id: u64,
@@ -227,6 +241,8 @@ pub enum SessionEvent {
     FileEdit(SessionEventFileEdit),
     #[serde(rename = "usage")]
     Usage(SessionEventUsage),
+    #[serde(rename = "permission-request")]
+    PermissionRequest(SessionEventPermissionRequest),
     #[serde(rename = "done")]
     Done(SessionEventDone),
     #[serde(rename = "error")]
@@ -263,6 +279,8 @@ pub enum MethodName {
     ProjectsRename,
     #[serde(rename = "projects.remove")]
     ProjectsRemove,
+    #[serde(rename = "session.permission-reply")]
+    SessionPermissionReply,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -332,6 +350,26 @@ pub struct SessionSendResult {
 #[serde(rename_all = "camelCase")]
 pub struct SessionRefParams {
     pub session_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PermissionDecision {
+    #[serde(rename = "allow-once")]
+    AllowOnce,
+    #[serde(rename = "allow-session")]
+    AllowSession,
+    #[serde(rename = "deny")]
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPermissionReplyParams {
+    pub session_id: String,
+    pub request_id: String,
+    pub decision: PermissionDecision,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

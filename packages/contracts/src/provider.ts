@@ -56,6 +56,8 @@ export const ProviderCapabilitiesSchema = z.object({
   fileEdits: z.boolean(),
   costReporting: z.boolean(),
   images: z.boolean(),
+  /** Asks the shell before tool use that needs approval (`permission-request` events). */
+  permissions: z.boolean(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 
@@ -86,6 +88,7 @@ export const ProviderErrorCodeSchema = z.enum([
   'unsupported',
   'timeout',
   'interrupt-timeout',
+  'permission-timeout',
   'rate-limited',
   'provider-failure',
 ]);

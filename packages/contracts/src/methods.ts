@@ -64,6 +64,22 @@ export const SessionSendParamsSchema = z.object({
 });
 export const SessionSendResultSchema = z.object({ turnId: z.number().int().min(1) });
 
+/**
+ * How the shell answers a permission request: allow this one call, allow this tool in this
+ * project folder until the session closes, or deny.
+ */
+export const PermissionDecisionSchema = z.enum(['allow-once', 'allow-session', 'deny']);
+export type PermissionDecision = z.infer<typeof PermissionDecisionSchema>;
+
+/** Answers one `permission-request` event. Fails with `invalid-input` for an unknown request. */
+export const SessionPermissionReplyParamsSchema = z.object({
+  sessionId: z.string(),
+  requestId: z.string().min(1),
+  decision: PermissionDecisionSchema,
+  /** Shown to the agent with a deny. */
+  reason: z.string().max(1_000).optional(),
+});
+
 export const SessionRefParamsSchema = z.object({ sessionId: z.string() });
 export const AckResultSchema = EmptySchema;
 
@@ -86,6 +102,10 @@ export const METHODS = {
   'projects.open': { params: ProjectRefParamsSchema, result: ProjectsOpenResultSchema },
   'projects.rename': { params: ProjectsRenameParamsSchema, result: ProjectsRenameResultSchema },
   'projects.remove': { params: ProjectRefParamsSchema, result: ProjectsRemoveResultSchema },
+  'session.permission-reply': {
+    params: SessionPermissionReplyParamsSchema,
+    result: AckResultSchema,
+  },
 } as const;
 
 export type MethodName = keyof typeof METHODS;

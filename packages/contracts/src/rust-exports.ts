@@ -2,11 +2,13 @@ import type { z } from 'zod';
 
 import {
   MethodNameSchema,
+  PermissionDecisionSchema,
   ProvidersDetectParamsSchema,
   ProvidersDetectResultSchema,
   ProvidersListResultSchema,
   ProvidersModelsParamsSchema,
   ProvidersModelsResultSchema,
+  SessionPermissionReplyParamsSchema,
   SessionRefParamsSchema,
   SessionSendParamsSchema,
   SessionSendResultSchema,
@@ -65,6 +67,8 @@ export const RUST_EXPORTS: readonly (readonly [string, z.ZodType])[] = [
   ['SessionSendParams', SessionSendParamsSchema],
   ['SessionSendResult', SessionSendResultSchema],
   ['SessionRefParams', SessionRefParamsSchema],
+  ['PermissionDecision', PermissionDecisionSchema],
+  ['SessionPermissionReplyParams', SessionPermissionReplyParamsSchema],
   ['WireErrorCode', WireErrorCodeSchema],
   ['WireError', WireErrorSchema],
   ['RequestEnvelope', RequestEnvelopeSchema],
