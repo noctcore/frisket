@@ -46,7 +46,31 @@ export function isFilesystemRoot(rules: PathRules, value: string): boolean {
   return comparable(rules, resolved) === comparable(rules, rules.path.parse(resolved).root);
 }
 
-export type PickedLocationProblem = 'unsafe-location' | null;
+/** Why a location was refused: a message for the UI, without the path. */
+export interface LocationProblem {
+  readonly code: 'unsafe-location';
+  readonly message: string;
+}
+
+const refuse = (message: string): LocationProblem => ({ code: 'unsafe-location', message });
+
+/**
+ * A path the sidecar refuses before touching the disk. On Windows: a UNC or device path
+ * (`\\server\share`, `\\?\...`), because resolving or reading it makes Windows connect to the
+ * server over SMB and offer the user's credentials. On macOS and Linux: a Windows drive or UNC
+ * path, which would otherwise resolve as a relative name inside the sidecar's working directory.
+ */
+export function checkPathShape(rules: PathRules, value: string): LocationProblem | null {
+  if (rules.path === win32) {
+    return /^[\\/]{2}/.test(value)
+      ? refuse('Network folders are not supported; pick a folder on this computer.')
+      : null;
+  }
+  if (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\')) {
+    return refuse('This is a Windows path; pick a folder on this computer.');
+  }
+  return null;
+}
 
 export interface PickedLocationInput {
   /** The real path of the picked folder (or of where it will be created). */
@@ -55,21 +79,49 @@ export interface PickedLocationInput {
   readonly home: string;
   /** The real path of the projects folder, when one is configured and exists. */
   readonly projectsFolder: string | null;
+  /** The root folders of every project this machine knows (the recents index and the scan). */
+  readonly projectRoots: readonly string[];
 }
 
 /**
  * A picked folder may live anywhere except where creating a project would take over a folder the
- * person relies on: a filesystem root, the home folder, or the projects folder or any folder that
- * contains it (which would swallow every other project).
+ * person relies on: a filesystem root, the home folder, the projects folder or any folder that
+ * contains it (which would swallow every other project), a folder inside an existing project
+ * (which would nest a repository in its app or data), or anything in the projects folder other
+ * than a direct child (the default location's job).
  */
 export function checkPickedLocation(
   rules: PathRules,
   input: PickedLocationInput,
-): PickedLocationProblem {
-  if (isFilesystemRoot(rules, input.target)) return 'unsafe-location';
-  if (isSamePath(rules, input.target, input.home)) return 'unsafe-location';
-  if (input.projectsFolder !== null && isSameOrInside(rules, input.projectsFolder, input.target)) {
-    return 'unsafe-location';
+): LocationProblem | null {
+  const takeOver = 'A project cannot take over a drive, the home folder or the projects folder.';
+  if (isFilesystemRoot(rules, input.target)) return refuse(takeOver);
+  if (isSamePath(rules, input.target, input.home)) return refuse(takeOver);
+  if (input.projectsFolder !== null) {
+    if (isSameOrInside(rules, input.projectsFolder, input.target)) return refuse(takeOver);
+    if (
+      isSameOrInside(rules, input.target, input.projectsFolder) &&
+      !isSamePath(rules, rules.path.dirname(input.target), input.projectsFolder)
+    ) {
+      return refuse('Inside the projects folder, a project goes directly in it.');
+    }
+  }
+  if (input.projectRoots.some((root) => isSameOrInside(rules, input.target, root))) {
+    return refuse('A project cannot be created inside another project.');
+  }
+  return null;
+}
+
+/**
+ * A projects folder must not sit at or inside an existing project: new projects would land in its
+ * folder and nest a repository there.
+ */
+export function checkProjectsFolder(
+  rules: PathRules,
+  input: { readonly folder: string; readonly projectRoots: readonly string[] },
+): LocationProblem | null {
+  if (input.projectRoots.some((root) => isSameOrInside(rules, input.folder, root))) {
+    return refuse('The projects folder cannot be inside a project.');
   }
   return null;
 }

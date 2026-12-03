@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  checkPathShape,
   checkPickedLocation,
+  checkProjectsFolder,
   folderNameFor,
   isFilesystemRoot,
   isSameOrInside,
@@ -81,7 +83,9 @@ describe('checkPickedLocation', () => {
   const winInput = {
     home: 'C:\\Users\\Me',
     projectsFolder: 'C:\\Users\\Me\\Documents\\Frisket',
+    projectRoots: ['C:\\Users\\Me\\Documents\\Frisket\\alpha', 'D:\\Work\\beta'],
   };
+  const codeFor = (target: string) => checkPickedLocation(windows, { ...winInput, target })?.code;
 
   it.each([
     ['a drive root', 'D:\\'],
@@ -90,33 +94,62 @@ describe('checkPickedLocation', () => {
     ['a parent of the projects folder', 'C:\\Users\\Me\\Documents'],
     ['a parent spelled with ..', 'C:\\Users\\Me\\Documents\\Frisket\\..'],
     ['a share root', '\\\\nas\\share'],
+    ['a folder nested in the projects folder', 'C:\\Users\\Me\\Documents\\Frisket\\x\\y'],
+    ['a project root', 'c:\\users\\me\\documents\\frisket\\ALPHA'],
+    ['the app folder of a project', 'C:\\Users\\Me\\Documents\\Frisket\\alpha\\app\\evil'],
+    ['a data folder of a project', 'C:\\Users\\Me\\Documents\\Frisket\\alpha\\.frisket\\proposals'],
+    ['a folder inside a project elsewhere', 'D:\\Work\\beta\\app'],
   ])('refuses %s on Windows', (_label, target) => {
-    expect(checkPickedLocation(windows, { ...winInput, target })).toBe('unsafe-location');
+    expect(codeFor(target)).toBe('unsafe-location');
   });
 
   it.each([
-    ['a folder in the projects folder', 'C:\\Users\\Me\\Documents\\Frisket\\ledgerly'],
+    ['a direct new child of the projects folder', 'C:\\Users\\Me\\Documents\\Frisket\\ledgerly'],
     ['a folder on another drive', 'D:\\Work\\ledgerly'],
-    ['a folder on a share', '\\\\nas\\share\\Frisket\\ledgerly'],
+    ['a sibling of a project', 'D:\\Work\\beta-2'],
     ['a sibling of the projects folder', 'C:\\Users\\Me\\Documents\\Frisket-old'],
   ])('allows %s on Windows', (_label, target) => {
-    expect(checkPickedLocation(windows, { ...winInput, target })).toBeNull();
+    expect(codeFor(target)).toBeUndefined();
   });
 
-  it('refuses the projects folder on a share and allows a folder inside it', () => {
-    const input = { home: 'C:\\Users\\Me', projectsFolder: '\\\\nas\\share\\Frisket' };
-    expect(checkPickedLocation(windows, { ...input, target: '\\\\NAS\\share\\frisket' })).toBe(
-      'unsafe-location',
-    );
+  it('needs no projects folder and no projects', () => {
     expect(
-      checkPickedLocation(windows, { ...input, target: '\\\\nas\\share\\Frisket\\a' }),
+      checkPickedLocation(linux, {
+        home: '/home/me',
+        projectsFolder: null,
+        projectRoots: [],
+        target: '/srv/a',
+      }),
     ).toBeNull();
   });
+});
 
-  it('needs no projects folder', () => {
-    expect(
-      checkPickedLocation(linux, { home: '/home/me', projectsFolder: null, target: '/srv/a' }),
-    ).toBeNull();
+describe('checkProjectsFolder', () => {
+  const projectRoots = ['/home/me/Frisket/alpha'];
+
+  it.each([
+    ['a project root', '/home/me/Frisket/alpha', 'unsafe-location'],
+    ['a folder inside a project', '/home/me/Frisket/alpha/app', 'unsafe-location'],
+    ['the folder holding the projects', '/home/me/Frisket', undefined],
+    ['a sibling of a project', '/home/me/Frisket/alpha-2', undefined],
+  ])('%s: %s', (_label, folder, code) => {
+    expect(checkProjectsFolder(linux, { folder, projectRoots })?.code).toBe(code);
+  });
+});
+
+describe('checkPathShape', () => {
+  it.each([
+    [windows, '\\\\nas\\share\\Frisket', 'unsafe-location'],
+    [windows, '//nas/share/Frisket', 'unsafe-location'],
+    [windows, '\\\\?\\C:\\Frisket', 'unsafe-location'],
+    [windows, 'C:\\Users\\Me\\Frisket', undefined],
+    [mac, 'C:\\Users\\Me\\Frisket', 'unsafe-location'],
+    [mac, 'c:/Users/Me', 'unsafe-location'],
+    [linux, '\\\\nas\\share\\Frisket', 'unsafe-location'],
+    [linux, '/home/me/Frisket', undefined],
+    [mac, '/Users/me/C:/x', undefined],
+  ])('%#: %s', (rules, path, code) => {
+    expect(checkPathShape(rules, path)?.code).toBe(code);
   });
 });
 

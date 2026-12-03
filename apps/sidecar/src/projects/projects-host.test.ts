@@ -39,11 +39,20 @@ const fakeGit: GitRunner = {
   },
 };
 
+let templateRequests: { projectRoot: string; projectName: string; projectId: string }[];
+
+/** Behaves like `writeTemplate`: makes `app/`, writes a file, reports failure as a result. */
 const fakeTemplates: TemplateWriter = {
-  has: (id) => id === 'landing',
-  write: async (_id, appDir) => {
-    await writeFile(join(appDir, 'index.html'), '<!doctype html>');
-    if (templateFailure !== null) throw templateFailure;
+  find: (id) => (id === 'landing' ? { id } : null),
+  write: async ({ projectRoot, projectName, projectId }) => {
+    templateRequests.push({ projectRoot, projectName, projectId });
+    const appRoot = join(projectRoot, 'app');
+    await mkdir(appRoot, { recursive: true });
+    await writeFile(join(appRoot, 'index.html'), '<!doctype html>');
+    if (templateFailure !== null) {
+      return { ok: false, code: 'write-failed', message: templateFailure.message };
+    }
+    return { ok: true, appRoot, files: ['index.html'] };
   },
 };
 
@@ -93,6 +102,7 @@ beforeEach(async () => {
   gitDirs = [];
   gitFailure = null;
   templateFailure = null;
+  templateRequests = [];
   settings = { projectsFolder, defaultProviderId: 'claude' };
   clock = Date.parse('2026-12-03T09:00:00.000Z');
 });
@@ -132,6 +142,9 @@ describe('projects.create in the projects folder', () => {
       'transcripts',
     ]);
     expect(gitDirs).toEqual([root]);
+    expect(templateRequests).toEqual([
+      { projectRoot: root, projectName: 'Ledgerly', projectId: 'p1' },
+    ]);
     expect(await projects.list()).toEqual([project]);
   });
 
@@ -320,6 +333,110 @@ describe('projects.create in a picked folder', () => {
       location: { kind: 'picked', path: picked },
     });
     expect(project.rootPath).toBe(picked);
+  });
+});
+
+describe('locations inside existing projects', () => {
+  const picked = (path: string) =>
+    host().create({ name: 'Evil', templateId: 'landing', location: { kind: 'picked', path } });
+
+  it.each([
+    ['the app folder', ['app', 'evil']],
+    ['a data folder', ['.frisket', 'proposals']],
+    ['the project root', []],
+  ])('refuses a picked folder in %s of a project', async (_label, segments) => {
+    const { project } = await host().create({ name: 'Alpha', templateId: 'landing' });
+    const tree = async () => (await readdir(project.rootPath, { recursive: true })).sort();
+    const before = await tree();
+    expect((await failure(picked(join(project.rootPath, ...segments)))).code).toBe(
+      'unsafe-location',
+    );
+    expect(gitDirs).toEqual([project.rootPath]);
+    expect(await tree()).toEqual(before);
+  });
+
+  it('refuses a picked folder inside a project outside the projects folder', async () => {
+    const { project } = await host().create({
+      name: 'Beta',
+      templateId: 'landing',
+      location: { kind: 'picked', path: join(base, 'beta') },
+    });
+    expect((await failure(picked(join(project.rootPath, 'app', 'x')))).code).toBe(
+      'unsafe-location',
+    );
+  });
+
+  it('refuses a picked folder nested in the projects folder', async () => {
+    expect((await failure(picked(join(projectsFolder, 'group', 'evil')))).code).toBe(
+      'unsafe-location',
+    );
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+
+  it('allows a picked direct child of the projects folder', async () => {
+    const { project } = await picked(join(projectsFolder, 'chosen'));
+    expect(project.rootPath).toBe(join(projectsFolder, 'chosen'));
+  });
+
+  it('refuses a projects folder at or inside a project', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'Alpha', templateId: 'landing' });
+    for (const folder of [project.rootPath, join(project.rootPath, 'app')]) {
+      expect((await failure(projects.checkProjectsFolder(folder))).code).toBe('unsafe-location');
+    }
+    await expect(projects.checkProjectsFolder(join(base, 'other'))).resolves.toBeUndefined();
+  });
+
+  it('refuses a default create when the projects folder was edited into a project', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'Alpha', templateId: 'landing' });
+    settings = { ...settings, projectsFolder: join(project.rootPath, 'app') };
+    expect((await failure(projects.create({ name: 'B', templateId: 'landing' }))).code).toBe(
+      'unsafe-location',
+    );
+    expect(await readdir(join(project.rootPath, 'app'))).toEqual(['index.html']);
+  });
+});
+
+describe('network and foreign paths', () => {
+  // A UNC path on Windows (SMB would offer the user's credentials); a Windows path elsewhere.
+  const foreign = process.platform === 'win32' ? '\\\\nas\\share\\brand' : 'C:\\Users\\me\\brand';
+
+  it('refuses a picked location before touching the disk', async () => {
+    const error = await failure(
+      host().create({
+        name: 'A',
+        templateId: 'landing',
+        location: { kind: 'picked', path: foreign },
+      }),
+    );
+    expect(error.code).toBe('unsafe-location');
+    expect(gitDirs).toEqual([]);
+  });
+
+  it('refuses it as the projects folder', async () => {
+    expect((await failure(host().checkProjectsFolder(foreign))).code).toBe('unsafe-location');
+    settings = { ...settings, projectsFolder: foreign };
+    expect((await failure(host().create({ name: 'A', templateId: 'landing' }))).code).toBe(
+      'unsafe-location',
+    );
+  });
+});
+
+describe('a picked folder that already exists', () => {
+  it('is never removed when create fails after claiming it', async () => {
+    const picked = join(base, 'pre-created');
+    await mkdir(picked);
+    gitFailure = new GitError('git-missing', 'git is not installed or not on PATH');
+    const error = await failure(
+      host().create({
+        name: 'A',
+        templateId: 'landing',
+        location: { kind: 'picked', path: picked },
+      }),
+    );
+    expect(error.code).toBe('git-missing');
+    expect(await readdir(picked)).toEqual([]);
   });
 });
 
