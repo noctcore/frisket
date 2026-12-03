@@ -4,6 +4,7 @@ import {
   ProviderDetectionSchema,
   ProviderIdSchema,
   type SessionEvent,
+  type SessionEventOf,
   SessionEventSchema,
 } from '@frisket/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -30,6 +31,31 @@ export interface ConformanceTarget {
     /** Upper bound for `close()` after the forced stop (the provider's dispose bound). */
     readonly closeWithinMs: number;
   };
+  /** Required when the provider's `permissions` capability is true. */
+  readonly permissions?: {
+    /** Builds the provider for the permission cases; defaults to `createProvider`. */
+    readonly createProvider?: () => AgentProvider;
+    /** A prompt whose turn uses at least one tool that needs approval. */
+    readonly prompt: string;
+    /**
+     * The provider with a short permission timeout, for the unanswered-request case. Without it
+     * that case is skipped (the default timeout is two minutes).
+     */
+    readonly createShortTimeoutProvider?: () => AgentProvider;
+  };
+}
+
+/** Resolves with the session's next permission request. */
+function nextPermissionRequest(
+  session: ProviderSession,
+): Promise<SessionEventOf<'permission-request'>> {
+  return new Promise((resolve) => {
+    const off = session.onEvent((event) => {
+      if (event.type !== 'permission-request') return;
+      off();
+      resolve(event);
+    });
+  });
 }
 
 function captureError(run: () => unknown): unknown {
@@ -172,6 +198,78 @@ export function describeProviderConformance(name: string, target: ConformanceTar
         expect(events.filter((event) => event.type === 'done' || event.type === 'error')).toEqual([
           terminal,
         ]);
+      },
+      timeout,
+    );
+
+    const asksPermission = target.createProvider().capabilities().permissions;
+    const permissions = target.permissions;
+    const startFor = async (create: () => AgentProvider): Promise<ProviderSession> => {
+      const session = await create().startSession({ cwd: target.cwd });
+      open.push(session);
+      return session;
+    };
+
+    it.runIf(asksPermission)('configures the permission cases it claims to support', () => {
+      expect(permissions?.prompt.trim().length ?? 0).toBeGreaterThan(0);
+    });
+
+    it.runIf(asksPermission && permissions !== undefined)(
+      'asks before a tool that needs approval and goes on when allowed',
+      async () => {
+        if (permissions === undefined) return;
+        const session = await startFor(permissions.createProvider ?? target.createProvider);
+        const events = collect(session);
+        session.onEvent((event) => {
+          if (event.type === 'permission-request') {
+            session.replyPermission(event.requestId, 'allow-once');
+          }
+        });
+        const terminal = await session.send({ text: permissions.prompt }).finished;
+        expect(terminal).toMatchObject({ type: 'done', reason: 'completed' });
+        for (const event of events) SessionEventSchema.parse(event);
+        const requests = events.filter((event) => event.type === 'permission-request');
+        expect(requests.length).toBeGreaterThan(0);
+        expect(requests.every((event) => event.projectPath === target.cwd)).toBe(true);
+        expect(new Set(requests.map((event) => event.requestId)).size).toBe(requests.length);
+      },
+      timeout,
+    );
+
+    it.runIf(asksPermission && permissions !== undefined)(
+      'denies a pending request when the turn is interrupted',
+      async () => {
+        if (permissions === undefined) return;
+        const session = await startFor(permissions.createProvider ?? target.createProvider);
+        const asked = nextPermissionRequest(session);
+        const handle = session.send({ text: permissions.prompt });
+        const request = await asked;
+        await session.interrupt();
+        expect(await handle.finished).toMatchObject({ type: 'done', reason: 'interrupted' });
+        expect(
+          captureError(() => {
+            session.replyPermission(request.requestId, 'allow-once');
+          }),
+        ).toMatchObject({
+          code: 'invalid-input',
+        });
+      },
+      timeout,
+    );
+
+    it.runIf(asksPermission && permissions?.createShortTimeoutProvider !== undefined)(
+      'denies an unanswered request after the timeout and ends with a typed error',
+      async () => {
+        const create = permissions?.createShortTimeoutProvider;
+        if (create === undefined) return;
+        const session = await startFor(create);
+        const events = collect(session);
+        const terminal = await session.send({ text: permissions?.prompt ?? '' }).finished;
+        expect(terminal).toMatchObject({ type: 'error', code: 'permission-timeout' });
+        expect(events.filter((event) => event.type === 'done' || event.type === 'error')).toEqual([
+          terminal,
+        ]);
+        expect(session.state).toBe('idle');
       },
       timeout,
     );
