@@ -1,0 +1,226 @@
+import { join } from 'node:path';
+
+import { type SessionEvent, SessionEventSchema } from '@frisket/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { isInsideFolder, summarizeInput } from './permission-broker.ts';
+import type { ProviderSession } from './provider-session.ts';
+import { FakeProvider, type FakeStep } from './testing/fake-provider.ts';
+
+const PROJECT = join(process.cwd(), 'project');
+
+function provider(steps: readonly FakeStep[], permissionMs = 2_000): FakeProvider {
+  return new FakeProvider({
+    script: () => steps,
+    timeouts: { permissionMs, interruptMs: 100, disposeMs: 100 },
+  });
+}
+
+async function open(
+  fake: FakeProvider,
+): Promise<{ session: ProviderSession; events: SessionEvent[] }> {
+  const session = await fake.startSession({ cwd: PROJECT });
+  const events: SessionEvent[] = [];
+  session.onEvent((event) => {
+    SessionEventSchema.parse(event);
+    events.push(event);
+  });
+  return { session, events };
+}
+
+/** Resolves with the next permission request the session emits. */
+function nextRequest(
+  session: ProviderSession,
+): Promise<SessionEvent & { type: 'permission-request' }> {
+  return new Promise((resolve) => {
+    const off = session.onEvent((event) => {
+      if (event.type !== 'permission-request') return;
+      off();
+      resolve(event);
+    });
+  });
+}
+
+const write: FakeStep = { type: 'permission', toolName: 'Write', input: { file_path: 'a.txt' } };
+const bash: FakeStep = { type: 'permission', toolName: 'Bash', input: { command: 'ls' } };
+
+describe('permission requests', () => {
+  it('pause the turn until the reply allows it, then continue', async () => {
+    const { session, events } = await open(provider([write, { type: 'text', text: 'ok' }]));
+    const handle = session.send({ text: 'go' });
+    const request = await nextRequest(session);
+    expect(request).toMatchObject({
+      toolName: 'Write',
+      inputSummary: '{"file_path":"a.txt"}',
+      projectPath: PROJECT,
+      turnId: 1,
+    });
+    expect(session.state).toBe('running');
+    expect(events.some((event) => event.type === 'tool-use')).toBe(false);
+    session.replyPermission(request.requestId, 'allow-once');
+    expect(await handle.finished).toMatchObject({ type: 'done', reason: 'completed' });
+    expect(events.map((event) => event.type)).toEqual([
+      'started',
+      'permission-request',
+      'tool-use',
+      'text',
+      'done',
+    ]);
+    await session.close();
+  });
+
+  it('fail the turn as answered when the reply denies it', async () => {
+    const { session } = await open(provider([write]));
+    const handle = session.send({ text: 'go' });
+    const request = await nextRequest(session);
+    session.replyPermission(request.requestId, 'deny', 'not in this project');
+    expect(await handle.finished).toMatchObject({
+      type: 'error',
+      code: 'provider-failure',
+      message: 'permission denied: not in this project',
+    });
+    await session.close();
+  });
+
+  it('deny an unanswered request after the timeout and end the turn with a typed error', async () => {
+    const { session, events } = await open(provider([write, { type: 'text', text: 'never' }], 50));
+    const handle = session.send({ text: 'go' });
+    const request = await nextRequest(session);
+    expect(await handle.finished).toMatchObject({
+      type: 'error',
+      code: 'permission-timeout',
+      retryable: false,
+    });
+    expect(events.filter((event) => event.type === 'done' || event.type === 'error')).toHaveLength(
+      1,
+    );
+    expect(events.some((event) => event.type === 'text')).toBe(false);
+    expect(session.state).toBe('idle');
+    expect(() => {
+      session.replyPermission(request.requestId, 'allow-once');
+    }).toThrow(expect.objectContaining({ code: 'invalid-input' }) as Error);
+    await session.close();
+  });
+
+  it('end with the typed error even when the provider ignores the abort after the timeout', async () => {
+    const fake = new FakeProvider({
+      script: () => [
+        write,
+        ...Array.from({ length: 200 }, (): FakeStep => ({ type: 'text', text: 'x' })),
+      ],
+      ignoreAbort: true,
+      stepDelayMs: 2,
+      timeouts: { permissionMs: 30, interruptMs: 30, disposeMs: 100 },
+    });
+    const { session } = await open(fake);
+    expect(await session.send({ text: 'go' }).finished).toMatchObject({
+      code: 'permission-timeout',
+    });
+    await session.close();
+  });
+
+  it('remember allow-session for that tool only, and forget it when the session closes', async () => {
+    const fake = provider([write, write, bash]);
+    const { session, events } = await open(fake);
+    const handle = session.send({ text: 'go' });
+    const first = await nextRequest(session);
+    const second = nextRequest(session);
+    session.replyPermission(first.requestId, 'allow-session');
+    const bashRequest = await second;
+    expect(bashRequest.toolName).toBe('Bash');
+    session.replyPermission(bashRequest.requestId, 'allow-once');
+    await handle.finished;
+    expect(events.filter((event) => event.type === 'permission-request')).toHaveLength(2);
+    expect(events.filter((event) => event.type === 'tool-use')).toHaveLength(3);
+    await session.close();
+
+    const reopened = await open(fake);
+    const again = reopened.session.send({ text: 'go' });
+    const asked = await nextRequest(reopened.session);
+    expect(asked.toolName).toBe('Write');
+    await reopened.session.interrupt();
+    expect(await again.finished).toMatchObject({ type: 'done', reason: 'interrupted' });
+    await reopened.session.close();
+  });
+
+  it('deny paths outside the project without asking, even after allow-session', async () => {
+    const outside: FakeStep = {
+      type: 'permission',
+      toolName: 'Write',
+      input: { file_path: '../elsewhere/a.txt' },
+      paths: ['../elsewhere/a.txt'],
+    };
+    const { session, events } = await open(provider([write, outside]));
+    const handle = session.send({ text: 'go' });
+    session.replyPermission((await nextRequest(session)).requestId, 'allow-session');
+    expect(await handle.finished).toMatchObject({
+      type: 'error',
+      message: expect.stringContaining('outside the project folder') as string,
+    });
+    expect(events.filter((event) => event.type === 'permission-request')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('deny a pending request when the turn is interrupted', async () => {
+    const { session } = await open(provider([write]));
+    const handle = session.send({ text: 'go' });
+    const request = await nextRequest(session);
+    await session.interrupt();
+    expect(await handle.finished).toMatchObject({ type: 'done', reason: 'interrupted' });
+    expect(() => {
+      session.replyPermission(request.requestId, 'allow-once');
+    }).toThrow(expect.objectContaining({ code: 'invalid-input' }) as Error);
+    await session.close();
+  });
+
+  it('deny a pending request when the session closes, and refuse replies afterwards', async () => {
+    const { session } = await open(provider([write]));
+    const handle = session.send({ text: 'go' });
+    const request = await nextRequest(session);
+    await session.close();
+    expect(await handle.finished).toMatchObject({ type: 'done', reason: 'interrupted' });
+    expect(() => {
+      session.replyPermission(request.requestId, 'allow-once');
+    }).toThrow(expect.objectContaining({ code: 'session-closed' }) as Error);
+  });
+
+  it('refuse a reply to a request that does not exist', async () => {
+    const { session } = await open(provider([]));
+    expect(() => {
+      session.replyPermission('perm-404', 'deny');
+    }).toThrow(expect.objectContaining({ code: 'invalid-input' }) as Error);
+    await session.close();
+  });
+});
+
+describe('isInsideFolder', () => {
+  it.each([
+    ['a.txt', true],
+    ['sub/dir/a.txt', true],
+    ['.', true],
+    ['..config/a.txt', true],
+    [join(PROJECT, 'a.txt'), true],
+    ['../a.txt', false],
+    ['sub/../../a.txt', false],
+    [join(process.cwd(), 'project-other', 'a.txt'), false],
+    ['/etc/passwd', false],
+  ])('%s inside the project: %s', (path, inside) => {
+    expect(isInsideFolder(PROJECT, path)).toBe(inside);
+  });
+});
+
+describe('summarizeInput', () => {
+  it('renders JSON and caps it at 500 characters', () => {
+    expect(summarizeInput({ command: 'ls' })).toBe('{"command":"ls"}');
+    const long = summarizeInput({ content: 'x'.repeat(2_000) });
+    expect(long).toHaveLength(500);
+    expect(long.endsWith('...')).toBe(true);
+  });
+
+  it('survives inputs JSON cannot render', () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(summarizeInput(cyclic)).toBe('[object Object]');
+    expect(summarizeInput(undefined)).toBe('undefined');
+  });
+});

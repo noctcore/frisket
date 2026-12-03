@@ -1,7 +1,7 @@
 import type { ModelDescriptor, ProviderCapabilities, ProviderDetection } from '@frisket/contracts';
 
 import { AgentProvider } from '../agent-provider.ts';
-import { type ProviderError } from '../errors.ts';
+import { ProviderError } from '../errors.ts';
 import {
   ProviderSession,
   type SessionInit,
@@ -13,8 +13,20 @@ import {
   type TurnOutcome,
 } from '../provider-session.ts';
 
-/** One scripted step: an event to emit, or an error to throw at that point. */
-export type FakeStep = TurnEventDraft | { readonly type: 'fail'; readonly error: ProviderError };
+/**
+ * Asks permission for a tool call. Allowed: the step emits a `tool-use` event and the turn goes
+ * on. Denied: the turn fails with a `provider-failure` carrying the reason.
+ */
+export interface FakePermissionStep {
+  readonly type: 'permission';
+  readonly toolName: string;
+  readonly input: unknown;
+  readonly paths?: readonly string[];
+}
+
+/** One scripted step: an event to emit, an error to throw, or a permission to ask. */
+export type FakeStep =
+  TurnEventDraft | { readonly type: 'fail'; readonly error: ProviderError } | FakePermissionStep;
 
 export type FakeScript = (input: TurnInput) => readonly FakeStep[];
 
@@ -108,10 +120,33 @@ class FakeSession extends ProviderSession {
       await wait(this.stepDelayMs, signal);
       if (this.terminated.has(context.turnId)) throw new Error('turn was force-stopped');
       if (step.type === 'fail') throw step.error;
+      if (step.type === 'permission') {
+        await this.askPermission(step, context);
+        continue;
+      }
       if (step.type === 'text') textParts.push(step.text);
       context.emit(step);
     }
     return { reason: 'completed', result: textParts.join('') };
+  }
+
+  private async askPermission(step: FakePermissionStep, context: TurnContext): Promise<void> {
+    const answer = await context.requestPermission({
+      toolName: step.toolName,
+      input: step.input,
+      ...(step.paths === undefined ? {} : { paths: step.paths }),
+    });
+    if (!answer.allow) {
+      throw new ProviderError('provider-failure', `permission denied: ${answer.reason}`, {
+        providerId: this.providerId,
+      });
+    }
+    context.emit({
+      type: 'tool-use',
+      toolUseId: `fake-${step.toolName}-${String(context.turnId)}`,
+      toolName: step.toolName,
+      input: step.input,
+    });
   }
 
   protected override terminateTurn(turnId: number): void {
@@ -151,6 +186,7 @@ export class FakeProvider extends AgentProvider {
       fileEdits: true,
       costReporting: true,
       images: false,
+      permissions: true,
     };
   }
 
