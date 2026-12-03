@@ -6,13 +6,14 @@ import {
   type TurnOutcome,
 } from '../provider-session.ts';
 import { buildSubprocessEnv } from '../process/subprocess-env.ts';
+import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
 import type { Options, query as sdkQuery } from './sdk.ts';
 
 export type QueryFn = typeof sdkQuery;
 
 export type ClaudeSessionInit = SessionInit & {
-  readonly executablePath: string;
+  readonly launch: Launch;
   readonly query: QueryFn;
   readonly env: NodeJS.ProcessEnv;
 };
@@ -23,14 +24,14 @@ export type ClaudeSessionInit = SessionInit & {
  * loaded (`settingSources: []`), so the user's global Claude setup does not leak into designs.
  */
 export class ClaudeSession extends ProviderSession {
-  private readonly executablePath: string;
+  private readonly launch: Launch;
   private readonly queryFn: QueryFn;
   private readonly env: NodeJS.ProcessEnv;
   private sdkSessionId: string | null = null;
 
   constructor(init: ClaudeSessionInit) {
     super(init);
-    this.executablePath = init.executablePath;
+    this.launch = init.launch;
     this.queryFn = init.query;
     this.env = init.env;
   }
@@ -61,7 +62,8 @@ export class ClaudeSession extends ProviderSession {
     return {
       cwd,
       abortController,
-      pathToClaudeCodeExecutable: this.executablePath,
+      pathToClaudeCodeExecutable: this.launch.path,
+      ...(this.launch.runtime === null ? {} : { executable: this.launch.runtime }),
       env: buildSubprocessEnv(this.env),
       includePartialMessages: true,
       settingSources: [],
