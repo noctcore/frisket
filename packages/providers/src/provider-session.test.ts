@@ -13,8 +13,16 @@ import { FakeProvider } from './testing/fake-provider.ts';
 
 /** A provider that ignores the abort signal and never finishes disposing. */
 class StuckSession extends ProviderSession {
+  readonly terminated: number[] = [];
+  failTerminate = false;
+
   protected override runTurn(): Promise<TurnOutcome> {
     return new Promise(() => undefined);
+  }
+
+  protected override terminateTurn(turnId: number): void {
+    this.terminated.push(turnId);
+    if (this.failTerminate) throw new Error('kill failed');
   }
 
   protected override dispose(): Promise<void> {
@@ -99,15 +107,31 @@ describe('ProviderSession', () => {
     });
   });
 
-  it('ends a turn as interrupted when the provider ignores the abort past the timeout', async () => {
+  it('force-stops a turn that ignores the abort past the timeout with a typed error', async () => {
     const session = new StuckSession(stuckInit);
     const events: SessionEvent[] = [];
     session.onEvent((event) => events.push(event));
     const turn = session.send({ text: 'go' });
     await session.interrupt();
-    await expect(turn.finished).resolves.toMatchObject({ type: 'done', reason: 'interrupted' });
+    await expect(turn.finished).resolves.toMatchObject({
+      type: 'error',
+      code: 'interrupt-timeout',
+      retryable: false,
+    });
+    expect(session.terminated).toEqual([1]);
     expect(session.state).toBe('idle');
-    expect(events.map((event) => event.type)).toEqual(['started', 'done']);
+    expect(events.map((event) => event.type)).toEqual(['started', 'error']);
+  });
+
+  it('still ends the turn when the forced stop throws', async () => {
+    const session = new StuckSession({ ...stuckInit, id: 'stuck-throws' });
+    session.failTerminate = true;
+    const turn = session.send({ text: 'go' });
+    await session.interrupt();
+    await expect(turn.finished).resolves.toMatchObject({ code: 'interrupt-timeout' });
+    expect(session.state).toBe('idle');
+    expect(session.send({ text: 'again' }).turnId).toBe(2);
+    await session.close();
   });
 
   it('closes even when the provider never finishes disposing', async () => {
@@ -119,7 +143,7 @@ describe('ProviderSession', () => {
     })();
     await session.close();
     await ended;
-    expect(seen).toEqual(['done']);
+    expect(seen).toEqual(['error']);
     expect(session.state).toBe('closed');
   });
 
