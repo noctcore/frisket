@@ -26,6 +26,7 @@ import {
 import {
   AuthStateSchema,
   ModelDescriptorSchema,
+  PathOverrideIssueSchema,
   ProviderCapabilitiesSchema,
   ProviderDetectionSchema,
   ProviderErrorCodeSchema,
@@ -45,6 +46,7 @@ import {
 export const RUST_EXPORTS: readonly (readonly [string, z.ZodType])[] = [
   ['AuthState', AuthStateSchema],
   ['ProviderErrorCode', ProviderErrorCodeSchema],
+  ['PathOverrideIssue', PathOverrideIssueSchema],
   ['ProviderDetection', ProviderDetectionSchema],
   ['ProviderCapabilities', ProviderCapabilitiesSchema],
   ['ModelDescriptor', ModelDescriptorSchema],

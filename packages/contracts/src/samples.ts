@@ -14,6 +14,13 @@ export const WIRE_SAMPLES: {
     {
       v: 1,
       kind: 'request',
+      id: 'r1b',
+      method: 'providers.detect',
+      params: { providerId: 'claude', candidatePath: '/opt/claude/bin/claude' },
+    },
+    {
+      v: 1,
+      kind: 'request',
       id: 'r2',
       method: 'session.start',
       params: { providerId: 'claude', cwd: '/tmp/project' },
@@ -47,6 +54,7 @@ export const WIRE_SAMPLES: {
             auth: 'logged-in',
             authMethod: 'claude.ai',
             problems: [],
+            pathOverrideIssue: 'not-executable',
           },
         ],
       },

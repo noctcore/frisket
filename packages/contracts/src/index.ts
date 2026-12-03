@@ -63,6 +63,8 @@ export {
   AuthStateSchema,
   type ModelDescriptor,
   ModelDescriptorSchema,
+  type PathOverrideIssue,
+  PathOverrideIssueSchema,
   type ProviderCapabilities,
   ProviderCapabilitiesSchema,
   type ProviderDetection,

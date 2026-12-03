@@ -21,7 +21,15 @@ const EmptySchema = z.object({});
 export const ProvidersListParamsSchema = EmptySchema;
 export const ProvidersListResultSchema = z.object({ providers: z.array(ProviderSummarySchema) });
 
-export const ProvidersDetectParamsSchema = z.object({ providerId: ProviderIdSchema.optional() });
+/**
+ * `candidatePath` tests an executable without saving it: the provider validates it the same way
+ * as a saved override and detects with it, and nothing is remembered. It needs `providerId`.
+ * Not shape-checked here, so a relative path comes back as a typed `pathOverrideIssue`.
+ */
+export const ProvidersDetectParamsSchema = z.object({
+  providerId: ProviderIdSchema.optional(),
+  candidatePath: z.string().min(1).optional(),
+});
 export const ProvidersDetectResultSchema = z.object({
   providers: z.array(ProviderDetectionSchema),
 });
