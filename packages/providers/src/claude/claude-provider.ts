@@ -19,16 +19,30 @@ export interface ClaudeProviderDeps {
   readonly env?: NodeJS.ProcessEnv;
   /** Turns the located CLI into what the SDK can spawn (resolves Windows npm shims). */
   readonly resolveLaunch?: (executable: string) => Launch | null;
+  /**
+   * The API key opt-in from the app settings, read each time a CLI process starts so a change
+   * applies without a restart. `FRISKET_ALLOW_API_KEY` wins when it is set. Off when omitted.
+   */
+  readonly allowApiKey?: () => boolean;
 }
 
 /** Env override for the CLI path, for machines where `claude` lives somewhere unusual. */
 export const CLAUDE_PATH_ENV = 'FRISKET_CLAUDE_PATH';
 
 /**
- * Opt-in (set to `1`) to forward `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` to the CLI. Off by
- * default, so a key in the shell never overrides the subscription login and bills the API.
+ * Forwarding `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` to the CLI is off by default, so a key
+ * in the shell never overrides the subscription login and bills the API. The `allowApiKey`
+ * setting turns it on; this variable, when set to anything, overrides the setting: `1` allows,
+ * any other value refuses.
  */
 export const ALLOW_API_KEY_ENV = 'FRISKET_ALLOW_API_KEY';
+
+/** Whether to forward API credentials: the env variable when set, else the setting. */
+export function apiKeyAllowed(env: NodeJS.ProcessEnv, setting: boolean): boolean {
+  const value = env[ALLOW_API_KEY_ENV];
+  if (value !== undefined && value.length > 0) return value === '1';
+  return setting;
+}
 
 const MODELS: readonly ModelDescriptor[] = [
   { id: 'sonnet', displayName: 'Sonnet', description: 'Balanced default', isDefault: true },
@@ -48,6 +62,7 @@ export class ClaudeProvider extends AgentProvider {
   private readonly queryFn: QueryFn;
   private readonly env: NodeJS.ProcessEnv;
   private readonly resolveLaunch: (executable: string) => Launch | null;
+  private readonly allowApiKey: () => boolean;
   private executablePath: string | null = null;
 
   constructor(deps: ClaudeProviderDeps = {}) {
@@ -57,6 +72,7 @@ export class ClaudeProvider extends AgentProvider {
     this.queryFn = deps.query ?? query;
     this.locate = deps.locate ?? (() => this.locateDefault());
     this.resolveLaunch = deps.resolveLaunch ?? ((executable) => resolveLaunch(executable));
+    this.allowApiKey = deps.allowApiKey ?? (() => false);
   }
 
   override async detect(options: DetectOptions = {}): Promise<ProviderDetection> {
@@ -112,7 +128,7 @@ export class ClaudeProvider extends AgentProvider {
 
   private subprocessEnv(): Record<string, string> {
     return buildSubprocessEnv(this.env, {
-      allowApiCredentials: this.env[ALLOW_API_KEY_ENV] === '1',
+      allowApiCredentials: apiKeyAllowed(this.env, this.allowApiKey()),
     });
   }
 
