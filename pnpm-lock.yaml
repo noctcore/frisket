@@ -208,6 +208,15 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.4.0(@types/node@22.20.5)(jiti@2.7.0)(yaml@2.9.1))
 
+  packages/templates:
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.4.0(@types/node@22.20.5)(jiti@2.7.0)(yaml@2.9.1))
+
   packages/tokens:
     devDependencies:
       '@types/node':
