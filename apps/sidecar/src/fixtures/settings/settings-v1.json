@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "projectsFolder": "/Users/me/Frisket",
+  "defaultProviderId": "claude",
+  "defaultModel": "opus",
+  "permissionMode": "always-ask",
+  "allowApiKey": true,
+  "theme": "dark",
+  "claudePath": null
+}

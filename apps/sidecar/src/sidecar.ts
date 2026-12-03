@@ -9,7 +9,7 @@ import {
 import { isProviderError, type ProviderRegistry, type ProviderSession } from '@frisket/providers';
 import { ZodError } from 'zod';
 
-import { createHandlers, dispatch } from './handlers.ts';
+import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
 import { SIDECAR_VERSION } from './version.ts';
 
 export interface SidecarIo {
@@ -49,18 +49,25 @@ function wireErrorOf(error: unknown): WireError {
  * It reads request envelopes, answers each with a response or error envelope carrying the same
  * id, and forwards every session event as an event envelope.
  */
-export function createSidecar(registry: ProviderRegistry, io: SidecarIo): Sidecar {
+export function createSidecar(
+  registry: ProviderRegistry,
+  io: SidecarIo,
+  settings: SettingsHost,
+): Sidecar {
   const send = (message: SidecarOutbound): void => {
     io.write(encodeLine(message));
   };
   const sessions = new Map<string, ProviderSession>();
-  const handlers = createHandlers({
-    registry,
-    sessions,
-    onSessionEvent: (event: SessionEvent) => {
-      send({ v: PROTOCOL_VERSION, kind: 'event', event: { type: 'session.event', event } });
+  const handlers = createHandlers(
+    {
+      registry,
+      sessions,
+      onSessionEvent: (event: SessionEvent) => {
+        send({ v: PROTOCOL_VERSION, kind: 'event', event: { type: 'session.event', event } });
+      },
     },
-  });
+    settings,
+  );
 
   const fail = (id: string | null, error: WireError): void => {
     send({ v: PROTOCOL_VERSION, kind: 'error', id, error });

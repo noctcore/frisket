@@ -1,0 +1,226 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { DEFAULT_SETTINGS, type Settings, SettingsSchema } from '@frisket/contracts';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import type { SettingsMigrations } from './migrations.ts';
+import {
+  SETTINGS_FILE,
+  SETTINGS_FORMAT,
+  type SettingsFormat,
+  SettingsStore,
+} from './settings-store.ts';
+
+const FIXTURE_V1 = fileURLToPath(new URL('../fixtures/settings/settings-v1.json', import.meta.url));
+const CLOCK = new Date('2026-12-03T09:15:30.123Z');
+
+let dir: string;
+let path: string;
+let logs: string[];
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'frisket-settings-'));
+  path = join(dir, SETTINGS_FILE);
+  logs = [];
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function store<S extends { readonly version: number } = Settings>(
+  format: SettingsFormat<S> = SETTINGS_FORMAT as unknown as SettingsFormat<S>,
+): SettingsStore<S> {
+  return new SettingsStore<S>({
+    path,
+    format,
+    log: (message) => logs.push(message),
+    now: () => CLOCK,
+  });
+}
+
+async function loaded(): Promise<SettingsStore> {
+  const settings = store();
+  await settings.load();
+  return settings;
+}
+
+const files = async (): Promise<string[]> => (await readdir(dir)).sort();
+const readJson = async (file: string): Promise<unknown> =>
+  JSON.parse(await readFile(join(dir, file), 'utf8'));
+
+describe('a fresh install', () => {
+  it('starts on the defaults and writes nothing until a change', async () => {
+    const settings = await loaded();
+    expect(settings.current()).toEqual(DEFAULT_SETTINGS);
+    expect(settings.recovery()).toBeNull();
+    expect(await files()).toEqual([]);
+  });
+});
+
+describe('update', () => {
+  it('survives a restart', async () => {
+    const first = await loaded();
+    const updated = await first.update({ theme: 'dark', projectsFolder: '/Users/me/Frisket' });
+    expect(updated).toMatchObject({ theme: 'dark', projectsFolder: '/Users/me/Frisket' });
+
+    const second = await loaded();
+    expect(second.current()).toEqual(updated);
+    expect(SettingsSchema.parse(await readJson(SETTINGS_FILE))).toEqual(updated);
+  });
+
+  it('changes only the fields in the patch and clears with null', async () => {
+    const settings = await loaded();
+    await settings.update({ claudePath: '/opt/claude', defaultModel: 'opus' });
+    const next = await settings.update({ claudePath: null, theme: undefined });
+    expect(next).toEqual({ ...DEFAULT_SETTINGS, defaultModel: 'opus', claudePath: null });
+  });
+
+  it('applies concurrent updates one after another without losing either', async () => {
+    const settings = await loaded();
+    await Promise.all([
+      settings.update({ theme: 'light' }),
+      settings.update({ allowApiKey: true }),
+      settings.update({ defaultModel: 'haiku' }),
+    ]);
+    expect(await readJson(SETTINGS_FILE)).toMatchObject({
+      theme: 'light',
+      allowApiKey: true,
+      defaultModel: 'haiku',
+    });
+  });
+
+  it('refuses an invalid value and leaves the file and the settings as they were', async () => {
+    const settings = await loaded();
+    await settings.update({ theme: 'dark' });
+    const before = await readFile(path, 'utf8');
+    await expect(settings.update({ projectsFolder: 'relative/path' })).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe(before);
+    expect(settings.current().projectsFolder).toBeNull();
+    // A failed update does not block the ones after it.
+    await expect(settings.update({ theme: 'light' })).resolves.toMatchObject({ theme: 'light' });
+  });
+
+  it('leaves no temp file behind', async () => {
+    const settings = await loaded();
+    await settings.update({ theme: 'dark' });
+    await settings.update({ theme: 'light' });
+    expect(await files()).toEqual([SETTINGS_FILE]);
+  });
+});
+
+describe('an unusable settings file', () => {
+  const backup = (reason: string): string =>
+    `${SETTINGS_FILE}.${reason}-2026-12-03T09-15-30-123Z.bak`;
+
+  it.each([
+    ['not JSON', '{ "version": 1, "theme": ', 'not-json'],
+    ['not an object', '[1, 2]', 'invalid'],
+    ['without a version', '{ "theme": "dark" }', 'invalid'],
+    ['with a bad value', JSON.stringify({ ...DEFAULT_SETTINGS, theme: 'sepia' }), 'invalid'],
+    ['from a newer build', JSON.stringify({ ...DEFAULT_SETTINGS, version: 99 }), 'newer-version'],
+  ])(
+    '%s falls back to the defaults and is backed up byte for byte',
+    async (_label, text, reason) => {
+      await writeFile(path, text);
+      const settings = await loaded();
+
+      expect(settings.current()).toEqual(DEFAULT_SETTINGS);
+      expect(settings.recovery()).toMatchObject({ reason, backupPath: join(dir, backup(reason)) });
+      expect(await files()).toEqual([backup(reason)]);
+      expect(await readFile(join(dir, backup(reason)), 'utf8')).toBe(text);
+
+      // The next change writes a good file next to the backup.
+      await settings.update({ theme: 'dark' });
+      expect(await files()).toEqual([backup(reason), SETTINGS_FILE].sort());
+    },
+  );
+
+  it('that cannot be read at all (a folder in its place) also falls back', async () => {
+    await mkdir(path);
+    const settings = await loaded();
+    expect(settings.current()).toEqual(DEFAULT_SETTINGS);
+    expect(settings.recovery()?.reason).toBe('unreadable');
+    expect(await files()).toEqual([backup('unreadable')]);
+  });
+});
+
+describe('the shipped format', () => {
+  it('loads the version 1 fixture unchanged and without a backup', async () => {
+    await writeFile(path, await readFile(FIXTURE_V1));
+    const settings = await loaded();
+    expect(settings.current()).toEqual(SettingsSchema.parse(await readJson(SETTINGS_FILE)));
+    expect(settings.current()).toMatchObject({ theme: 'dark', permissionMode: 'always-ask' });
+    expect(settings.recovery()).toBeNull();
+    expect(await files()).toEqual([SETTINGS_FILE]);
+  });
+});
+
+describe('a version bump', () => {
+  // A stand-in for the next format: version 2 renames `theme` to `appearance`.
+  const V2Schema = SettingsSchema.omit({ version: true, theme: true }).extend({
+    version: z.literal(2),
+    appearance: SettingsSchema.shape.theme,
+  });
+  type V2 = z.infer<typeof V2Schema>;
+  const { theme, ...rest } = DEFAULT_SETTINGS;
+  const v2Defaults: V2 = { ...rest, version: 2, appearance: theme };
+
+  const format = (migrations: SettingsMigrations): SettingsFormat<V2> => ({
+    version: 2,
+    schema: V2Schema,
+    defaults: v2Defaults,
+    migrations,
+  });
+
+  const renameTheme: SettingsMigrations = {
+    1: (raw) => {
+      const { theme: old, ...others } = raw;
+      return { ...others, version: 2, appearance: old };
+    },
+  };
+
+  it('migrates the version 1 fixture, writes version 2 and keeps the old file', async () => {
+    const original = await readFile(FIXTURE_V1, 'utf8');
+    await writeFile(path, original);
+    const settings = store(format(renameTheme));
+    await settings.load();
+
+    expect(settings.current()).toMatchObject({
+      version: 2,
+      appearance: 'dark',
+      allowApiKey: true,
+      projectsFolder: '/Users/me/Frisket',
+    });
+    expect(settings.current()).not.toHaveProperty('theme');
+    expect(settings.recovery()).toBeNull();
+    expect(await readJson(SETTINGS_FILE)).toEqual(settings.current());
+    expect(await readFile(join(dir, `${SETTINGS_FILE}.v1.bak`), 'utf8')).toBe(original);
+  });
+
+  it('falls back to the defaults when a step throws', async () => {
+    await writeFile(path, await readFile(FIXTURE_V1));
+    const settings = store(
+      format({
+        1: () => {
+          throw new Error('boom');
+        },
+      }),
+    );
+    await settings.load();
+    expect(settings.current()).toEqual(v2Defaults);
+    expect(settings.recovery()).toMatchObject({ reason: 'migration-failed' });
+    expect(settings.recovery()?.message).toMatch(/boom/);
+  });
+
+  it('falls back when no step exists for the file version', async () => {
+    await writeFile(path, await readFile(FIXTURE_V1));
+    const settings = store(format({}));
+    await settings.load();
+    expect(settings.recovery()).toMatchObject({ reason: 'migration-failed' });
+  });
+});

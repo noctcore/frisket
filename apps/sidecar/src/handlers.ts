@@ -1,4 +1,12 @@
-import { type MethodName, type MethodResult, METHODS, type SessionEvent } from '@frisket/contracts';
+import {
+  type MethodName,
+  type MethodResult,
+  METHODS,
+  type SessionEvent,
+  type Settings,
+  type SettingsPatch,
+  type SettingsRecovery,
+} from '@frisket/contracts';
 import { type ProviderRegistry, type ProviderSession, ProviderError } from '@frisket/providers';
 import type { z } from 'zod';
 
@@ -20,8 +28,15 @@ function sessionOf(host: SessionHost, sessionId: string): ProviderSession {
   return session;
 }
 
+/** The settings the handlers read and update; the sidecar's `SettingsStore` in production. */
+export interface SettingsHost {
+  current(): Settings;
+  recovery(): SettingsRecovery | null;
+  update(patch: SettingsPatch): Promise<Settings>;
+}
+
 /** One handler per method in the contract. The mapped type fails to compile if one is missing. */
-export function createHandlers(host: SessionHost): Handlers {
+export function createHandlers(host: SessionHost, settings: SettingsHost): Handlers {
   return {
     'providers.list': () => Promise.resolve({ providers: host.registry.summaries() }),
 
@@ -61,6 +76,11 @@ export function createHandlers(host: SessionHost): Handlers {
       await session.close();
       return {};
     },
+
+    'settings.get': () =>
+      Promise.resolve({ settings: settings.current(), recovery: settings.recovery() }),
+
+    'settings.update': async (patch) => ({ settings: await settings.update(patch) }),
   };
 }
 
