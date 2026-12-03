@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import { Dialog } from './Dialog.tsx';
+
+interface SceneOptions {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly autofocus?: boolean;
+}
+
+function scene({ open, onClose, autofocus = false }: SceneOptions) {
+  return (
+    <>
+      <button type="button">Discard proposal</button>
+      <button type="button">Elsewhere</button>
+      <Dialog
+        open={open}
+        onClose={onClose}
+        title="Discard this proposal?"
+        description="The diff goes away."
+        footer={
+          <>
+            <button type="button">Keep it</button>
+            <button type="button" data-autofocus={autofocus ? '' : undefined}>
+              Discard
+            </button>
+          </>
+        }
+      />
+    </>
+  );
+}
+
+function setup(autofocus = false) {
+  const onClose = vi.fn();
+  const user = userEvent.setup();
+  const view = render(scene({ open: false, onClose, autofocus }));
+  const trigger = screen.getByRole('button', { name: 'Discard proposal' });
+  trigger.focus();
+  view.rerender(scene({ open: true, onClose, autofocus }));
+  return { onClose, user, trigger, view };
+}
+
+describe('Dialog', () => {
+  it('renders nothing while closed', () => {
+    render(scene({ open: false, onClose: vi.fn() }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('is named by its title and described by its description', () => {
+    setup();
+    const dialog = screen.getByRole('dialog', { name: 'Discard this proposal?' });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    const description = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
+    expect(description?.textContent).toBe('The diff goes away.');
+  });
+
+  it('moves focus in on open: the first focusable element, or the data-autofocus one', () => {
+    setup();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+  });
+
+  it('honours data-autofocus', () => {
+    setup(true);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Discard' }));
+  });
+
+  it('traps Tab: from the last element it wraps to the first, and Shift+Tab wraps back', async () => {
+    const { user } = setup(true);
+    const close = screen.getByRole('button', { name: 'Close' });
+    const last = screen.getByRole('button', { name: 'Discard' });
+    await user.tab();
+    expect(document.activeElement).toBe(close);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(last);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep it' }));
+  });
+
+  it('never lets Tab reach the page behind it', async () => {
+    const { user } = setup();
+    const dialog = screen.getByRole('dialog');
+    for (let step = 0; step < 6; step += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+  });
+
+  it('asks to close on Escape and from the close button', async () => {
+    const { user, onClose } = setup();
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives focus back to the element that opened it when it closes', () => {
+    const { onClose, trigger, view } = setup();
+    expect(document.activeElement).not.toBe(trigger);
+    view.rerender(scene({ open: false, onClose }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+});

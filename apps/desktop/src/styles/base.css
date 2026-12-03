@@ -1,0 +1,40 @@
+@layer base {
+  html,
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+    line-height: var(--leading);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Muted and mono text never drops below the 13 px floor. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-size: max(var(--text-mono), 0.92em);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0ms !important;
+      animation-duration: 0ms !important;
+      animation-iteration-count: 1 !important;
+    }
+  }
+}
+
+@layer utilities {
+  /* The shared mono class: Geist Mono at the 13 px floor, tabular figures. */
+  .mono {
+    font-family: var(--font-mono);
+    font-size: var(--text-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
+}
