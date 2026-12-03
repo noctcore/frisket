@@ -14,6 +14,9 @@ pub struct Launched {
     pub stdout: Box<dyn AsyncRead + Send + Unpin>,
     pub stderr: Option<Box<dyn AsyncRead + Send + Unpin>>,
     pub child: Option<Child>,
+    /// Kept alive for as long as the sidecar runs. On Windows it is the job object that kills the
+    /// sidecar's whole process tree when dropped; the supervisor drops it after reaping the child.
+    pub guard: Option<Box<dyn Send>>,
 }
 
 /// Starts one sidecar instance. The supervisor calls it again after a crash.
@@ -87,29 +90,56 @@ impl ProcessLauncher {
 
 impl Launcher for ProcessLauncher {
     fn launch(&self) -> std::io::Result<Launched> {
-        let mut command = self.command()?;
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        {
-            // CREATE_NO_WINDOW: no console window flashes up for the sidecar.
-            command.creation_flags(0x0800_0000);
-        }
-        let mut child = command.spawn()?;
-        let missing = || std::io::Error::other("sidecar pipe unavailable");
-        let stdin = child.stdin.take().ok_or_else(missing)?;
-        let stdout = child.stdout.take().ok_or_else(missing)?;
-        let stderr = child.stderr.take().ok_or_else(missing)?;
-        Ok(Launched {
-            stdin: Box::new(stdin),
-            stdout: Box::new(stdout),
-            stderr: Some(Box::new(stderr)),
-            child: Some(child),
-        })
+        spawn_command(self.command()?)
     }
+}
+
+/// Spawn `command` with piped stdio. On Windows the child joins a new kill-on-close job object
+/// right after spawn, so no grandchild outlives it.
+fn spawn_command(mut command: Command) -> std::io::Result<Launched> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: no console window flashes up for the sidecar.
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn()?;
+    let guard = tie_to_job(&child);
+    let missing = || std::io::Error::other("sidecar pipe unavailable");
+    let stdin = child.stdin.take().ok_or_else(missing)?;
+    let stdout = child.stdout.take().ok_or_else(missing)?;
+    let stderr = child.stderr.take().ok_or_else(missing)?;
+    Ok(Launched {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        stderr: Some(Box::new(stderr)),
+        child: Some(child),
+        guard,
+    })
+}
+
+/// Windows: put the freshly spawned child into a job object and return the owning guard. A failure
+/// is logged and the sidecar still runs, only without the grandchild cleanup.
+#[cfg(windows)]
+fn tie_to_job(child: &Child) -> Option<Box<dyn Send>> {
+    let handle = child.raw_handle()?;
+    let tied = super::job::JobObject::new().and_then(|job| job.assign(handle).map(|()| job));
+    match tied {
+        Ok(job) => Some(Box::new(job)),
+        Err(error) => {
+            tracing::warn!(target: "sidecar", %error, "could not tie the sidecar to a job object");
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn tie_to_job(_child: &Child) -> Option<Box<dyn Send>> {
+    None
 }
 
 fn sidecar_file_name() -> String {
@@ -172,5 +202,96 @@ mod tests {
             .expect("launch must fail");
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
         assert!(error.to_string().contains("bundled sidecar"));
+    }
+}
+
+/// Windows only: the real job object, against a child that starts a grandchild.
+#[cfg(all(test, windows))]
+mod job_tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::sidecar::{RestartPolicy, Supervisor};
+
+    /// Launches PowerShell, which starts a long-running grandchild, writes its pid to `pid_file`
+    /// and then waits too. It never answers the sidecar protocol.
+    struct TreeLauncher {
+        pid_file: PathBuf,
+    }
+
+    impl Launcher for TreeLauncher {
+        fn launch(&self) -> std::io::Result<Launched> {
+            let script = format!(
+                "$g = Start-Process -PassThru -WindowStyle Hidden ping -ArgumentList '-n','120','127.0.0.1'; \
+                 Set-Content -Path '{}' -Value $g.Id; \
+                 Start-Sleep -Seconds 120",
+                self.pid_file.display()
+            );
+            let mut command = Command::new("powershell");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+            spawn_command(command)
+        }
+    }
+
+    fn pid_is_running(pid: u32) -> bool {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .expect("tasklist runs");
+        String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    }
+
+    async fn read_pid(file: &Path) -> u32 {
+        for _ in 0..200 {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the grandchild never reported its pid");
+    }
+
+    async fn gone(pid: u32) -> bool {
+        for _ in 0..100 {
+            if !pid_is_running(pid) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn shutdown_kills_the_sidecar_and_its_grandchild() {
+        let dir = std::env::temp_dir().join(format!("frisket-job-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("grandchild.pid");
+        let supervisor = Supervisor::new(
+            TreeLauncher {
+                pid_file: pid_file.clone(),
+            },
+            Arc::new(|_| {}),
+            RestartPolicy::default(),
+        );
+        let running = tokio::spawn(supervisor.clone().run());
+
+        let grandchild = read_pid(&pid_file).await;
+        assert!(pid_is_running(grandchild), "the grandchild starts alive");
+
+        supervisor.shutdown(Duration::from_millis(500)).await;
+        tokio::time::timeout(Duration::from_secs(10), running)
+            .await
+            .expect("the supervisor stops after shutdown")
+            .expect("the supervisor task does not panic");
+
+        assert!(
+            gone(grandchild).await,
+            "the grandchild must die with the sidecar"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
