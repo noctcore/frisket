@@ -220,15 +220,19 @@ search PATH).
   counts as the wrong shape rather than being dropped on the next write. A leading byte order
   mark is stripped before parsing. Reads and renames retry the transient Windows lock errors;
   when the bad file still cannot be moved aside, it stays untouched and `settings.update` is
-  refused (`SettingsFileBlockedError`) until a later attempt moves it, so it is never
-  overwritten without a backup.
+  refused until a later attempt moves it, so it is never overwritten without a backup. If the
+  person moves or deletes the file instead, the next update goes through. A refused update
+  reaches the UI as a `settings-error` wire error with `settingsCode: settings-file-blocked`;
+  wire messages never carry absolute paths (file system errors go to the UI as their errno, the
+  log keeps the details).
 - **Versioned migrations.** `SETTINGS_VERSION` bumps when an older file cannot be read into the
   new shape. Each bump adds one step to `SETTINGS_MIGRATIONS` in
   `apps/sidecar/src/settings/migrations.ts` (raw JSON in, next version out), a fixture of the old
   file under `apps/sidecar/src/fixtures/settings/` and a test that loads it. A migrated file is
   written back and the old one kept as `settings.json.v<n>-<time>.bak` (never overwriting an
-  earlier backup); when that copy fails, the new version is not written and the migration runs
-  again on the next start. A step that throws or returns something other than an object falls
+  earlier backup, the copy retried on Windows lock errors); when that copy fails, the new version
+  is not written and updates are refused, exactly like an unusable file that could not be moved
+  aside, until a retried copy succeeds. A step that throws or returns something other than an object falls
   back to the defaults like any other unusable file.
 - **The UI** reads settings through `useSettings(client)`, backed by one `SettingsStore` per
   client, so a save in one component shows in every other at once.
