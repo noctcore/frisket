@@ -1,0 +1,36 @@
+name: Feature request
+description: A new capability, or a step in the design flow that should be easier.
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you were trying to design or do, and where Frisket got in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The proposal
+      description: What you would like Frisket to do. A sketch or a described flow is enough.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: What you do today instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where in the flow
+      options:
+        - References and direction (palette, fonts)
+        - Skills
+        - Blocks and page flow
+        - Workspace (chat, preview, click to command)
+        - Standards gate
+        - Export (Figma or code)
+        - Settings and onboarding
+        - Other

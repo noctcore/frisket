@@ -1,0 +1,39 @@
+name: Provider request
+description: Ask for another agent backend to run behind Frisket.
+labels: ['enhancement', 'area: providers']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A provider is an agent Frisket can drive through the `AgentProvider` abstraction. [docs/adding-a-provider.md](https://github.com/noctcore/frisket/blob/main/docs/adding-a-provider.md) describes what one has to implement and the conformance suite it must pass.
+  - type: input
+    id: agent
+    attributes:
+      label: Agent or CLI
+      description: The tool and its homepage, for example a coding agent CLI you are signed in to.
+    validations:
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: How Frisket would reach it
+      options:
+        - A CLI the user is already signed in to
+        - An SDK in a local process
+        - A local model server
+        - A hosted API with a key
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: What it can do
+      description: Streaming output, tool use with permission prompts, resuming a session, reading images. Link its docs.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why this one
+      description: What it adds over the Claude provider for design work.

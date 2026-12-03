@@ -1,0 +1,71 @@
+name: Bug report
+description: Frisket crashed, froze, showed the wrong thing or did something you did not ask for.
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If the bug lets someone run code on your machine, read files outside a project or leak your Claude login, **do not file it here**: report it privately as [SECURITY.md](https://github.com/noctcore/frisket/blob/main/SECURITY.md) describes.
+
+        Never paste tokens, API keys, your Claude credentials or private project content.
+  - type: input
+    id: version
+    attributes:
+      label: Frisket version
+      description: Shown in Settings, or the commit SHA you built from.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Linux
+        - Other (say which below)
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      description: For example Windows 11 23H2, macOS 15.2 or Ubuntu 24.04.
+    validations:
+      required: true
+  - type: input
+    id: claude-cli
+    attributes:
+      label: Claude CLI version
+      description: The output of `claude --version`, or "not installed".
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The shortest path from a fresh launch to the problem.
+      placeholder: |
+        1. Open Frisket
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The error text, or a description of what you saw. Screenshots are welcome; read them for private content first.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Sidecar or shell output from the terminal, if you ran `pnpm dev`. Read it before pasting.
+      render: text
