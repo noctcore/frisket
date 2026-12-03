@@ -90,6 +90,7 @@ export interface Project {
 }
 
 export type ProjectErrorCode =
+  | 'invalid-shape'
   | 'invalid-id'
   | 'invalid-provider'
   | 'invalid-template'
@@ -119,15 +120,35 @@ const fail = (code: ProjectErrorCode, message: string): ProjectResult => ({
 
 /**
  * Characters that would break the title bar, file names or the recent list, or make a name read
- * differently from how it is stored: C0 and C1 controls, the Unicode line and paragraph
- * separators, and the bidirectional overrides and isolates.
+ * differently from how it is stored: C0 and C1 controls, the line and paragraph separators, the
+ * bidirectional marks, overrides and isolates, zero width characters, the byte order mark, and
+ * lone surrogate halves.
  */
+function isUnsafeCode(code: number): boolean {
+  return (
+    code < 0x20 ||
+    (code >= 0x7f && code <= 0x9f) ||
+    code === 0x061c ||
+    (code >= 0x200b && code <= 0x200f) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x2069) ||
+    code === 0xfeff
+  );
+}
+
 function hasUnsafeCharacter(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
-    if (code === 0x2028 || code === 0x2029) return true;
-    if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return true;
+    if (isUnsafeCode(code)) return true;
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const low = value.charCodeAt(index + 1);
+      if (!(low >= 0xdc00 && low <= 0xdfff)) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
   }
   return false;
 }
@@ -140,7 +161,7 @@ function checkName(raw: string): { name: string } | { problem: string } {
     return { problem: `the name is longer than ${String(PROJECT_NAME_MAX_LENGTH)} characters` };
   }
   if (hasUnsafeCharacter(name)) {
-    return { problem: 'the name contains a control, line separator or text direction character' };
+    return { problem: 'the name contains an invisible, control or text direction character' };
   }
   return { name };
 }
@@ -148,15 +169,50 @@ function checkName(raw: string): { name: string } | { problem: string } {
 const isSize = (size: number): boolean =>
   Number.isInteger(size) && size > 0 && size <= DEVICE_SIZE_MAX;
 
+const DEVICE_KEYS = ['id', 'label', 'width', 'height'] as const;
+const MANIFEST_KEYS = [
+  'version',
+  'id',
+  'name',
+  'createdAt',
+  'updatedAt',
+  'stage',
+  'providerId',
+  'sessionId',
+  'templateId',
+  'devices',
+] as const;
+
+/** True when `value` has exactly these own keys, as the strict contract schema requires. */
+function hasExactKeys(value: object, keys: readonly string[]): boolean {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+/** A device with only its four fields, so a caller's extra keys never reach the manifest. */
+const pickDevice = (device: ProofDevice): ProofDevice => ({
+  id: device.id,
+  label: device.label,
+  width: device.width,
+  height: device.height,
+});
+
 function checkDevices(devices: readonly ProofDevice[]): string | null {
   if (devices.length === 0) return 'a project needs at least one proof device';
   const ids = new Set<string>();
   for (const device of devices) {
+    if (!hasExactKeys(device, DEVICE_KEYS)) {
+      return 'a device has only an id, a label, a width and a height';
+    }
     if (!DEVICE_ID_PATTERN.test(device.id)) return `"${device.id}" is not a valid device id`;
     if (ids.has(device.id)) return `the device id "${device.id}" is used twice`;
     ids.add(device.id);
     const label = device.label;
-    if (label.length === 0 || label.length > DEVICE_LABEL_MAX_LENGTH || hasUnsafeCharacter(label)) {
+    if (
+      label.trim().length === 0 ||
+      label.length > DEVICE_LABEL_MAX_LENGTH ||
+      hasUnsafeCharacter(label)
+    ) {
       return `the device "${device.id}" needs a label of 1 to ${String(DEVICE_LABEL_MAX_LENGTH)} plain characters`;
     }
     if (!isSize(device.width) || !isSize(device.height)) {
@@ -166,8 +222,17 @@ function checkDevices(devices: readonly ProofDevice[]): string | null {
   return null;
 }
 
-const isTimestamp = (value: string): boolean =>
-  TIMESTAMP_PATTERN.test(value) && !Number.isNaN(Date.parse(value));
+/**
+ * An ISO 8601 UTC timestamp that names a real instant. `Date.parse` rolls impossible dates over
+ * (February 30 becomes March 2, 24:00 becomes the next day), so the parsed date must print back
+ * as the same date and time; only the fraction digits may differ.
+ */
+function isTimestamp(value: string): boolean {
+  if (!TIMESTAMP_PATTERN.test(value)) return false;
+  const time = Date.parse(value);
+  if (Number.isNaN(time)) return false;
+  return new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
+}
 
 const stageIndex = (stage: ProjectStage): number => PROJECT_STAGES.indexOf(stage);
 
@@ -202,7 +267,7 @@ export function createProjectManifest(input: CreateProjectManifestInput): Projec
     providerId: input.providerId,
     sessionId: null,
     templateId: input.templateId,
-    devices: [...(input.devices ?? DEFAULT_PROOF_DEVICES)],
+    devices: (input.devices ?? DEFAULT_PROOF_DEVICES).map(pickDevice),
   });
 }
 
@@ -265,6 +330,9 @@ export function setProjectSession(
  * devices with one id. Used on manifests read from disk and on every manifest core builds.
  */
 export function validateManifest(manifest: ProjectManifest): ProjectResult {
+  if (!hasExactKeys(manifest, MANIFEST_KEYS)) {
+    return fail('invalid-shape', 'the manifest has missing, extra or unknown fields');
+  }
   if (!PROJECT_ID_PATTERN.test(manifest.id)) {
     return fail('invalid-id', 'the id must be 1 to 64 letters, digits, - or _');
   }

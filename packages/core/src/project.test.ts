@@ -66,6 +66,15 @@ describe('createProjectManifest', () => {
     ['a paragraph separator', 'Line\u2029break'],
     ['a right to left override', 'evil\u202Etxt.exe'],
     ['a left to right isolate', 'name\u2066x'],
+    ['a left to right mark', 'name\u200Ex'],
+    ['a right to left mark', 'name\u200Fx'],
+    ['an Arabic letter mark', 'name\u061Cx'],
+    ['a byte order mark', 'name\uFEFFx'],
+    ['a zero width space', 'name\u200Bx'],
+    ['a zero width joiner', 'name\u200Dx'],
+    ['a word joiner', 'name\u2060x'],
+    ['a lone high surrogate', 'name\uD83Dx'],
+    ['a lone low surrogate', 'name\uDE00x'],
   ])('refuses a name with %s', (_label, name) => {
     const result = createProjectManifest({
       id: 'p1',
@@ -75,6 +84,34 @@ describe('createProjectManifest', () => {
       now: T0,
     });
     expect(errorCode(result)).toBe('invalid-name');
+  });
+
+  it('accepts an emoji, which is a valid surrogate pair', () => {
+    const manifest = unwrap(
+      createProjectManifest({
+        id: 'p1',
+        name: 'Shop \u{1F6CD}',
+        providerId: 'claude',
+        templateId: 't',
+        now: T0,
+      }),
+    );
+    expect(manifest.name).toBe('Shop \u{1F6CD}');
+  });
+
+  it('keeps only the four device fields a caller passes', () => {
+    const device = { id: 'a', label: 'A', width: 10, height: 10, color: 'red' };
+    const manifest = unwrap(
+      createProjectManifest({
+        id: 'p1',
+        name: 'Ok',
+        providerId: 'claude',
+        templateId: 't',
+        now: T0,
+        devices: [device],
+      }),
+    );
+    expect(manifest.devices).toEqual([{ id: 'a', label: 'A', width: 10, height: 10 }]);
   });
 
   it('accepts a name of exactly the maximum length', () => {
@@ -131,6 +168,20 @@ describe('createProjectManifest field rules', () => {
     ['a template id with dots', { templateId: '../t' }, 'invalid-template'],
     ['a clock that is not a date', { now: 'not a date' }, 'invalid-timestamps'],
     ['a clock with an offset', { now: '2026-12-01T10:00:00+01:00' }, 'invalid-timestamps'],
+    ['February 30', { now: '2026-02-30T00:00:00Z' }, 'invalid-timestamps'],
+    ['February 29 in a common year', { now: '2025-02-29T00:00:00Z' }, 'invalid-timestamps'],
+    ['hour 24', { now: '2026-01-01T24:00:00Z' }, 'invalid-timestamps'],
+    ['second 60', { now: '2026-01-01T10:00:60Z' }, 'invalid-timestamps'],
+    [
+      'a device label that is only spaces',
+      { devices: [{ id: 'a', label: '   ', width: 1, height: 1 }] },
+      'invalid-devices',
+    ],
+    [
+      'a device label with a zero width space',
+      { devices: [{ id: 'a', label: 'A\u200B', width: 1, height: 1 }] },
+      'invalid-devices',
+    ],
     [
       'a device label over 40 characters',
       { devices: [{ id: 'a', label: 'x'.repeat(41), width: 1, height: 1 }] },
@@ -223,8 +274,20 @@ describe('renameProject and setProjectSession', () => {
 });
 
 describe('validateManifest', () => {
-  it('accepts a fresh manifest', () => {
+  it('accepts a fresh manifest, and February 29 in a leap year', () => {
     expect(validateManifest(base()).ok).toBe(true);
+    expect(validateManifest({ ...base(), updatedAt: '2028-02-29T23:59:59.999Z' }).ok).toBe(true);
+  });
+
+  it('rejects a device with an extra key, as the strict contract does', () => {
+    const devices = [{ id: 'a', label: 'A', width: 1, height: 1, color: 'red' }];
+    expect(errorCode(validateManifest({ ...base(), devices }))).toBe('invalid-devices');
+  });
+
+  it('rejects a manifest with an extra key', () => {
+    expect(errorCode(validateManifest({ ...base(), extra: 1 } as ProjectManifest))).toBe(
+      'invalid-shape',
+    );
   });
 
   it.each([
