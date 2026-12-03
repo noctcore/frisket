@@ -61,21 +61,46 @@ export type ExecFile = (
   options: { cwd: string; env: NodeJS.ProcessEnv; timeout: number; windowsHide: boolean },
 ) => Promise<void>;
 
-const nodeExecFile: ExecFile = (file, args, options) =>
-  new Promise((resolve, reject) => {
-    execFile(file, [...args], { ...options, shell: false }, (error: ExecFileException | null) => {
-      if (error === null) {
-        resolve();
-        return;
-      }
-      // Keep only what `init` reads: the errno (a missing git) and whether the timeout killed it.
-      const failure: Error & { code: unknown; killed: boolean | undefined } = Object.assign(
-        new Error(error.message),
-        { code: error.code, killed: error.killed },
-      );
-      reject(failure);
+/** The options handed to `child_process.execFile`, exposed so a test can see them. */
+export interface SpawnOptions {
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeout: number;
+  readonly windowsHide: boolean;
+  readonly shell: false;
+}
+
+/** The slice of `child_process.execFile` the runner calls; the real one by default. */
+export type RawExecFile = (
+  file: string,
+  args: string[],
+  options: SpawnOptions,
+  callback: (error: ExecFileException | null) => void,
+) => unknown;
+
+/**
+ * Wrap `child_process.execFile` in a promise, always with `shell: false`: the program and its
+ * arguments go to the OS as they are, and nothing is parsed by a shell.
+ */
+export const execFileWith =
+  (raw: RawExecFile): ExecFile =>
+  (file, args, options) =>
+    new Promise((resolve, reject) => {
+      raw(file, [...args], { ...options, shell: false }, (error) => {
+        if (error === null) {
+          resolve();
+          return;
+        }
+        // Keep only what `init` reads: the errno (a missing git) and whether the timeout killed it.
+        const failure: Error & { code: unknown; killed: boolean | undefined } = Object.assign(
+          new Error(error.message),
+          { code: error.code, killed: error.killed },
+        );
+        reject(failure);
+      });
     });
-  });
+
+const nodeExecFile = execFileWith(execFile);
 
 export interface GitRunnerOptions {
   readonly execFile?: ExecFile;
@@ -84,8 +109,8 @@ export interface GitRunnerOptions {
 }
 
 /**
- * `git init --quiet` with no shell (the folder path is an argument, never parsed by a shell), a
- * filtered environment and a timeout. A missing git is `git-missing`; anything else, a timeout
+ * `git init --quiet` with no shell, run in the new folder as its working directory (the path is
+ * never part of a command line), with a filtered environment and a timeout. A missing git is `git-missing`; anything else, a timeout
  * included, is `git-failed`.
  */
 export function createGitRunner(options: GitRunnerOptions = {}): GitRunner {
