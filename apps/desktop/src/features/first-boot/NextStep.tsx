@@ -13,8 +13,8 @@ import {
 
 export interface NextStepProps {
   readonly status: CliStatus;
-  /** Problems the CLI reported, shown as they are for an outdated CLI. */
-  readonly problems: readonly string[];
+  /** The version the CLI reported, if it could be read. */
+  readonly version: string | undefined;
   readonly os: DesktopOs;
   readonly onOsChange: (os: DesktopOs) => void;
   readonly onCopy: (command: string) => void;
@@ -29,7 +29,7 @@ const OS_OPTIONS = (['macos', 'windows', 'linux'] as const).map((value) => ({
 /** What to do about the CLI's state: one short instruction and the command that does it. */
 export function NextStep({
   status,
-  problems,
+  version,
   os,
   onOsChange,
   onCopy,
@@ -56,14 +56,14 @@ export function NextStep({
     );
   }
   if (status === 'outdated') {
-    const reported = problems.map((problem) => (
-      <li key={problem} className="mono text-ink-2">
-        {problem}
-      </li>
-    ));
+    // A fixed sentence: the CLI's own problem text can carry a raw process error with a home path.
+    const found =
+      version === undefined
+        ? 'Frisket could not read the version of this claude. Update it; if that does not help, reinstall it.'
+        : `This claude is version ${version}, older than Frisket supports.`;
     return (
       <div className="flex flex-col gap-3">
-        <ul className="flex flex-col gap-1">{reported}</ul>
+        <p className="text-sm text-ink">{found}</p>
         <p className="text-sm text-ink">Run this in a terminal, then check again.</p>
         <CommandLine command={UPDATE_COMMAND} onCopy={onCopy} />
       </div>

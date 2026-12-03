@@ -77,10 +77,12 @@ describe('FirstBoot states', () => {
     await settled('Not installed');
   });
 
-  it('too old: shows what the CLI reported and the update command', async () => {
+  it('too old: says which version it found and gives the update command', async () => {
     setup([DETECTED.outdated]);
     await settled('Update needed');
-    expect(screen.getByText(/claude 1\.0\.3 is older than 2\.1\.0/)).toBeTruthy();
+    expect(screen.getByText(/This claude is version 1\.0\.3/).textContent).toBe(
+      'This claude is version 1.0.3, older than Frisket supports.',
+    );
     expect(screen.getByText('claude update')).toBeTruthy();
     expect(primaryActions().map((button) => button.textContent)).toEqual(['Check again']);
   });
@@ -88,8 +90,21 @@ describe('FirstBoot states', () => {
   it('too old and signed out: the update comes first, without the login problem', async () => {
     setup([DETECTED.outdatedSignedOut]);
     await settled('Update needed');
-    expect(screen.getByText(/claude 1\.0\.3 is older than 2\.1\.0/)).toBeTruthy();
+    expect(screen.getByText(/This claude is version 1\.0\.3/)).toBeTruthy();
     expect(screen.queryByText(/is not signed in\. Run/)).toBeNull();
+  });
+
+  it('version unreadable: a fixed sentence on screen, the raw error only in the console', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const raw = 'Could not read the claude CLI version (spawn /Users/me/.local/bin/claude EACCES).';
+    setup([{ ...DETECTED.versionUnreadable, problems: [raw] }]);
+    await settled('Update needed');
+    expect(screen.getByText(/could not read the version/).textContent).toBe(
+      'Frisket could not read the version of this claude. Update it; if that does not help, reinstall it.',
+    );
+    expect(document.body.textContent).not.toContain('/Users/me');
+    expect(warn).toHaveBeenCalledWith('Claude CLI detection reported:', [raw]);
+    warn.mockRestore();
   });
 
   it('signed out: how to sign in, a link to the login page, and no claim that it is signed in', async () => {

@@ -25,6 +25,12 @@ export function useProviderDetection(client: SidecarClient): {
       .request('providers.detect', {}, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
+        // The raw problem text goes to the console only: it can carry a process error and a path.
+        for (const provider of result.providers) {
+          if (provider.problems.length > 0) {
+            console.warn(`${provider.displayName} CLI detection reported:`, provider.problems);
+          }
+        }
         setState({ status: 'ready', providers: result.providers });
       })
       .catch((error: unknown) => {
