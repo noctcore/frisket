@@ -85,8 +85,11 @@ It is excluded from builds (`apply: 'serve'`).
 **Shutdown.** Closing a session aborts its turn, which ends the agent CLI process that turn
 started. The sidecar closes every session when its stdin closes or it receives SIGINT, SIGTERM or
 SIGHUP, and exits within four seconds even if a provider hangs (`interrupt` and `close` are
-bounded too). On Windows, processes the CLI itself starts are not yet tied to the sidecar's
-lifetime by a job object; that is a tracked follow-up.
+bounded too). Killing a Windows process does not kill its children, so on Windows the launcher
+puts each sidecar into its own job object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) right after spawn.
+The supervisor holds the handle until the sidecar has been reaped, and the OS closes it if the app
+dies, so the CLI's tool shells and MCP servers go down with the sidecar even on a hard kill. macOS
+and Linux have no job object and rely on the sidecar closing its sessions.
 
 ## Message flow
 
