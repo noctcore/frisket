@@ -153,8 +153,11 @@ function hasUnsafeCharacter(value: string): boolean {
   return false;
 }
 
-/** A trimmed name, or the reason it cannot be a project name. */
-function checkName(raw: string): { name: string } | { problem: string } {
+/**
+ * A trimmed name, or the reason it cannot be a project name. The one name rule: the manifest
+ * checks use it, and so does anything that writes the name elsewhere (the starter template).
+ */
+export function checkProjectName(raw: string): { name: string } | { problem: string } {
   const name = raw.trim();
   if (name.length === 0) return { problem: 'the name is empty' };
   if (name.length > PROJECT_NAME_MAX_LENGTH) {
@@ -336,7 +339,7 @@ export function validateManifest(manifest: ProjectManifest): ProjectResult {
   if (!PROJECT_ID_PATTERN.test(manifest.id)) {
     return fail('invalid-id', 'the id must be 1 to 64 letters, digits, - or _');
   }
-  const checked = checkName(manifest.name);
+  const checked = checkProjectName(manifest.name);
   if ('problem' in checked) return fail('invalid-name', checked.problem);
   if (checked.name !== manifest.name) {
     return fail('invalid-name', 'the name has leading or trailing spaces');

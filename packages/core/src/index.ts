@@ -2,6 +2,7 @@ export { type GateCheckResult, type GateStatus, type GateSummary, summarizeGate 
 export { PRODUCT, type Product } from './product.ts';
 export {
   advanceStage,
+  checkProjectName,
   createProjectManifest,
   type CreateProjectManifestInput,
   DEFAULT_PROOF_DEVICES,
