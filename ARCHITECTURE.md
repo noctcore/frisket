@@ -394,6 +394,18 @@ then the stage's own panels from `stages.ts`. The last stage and panel per proje
 localStorage (`last-route.ts`): view state for this machine, cheap to lose, and not worth a
 sidecar round trip and a settings.json write on every tab change.
 
+The settings screen (`/settings?section=agent|appearance`) saves each control as it changes
+through `useSettings`, with a saved or failed note per section and no save button. The theme is
+applied by `useAppTheme` in both layouts: `light` and `dark` set `[data-theme]` on the root,
+`system` removes it so the tokens follow the OS, and a change shows at once. The Claude CLI path
+override (`claudePath`) is checked before use by `checkExecutable` in `@frisket/providers`
+(absolute, exists, a regular file after symlinks, executable on POSIX, PATHEXT resolution on
+Windows). A path that fails keeps the last working executable running and comes back as the
+detection's typed `pathOverrideIssue`; `FRISKET_CLAUDE_PATH` still wins over the setting (issue
+`env-override`). `providers.detect` with `candidatePath` tests a path without saving or
+remembering it, which is what the Test button uses. The CLI status beside the settings is the
+first boot card with Re-check, on the same detection hook.
+
 ## The gate
 
 `pnpm gate` runs `@noctcore/harness check` over `.noctcore/harness.json`: format, lint, repo rules
