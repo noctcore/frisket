@@ -10,6 +10,7 @@ import { isProviderError, type ProviderRegistry, type ProviderSession } from '@f
 import { ZodError } from 'zod';
 
 import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
+import { SettingsFileBlockedError } from './settings/settings-store.ts';
 import { SIDECAR_VERSION } from './version.ts';
 
 export interface SidecarIo {
@@ -38,10 +39,23 @@ function wireErrorOf(error: unknown): WireError {
   if (isProviderError(error)) {
     return { code: 'provider-error', message: error.message, providerCode: error.code };
   }
-  return {
-    code: 'internal-error',
-    message: error instanceof Error ? error.message : String(error),
-  };
+  if (error instanceof SettingsFileBlockedError) {
+    return { code: 'settings-error', message: error.message, settingsCode: error.code };
+  }
+  return { code: 'internal-error', message: internalMessage(error) };
+}
+
+/**
+ * The message an unexpected failure shows the UI. Node's file system errors name absolute paths
+ * (the home folder, the user name), so those go to the log in full and to the wire as their
+ * errno only.
+ */
+function internalMessage(error: unknown): string {
+  const errno = (error as NodeJS.ErrnoException | null)?.code;
+  if (typeof errno === 'string' && error instanceof Error && 'syscall' in error) {
+    return `a file system operation failed (${errno})`;
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -113,7 +127,12 @@ export function createSidecar(
         send({ v: PROTOCOL_VERSION, kind: 'response', id, result });
       } catch (error) {
         const wire = wireErrorOf(error);
-        if (wire.code === 'internal-error') io.log(`sidecar: ${method} failed: ${wire.message}`);
+        if (wire.code === 'internal-error' || wire.code === 'settings-error') {
+          // The log keeps the full error, paths included; the wire message stays path free.
+          io.log(
+            `sidecar: ${method} failed: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
         fail(id, wire);
       }
     },
