@@ -195,6 +195,43 @@ is stripped before parsing.
 fails with `stage-mismatch` when the project is no longer at `from` (a double click cannot skip a
 stage); going back is a separate call, `returnToStage`, that refuses the current or a later stage.
 
+## Settings
+
+Durable app settings live in one file, `settings.json`, owned by the sidecar and reached through
+`settings.get` and `settings.update` (a partial patch; `null` clears a nullable field, unknown
+fields are refused). `SettingsSchema` in contracts holds `version`, `projectsFolder` (null until
+onboarding picks one), `defaultProviderId`, `defaultModel` (null for the provider default),
+`permissionMode`, `allowApiKey` (off), `theme` (`system`, `light`, `dark`) and `claudePath` (null to
+search PATH).
+
+- **The sidecar hosts the file**, not the Rust shell: the sidecar is the process that touches the
+  file system, and the shell stays free of app logic. It resolves the app config
+  dir the way Tauri's `app_config_dir` does (`~/Library/Application Support/dev.noctcore.frisket`,
+  `%APPDATA%\dev.noctcore.frisket`, `$XDG_CONFIG_HOME` or `~/.config` on Linux), so both agree
+  without the shell passing it; `FRISKET_CONFIG_DIR` overrides it. The shell does not read
+  settings, so there is no Rust export beyond the method names.
+- **Writes are atomic**: a temp file in the same folder, flushed, then renamed over the target
+  (retried briefly on the Windows errors an indexer or antivirus causes). Updates run one at a
+  time in arrival order.
+- **A bad file never stops the app.** At startup a file that is not JSON, has the wrong shape,
+  comes from a newer build, cannot be read, or fails its migration is renamed to
+  `settings.json.<reason>-<time>.bak` and the defaults are used; `settings.get` returns that as
+  `recovery` so the UI can say so.
+- **Versioned migrations.** `SETTINGS_VERSION` bumps when an older file cannot be read into the
+  new shape. Each bump adds one step to `SETTINGS_MIGRATIONS` in
+  `apps/sidecar/src/settings/migrations.ts` (raw JSON in, next version out), a fixture of the old
+  file under `apps/sidecar/src/fixtures/settings/` and a test that loads it. A migrated file is
+  written back and the old one kept as `settings.json.v<n>.bak`.
+- **The UI** reads settings through `useSettings(client)`, backed by one `SettingsStore` per
+  client, so a save in one component shows in every other at once.
+- **Permission modes** decide which agent tool uses wait for the person (the permission bridge
+  applies them): `always-ask` (every tool that writes or runs something), `ask-before-shell`
+  (the default: edits inside the project run as proposals, shell commands ask) and
+  `trust-project` (tools acting inside the project run). Reading never asks, and nothing outside
+  the project folder is approved without asking in any mode.
+- **The API key opt-in** comes from `allowApiKey`, read each time the Claude CLI starts.
+  `FRISKET_ALLOW_API_KEY` still wins when it is set: `1` allows, any other value refuses.
+
 ## Provider abstraction
 
 ```ts
