@@ -32,6 +32,20 @@ const layers = {
         message: 'Packages never depend on an app.',
       },
     ],
+    // Apps are leaves: neither app imports the other, by package name or by relative path.
+    notSidecar: [
+      {
+        modules: ['@frisket/sidecar', '@frisket/sidecar/*', '**/apps/**', '**/sidecar/**'],
+        message:
+          'Apps never import each other; the desktop reaches the sidecar over the wire protocol.',
+      },
+    ],
+    notDesktop: [
+      {
+        modules: ['@frisket/desktop', '@frisket/desktop/*', '**/apps/**', '**/desktop/**'],
+        message: 'Apps never import each other; shared code belongs in a package.',
+      },
+    ],
     noProviders: [
       {
         modules: ['@frisket/providers', '@frisket/providers/*', '@anthropic-ai/*'],
@@ -76,7 +90,8 @@ const layers = {
     { files: ['packages/contracts/src/**'], bans: ['noWorkspaceDeps', 'noIo', 'noUi'] },
     { files: ['packages/tokens/src/**'], bans: ['noWorkspaceDeps'] },
     { files: ['packages/providers/src/**'], bans: ['noUi'] },
-    { files: ['apps/sidecar/**'], bans: ['noUi', 'noPackageSources'] },
+    { files: ['apps/sidecar/**'], bans: ['noUi', 'noPackageSources', 'notDesktop'] },
+    { files: ['apps/desktop/**'], bans: ['notSidecar'] },
     { files: ['apps/desktop/src/**'], bans: ['noProviders', 'noIo', 'noPackageSources'] },
     { files: ['packages/providers/src/**', 'apps/**'], bans: ['noAgentSdk'] },
   ],
