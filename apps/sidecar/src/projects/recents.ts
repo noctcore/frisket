@@ -12,12 +12,17 @@ export const RECENTS_VERSION = 1;
 export const RECENTS_MAX_BYTES = 4 * 1024 * 1024;
 /** Forgotten ids are kept so a scan of the projects folder does not bring them back. */
 export const FORGOTTEN_MAX = 1000;
+/** The most projects the index remembers; saving drops the least recently opened beyond it. */
+export const RECENTS_PROJECTS_MAX = 500;
+/** Caps that keep a full index (500 projects, 1000 forgotten ids) far below `RECENTS_MAX_BYTES`. */
+const ROOT_PATH_MAX = 4096;
+const NAME_MAX = 200;
 
 const RecentEntrySchema = z.strictObject({
   id: ProjectIdSchema,
-  rootPath: AbsolutePathSchema,
+  rootPath: AbsolutePathSchema.max(ROOT_PATH_MAX),
   /** The last name seen, so an unavailable project still shows a name the person knows. */
-  name: z.string().min(1),
+  name: z.string().min(1).max(NAME_MAX),
   lastOpenedAt: z.iso.datetime(),
 });
 export type RecentEntry = z.infer<typeof RecentEntrySchema>;
@@ -50,13 +55,37 @@ export interface RecentsStore {
   save(recents: RecentsFile): Promise<void>;
 }
 
-export function createRecentsStore(configDir: string): RecentsStore {
+export interface RecentsStoreOptions {
+  /** The size cap for reading and writing; tests lower it. */
+  readonly maxBytes?: number;
+}
+
+/**
+ * The index as it is saved: the most recently opened `RECENTS_PROJECTS_MAX` projects and the
+ * last `FORGOTTEN_MAX` forgotten ids, so a save never writes a file the next load refuses (which
+ * would rebuild the index and lose the forgotten ids).
+ */
+export function trimRecents(recents: RecentsFile): RecentsFile {
+  return {
+    ...recents,
+    projects: [...recents.projects]
+      .sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt))
+      .slice(0, RECENTS_PROJECTS_MAX),
+    forgotten: recents.forgotten.slice(-FORGOTTEN_MAX),
+  };
+}
+
+export function createRecentsStore(
+  configDir: string,
+  options: RecentsStoreOptions = {},
+): RecentsStore {
   const path = join(configDir, RECENTS_FILE);
+  const maxBytes = options.maxBytes ?? RECENTS_MAX_BYTES;
   return {
     async load() {
       let text: string;
       try {
-        const read = await readBounded(path, RECENTS_MAX_BYTES);
+        const read = await readBounded(path, maxBytes);
         if ('tooLarge' in read) return { ok: false, reason: 'the index is too large' };
         text = read.text;
       } catch (error) {
@@ -74,8 +103,11 @@ export function createRecentsStore(configDir: string): RecentsStore {
       return { ok: true, recents: parsed.data };
     },
     async save(recents) {
-      const checked = RecentsFileSchema.parse(recents);
-      await writeFileAtomic(path, `${JSON.stringify(checked, null, 2)}\n`);
+      const text = `${JSON.stringify(RecentsFileSchema.parse(trimRecents(recents)), null, 2)}\n`;
+      if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+        throw new Error(`the recents index would be larger than ${String(maxBytes)} bytes`);
+      }
+      await writeFileAtomic(path, text);
     },
   };
 }

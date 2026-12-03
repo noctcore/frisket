@@ -4,7 +4,14 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createRecentsStore, emptyRecents, RECENTS_FILE, RECENTS_MAX_BYTES } from './recents.ts';
+import {
+  createRecentsStore,
+  emptyRecents,
+  FORGOTTEN_MAX,
+  RECENTS_FILE,
+  RECENTS_MAX_BYTES,
+  RECENTS_PROJECTS_MAX,
+} from './recents.ts';
 
 let dir: string;
 
@@ -66,6 +73,39 @@ describe('the recents store', () => {
     const store = createRecentsStore(dir);
     await expect(
       store.save({ ...emptyRecents(), projects: [{ ...ENTRY, rootPath: 'relative' }] }),
+    ).rejects.toThrow();
+  });
+
+  it('keeps the most recently opened projects and the last forgotten ids', async () => {
+    const store = createRecentsStore(dir);
+    const projects = Array.from({ length: RECENTS_PROJECTS_MAX + 20 }, (_, index) => ({
+      ...ENTRY,
+      id: `p${String(index)}`,
+      lastOpenedAt: new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString(),
+    }));
+    const forgotten = Array.from({ length: FORGOTTEN_MAX + 5 }, (_, index) => `f${String(index)}`);
+    await store.save({ ...emptyRecents(), projects, forgotten });
+    const loaded = await store.load();
+    if (!loaded.ok) throw new Error(loaded.reason);
+    expect(loaded.recents.projects).toHaveLength(RECENTS_PROJECTS_MAX);
+    expect(loaded.recents.projects[0]?.id).toBe(`p${String(RECENTS_PROJECTS_MAX + 19)}`);
+    expect(loaded.recents.projects.some((entry) => entry.id === 'p0')).toBe(false);
+    expect(loaded.recents.forgotten).toHaveLength(FORGOTTEN_MAX);
+    expect(loaded.recents.forgotten[0]).toBe('f5');
+  });
+
+  it('refuses to write an index the next load would refuse, keeping the old file', async () => {
+    const store = createRecentsStore(dir, { maxBytes: 400 });
+    await store.save({ ...emptyRecents(), forgotten: ['keep'] });
+    const many = Array.from({ length: 20 }, (_, index) => `forgotten-${String(index)}`);
+    await expect(store.save({ ...emptyRecents(), forgotten: many })).rejects.toThrow(/larger/);
+    expect(await store.load()).toMatchObject({ ok: true, recents: { forgotten: ['keep'] } });
+  });
+
+  it('caps the name and root path of an entry', async () => {
+    const store = createRecentsStore(dir);
+    await expect(
+      store.save({ ...emptyRecents(), projects: [{ ...ENTRY, name: 'n'.repeat(201) }] }),
     ).rejects.toThrow();
   });
 });
