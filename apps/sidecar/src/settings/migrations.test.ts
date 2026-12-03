@@ -29,6 +29,16 @@ describe('migrateSettings', () => {
     expect(migrateSettings({ version: 1 }, 1, 3, { 1: steps[1] })).toMatchObject({ ok: false });
   });
 
+  it.each([
+    ['null', null],
+    ['an array', []],
+    ['a number', 2],
+  ])('fails instead of throwing when a step returns %s', (_label, value) => {
+    const result = migrateSettings({ version: 1 }, 1, 2, { 1: () => value as never });
+    expect(result.ok).toBe(false);
+    expect(result.ok ? '' : result.message).toMatch(/did not return an object/);
+  });
+
   it('fails on a step that does not set the next version', () => {
     const result = migrateSettings({ version: 1 }, 1, 2, { 1: (raw) => ({ ...raw }) });
     expect(result.ok).toBe(false);
