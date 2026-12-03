@@ -39,7 +39,7 @@ flowchart LR
 | `packages/contracts` | `zod`                                    | any `@frisket/*`, Node builtins, UI libraries   |
 | `packages/tokens`    | nothing                                  | any `@frisket/*`                                |
 | `packages/providers` | `contracts`, the Agent SDK (one file)    | `tokens`, React, Tauri, apps                    |
-| `apps/sidecar`       | `contracts`, `providers`                 | `tokens`, React, Tauri, package sources by path |
+| `apps/sidecar`       | `contracts`, `core`, `providers`         | `tokens`, React, Tauri, package sources by path |
 | `apps/desktop/src`   | `contracts`, `core`, `tokens`, Tauri API | `providers`, the Agent SDK, Node builtins       |
 
 The Agent SDK may only be imported by `packages/providers/src/claude/sdk.ts`; the rest of the Claude
@@ -132,6 +132,49 @@ deserialize and re-serialize every sample through the generated types and requir
 
 **Enforced by:** the `codegen` gate step (`pnpm codegen:check` fails when a generated file is stale)
 and the round-trip tests on both sides.
+
+## Projects
+
+A project is a folder the person owns. Everything needed to reopen it lives inside it, so a
+project can be moved, copied or synced, and the recent list can be rebuilt from disk.
+
+```text
+<project>/
+  project.json        the manifest
+  app/                the generated Vite project the proofs render
+  .frisket/           Frisket's own data, kept out of the generated app
+    references/       captured references
+    tokens/           palette and type tokens
+    transcripts/      agent transcripts
+    proposals/        pending proposals (patch plus metadata)
+```
+
+`PROJECT_LAYOUT` in `@frisket/core` holds these paths as segments; the sidecar joins them with the
+platform separator. The fixture project the tests read is `apps/sidecar/src/fixtures/projects/`.
+
+**The manifest.** `project.json` holds `version`, `id`, `name`, `createdAt`, `updatedAt` (ISO 8601,
+UTC), `stage`, `providerId`, `sessionId` (null before the first turn), `templateId` and `devices`
+(the proof viewports, desktop, tablet and mobile by default). The split is deliberate:
+
+- `@frisket/contracts` owns the shape: `ProjectManifestSchema` and `parseProjectManifest`, which
+  checks the version before the shape and returns a typed `ManifestError` (`missing-version`,
+  `invalid-version`, `newer-version`, `invalid-manifest`, `not-an-object`). A file from a newer
+  build is reported as `newer-version` and must not be overwritten.
+- `@frisket/core` owns the rules, as pure functions over the `ProjectManifest` type:
+  `createProjectManifest`, `advanceStage`, `returnToStage`, `renameProject`, `setProjectSession`
+  and `validateManifest` (what a schema cannot say: a blank name, an update before the creation,
+  two devices with one id). The caller passes the clock.
+- The sidecar reads and writes the files and is the one place both meet
+  (`apps/sidecar/src/projects/manifest.ts`), so a test there holds the core type, stage list and
+  version equal to the contract's.
+
+Every shape change, including a new optional field, bumps `PROJECT_MANIFEST_VERSION`; reading an
+older version is where a migration will go. The shell does not read the manifest, so it has no
+Rust export.
+
+**Stages** move one step at a time. `advanceStage(manifest, from, now)` is the only way forward and
+fails with `stage-mismatch` when the project is no longer at `from` (a double click cannot skip a
+stage); going back is a separate call, `returnToStage`, that refuses the current or a later stage.
 
 ## Provider abstraction
 
