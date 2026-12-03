@@ -1,4 +1,4 @@
-import { constants, copyFile, rename } from 'node:fs/promises';
+import { constants, copyFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -64,18 +64,22 @@ export interface SettingsFs {
   readonly read: (path: string, maxBytes: number) => Promise<BoundedRead>;
   readonly rename: (from: string, to: string) => Promise<void>;
   readonly copyFileExclusive: (from: string, to: string) => Promise<void>;
+  /** Removes a file; used only on a partial backup copy this store wrote itself. */
+  readonly remove: (path: string) => Promise<void>;
 }
 
 const nodeFs: SettingsFs = {
   read: readBounded,
   rename,
   copyFileExclusive: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
+  remove: (path) => rm(path, { force: true }),
 };
 
 /** The backup still owed before the file on disk may be overwritten. */
 type PendingBackup =
   | { readonly kind: 'move-aside'; readonly backupPath: string }
-  | { readonly kind: 'copy-old-version'; readonly backupPath: string };
+  /** The copy picks a fresh name on every attempt, so a partial file never blocks a retry. */
+  | { readonly kind: 'copy-old-version'; readonly from: number };
 
 const isMissing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
@@ -123,6 +127,7 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
   private pending: PendingBackup | null = null;
   private recovered: SettingsRecovery | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private copyAttempts = 0;
 
   constructor(options: SettingsStoreOptions<S>) {
     this.path = options.path;
@@ -187,8 +192,14 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') return { kind: 'fresh' };
-      const message = error instanceof Error ? error.message : String(error);
-      return { kind: 'broken', reason: 'unreadable', message };
+      // Node's message names the absolute path; the recovery reaches the UI, so it carries the
+      // errno only and the log keeps the full error.
+      this.log(`settings: cannot read ${this.path}: ${String(error)}`);
+      return {
+        kind: 'broken',
+        reason: 'unreadable',
+        message: `the settings file cannot be read (${code ?? 'unknown error'})`,
+      };
     }
     // Windows PowerShell 5 writes UTF-8 with a byte order mark, which JSON.parse refuses.
     if (text.startsWith('\uFEFF')) text = text.slice(1);
@@ -251,8 +262,9 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
   private async unblock(): Promise<void> {
     const pending = this.pending;
     if (pending === null) return;
+    let kept: string;
     try {
-      await this.makeBackup(pending);
+      kept = await this.makeBackup(pending);
     } catch (error) {
       if (!isMissing(error)) {
         this.log(`settings: still cannot back up ${this.path}: ${String(error)}`);
@@ -264,17 +276,38 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
     }
     this.pending = null;
     if (pending.kind === 'move-aside' && this.recovered !== null) {
-      this.recovered = { ...this.recovered, backupPath: pending.backupPath };
+      this.recovered = { ...this.recovered, backupPath: kept };
     }
-    this.log(`settings: kept ${pending.backupPath}`);
+    this.log(`settings: kept ${kept}`);
   }
 
-  private makeBackup(pending: PendingBackup): Promise<void> {
-    return retryTransient(() =>
-      pending.kind === 'move-aside'
-        ? this.fs.rename(this.path, pending.backupPath)
-        : this.fs.copyFileExclusive(this.path, pending.backupPath),
-    );
+  /** Make the backup and return its path. */
+  private async makeBackup(pending: PendingBackup): Promise<string> {
+    if (pending.kind === 'copy-old-version') {
+      return retryTransient(() => this.copyOldVersion(pending.from));
+    }
+    await retryTransient(() => this.fs.rename(this.path, pending.backupPath));
+    return pending.backupPath;
+  }
+
+  /**
+   * Copy the old version under a name no earlier attempt used. A copy that fails part way (a full
+   * disk) may leave a partial file of its own, which is removed; `EEXIST` means the name belongs
+   * to a file this attempt did not write, so that one is left alone.
+   */
+  private async copyOldVersion(from: number): Promise<string> {
+    this.copyAttempts += 1;
+    const suffix = this.copyAttempts === 1 ? '' : `-${String(this.copyAttempts)}`;
+    const backupPath = `${this.path}.v${String(from)}-${fileStamp(this.now())}${suffix}.bak`;
+    try {
+      await this.fs.copyFileExclusive(this.path, backupPath);
+      return backupPath;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') {
+        await this.fs.remove(backupPath).catch(() => undefined);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -283,10 +316,7 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
    * old version is never overwritten without a backup.
    */
   private async persistMigration(from: number): Promise<void> {
-    const pending: PendingBackup = {
-      kind: 'copy-old-version',
-      backupPath: `${this.path}.v${String(from)}-${fileStamp(this.now())}.bak`,
-    };
+    const pending: PendingBackup = { kind: 'copy-old-version', from };
     try {
       await this.makeBackup(pending);
     } catch (error) {
