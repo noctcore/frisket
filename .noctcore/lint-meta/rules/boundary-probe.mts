@@ -268,7 +268,11 @@ export const BOUNDARY_PROBES: readonly IProbe[] = [
     'packages/templates/src/boundary-probe.ts',
     '../../../packages/core/src/index.ts',
   ),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '../../core/src/index.ts'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '../../tokens/src/index.ts'),
+  staticImportProbe('packages/templates/src/boundary-probe.ts', '../../other-package/src/index.ts'),
   staticImportProbe('packages/templates/scripts/boundary-probe.ts', '@frisket/providers'),
+  staticImportProbe('packages/templates/scripts/boundary-probe.ts', '../../core/src/index.ts'),
 ];
 
 function loadFixtureProbes(ctx: IMetaCtx): { probes: IProbe[]; violations: IViolation[] } {
