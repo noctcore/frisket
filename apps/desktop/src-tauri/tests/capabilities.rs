@@ -38,3 +38,25 @@ fn the_sidecar_commands_are_declared_app_permissions() {
         serde_json::json!(["sidecar_status"])
     );
 }
+
+#[test]
+fn the_opener_may_only_open_https_urls() {
+    let capability = read_json("capabilities/default.json");
+    let permissions = capability["permissions"]
+        .as_array()
+        .expect("permissions list");
+    let opener: Vec<&Value> = permissions
+        .iter()
+        .filter(|entry| {
+            entry.as_str().is_some_and(|id| id.starts_with("opener:"))
+                || entry["identifier"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("opener:"))
+        })
+        .collect();
+    assert_eq!(opener.len(), 1, "exactly one opener permission: {opener:?}");
+    let grant = opener[0];
+    assert_eq!(grant["identifier"], "opener:allow-open-url");
+    assert_eq!(grant["allow"], serde_json::json!([{ "url": "https://*" }]));
+    assert!(grant.get("deny").is_none());
+}
