@@ -1,13 +1,24 @@
-import type { ProviderId, SessionEvent, SessionEventOf, TurnEndReason } from '@frisket/contracts';
+import type {
+  PermissionDecision,
+  ProviderId,
+  SessionEvent,
+  SessionEventOf,
+  TurnEndReason,
+} from '@frisket/contracts';
 
 import { ProviderError, toProviderError } from './errors.ts';
 import { EventChannel } from './event-channel.ts';
+import {
+  type PermissionAnswer,
+  PermissionBroker,
+  type PermissionRequest,
+} from './permission-broker.ts';
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 /** An event a provider emits during a turn. The base class adds the session and turn ids. */
 export type TurnEventDraft = DistributiveOmit<
-  Exclude<SessionEvent, { type: 'started' | 'done' | 'error' }>,
+  Exclude<SessionEvent, { type: 'started' | 'done' | 'error' | 'permission-request' }>,
   'sessionId' | 'turnId'
 >;
 
@@ -22,6 +33,13 @@ export interface TurnContext {
   readonly turnId: number;
   readonly signal: AbortSignal;
   emit(event: TurnEventDraft): void;
+  /**
+   * Ask the shell before a tool call that needs approval. Emits a `permission-request` event and
+   * resolves with the answer. Denies without asking for paths outside the project; denies when
+   * the turn is interrupted, the session closes or nobody answers in `permissionMs` (the turn
+   * then ends with a `permission-timeout` error). Never rejects.
+   */
+  requestPermission(request: PermissionRequest): Promise<PermissionAnswer>;
 }
 
 /** How `runTurn` ended. Throwing instead ends the turn with an `error` event. */
@@ -54,11 +72,14 @@ export interface SessionTimeouts {
   readonly interruptMs?: number;
   /** How long `close` waits for `dispose`. */
   readonly disposeMs?: number;
+  /** How long a permission request waits for an answer before it is denied. */
+  readonly permissionMs?: number;
 }
 
 export const DEFAULT_SESSION_TIMEOUTS: Required<SessionTimeouts> = {
   interruptMs: 10_000,
   disposeMs: 5_000,
+  permissionMs: 120_000,
 };
 
 export interface SessionInit {
@@ -77,6 +98,8 @@ interface ActiveTurn {
   readonly controller: AbortController;
   readonly startedAt: number;
   readonly finished: Promise<TerminalEvent>;
+  /** Set when the session decided the turn fails, such as an unanswered permission request. */
+  failure: ProviderError | null;
   end(terminal: TerminalEvent): void;
 }
 
@@ -106,6 +129,7 @@ export abstract class ProviderSession {
   private readonly timeouts: Required<SessionTimeouts>;
   private current: ActiveTurn | null = null;
   private closed = false;
+  private readonly permissions: PermissionBroker;
 
   constructor(init: SessionInit) {
     this.id = init.id;
@@ -113,6 +137,7 @@ export abstract class ProviderSession {
     this.options = init.options;
     this.now = init.now ?? (() => performance.now());
     this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...init.timeouts };
+    this.permissions = new PermissionBroker(init.options.cwd, this.timeouts.permissionMs);
     this.channel = new EventChannel<SessionEvent>(
       init.onListenerError === undefined ? {} : { onListenerError: init.onListenerError },
     );
@@ -168,9 +193,18 @@ export abstract class ProviderSession {
   async interrupt(): Promise<void> {
     const turn = this.current;
     if (turn === null) return;
-    turn.controller.abort();
-    const settled = await Promise.race([turn.finished, delay(this.timeouts.interruptMs)]);
-    if (settled === 'timeout') this.forceStop(turn);
+    await this.abortTurn(turn);
+  }
+
+  /**
+   * Answer a `permission-request` event of the running turn. Throws a {@link ProviderError}:
+   * `session-closed` after close, `invalid-input` when no such request is waiting.
+   */
+  replyPermission(requestId: string, decision: PermissionDecision, reason?: string): void {
+    if (this.closed) {
+      throw new ProviderError('session-closed', `session ${this.id} is closed`, this.errorMeta());
+    }
+    this.permissions.reply(requestId, decision, reason);
   }
 
   /**
@@ -181,6 +215,7 @@ export abstract class ProviderSession {
     if (this.closed) return;
     await this.interrupt();
     this.closed = true;
+    this.permissions.clear('the session closed');
     try {
       await Promise.race([this.dispose(), delay(this.timeouts.disposeMs)]);
     } finally {
@@ -220,10 +255,12 @@ export abstract class ProviderSession {
       controller: new AbortController(),
       startedAt: this.now(),
       finished,
+      failure: null,
       end: (terminal) => {
         if (settled) return;
         settled = true;
         if (this.current === turn) this.current = null;
+        this.permissions.denyTurn(turnId, 'the turn ended');
         this.channel.push(terminal);
         resolve(terminal);
       },
@@ -245,9 +282,28 @@ export abstract class ProviderSession {
       emit: (draft) => {
         if (!controller.signal.aborted) this.channel.push({ ...draft, ...ids });
       },
+      requestPermission: (request) =>
+        this.permissions.request(
+          {
+            turnId: ids.turnId,
+            signal: controller.signal,
+            emit: (draft) => {
+              if (!controller.signal.aborted) this.channel.push({ ...draft, ...ids });
+            },
+            fail: (error) => {
+              turn.failure ??= error;
+              void this.abortTurn(turn);
+            },
+          },
+          request,
+        ),
     };
     try {
       const outcome = await this.runTurn(input, context);
+      if (turn.failure !== null) {
+        turn.end(this.errorEvent(ids, turn.failure));
+        return;
+      }
       turn.end({
         type: 'done',
         ...ids,
@@ -256,8 +312,17 @@ export abstract class ProviderSession {
         durationMs: this.elapsed(turn.startedAt),
       });
     } catch (error) {
-      turn.end(controller.signal.aborted ? this.interrupted(turn) : this.errorEvent(ids, error));
+      if (turn.failure !== null) turn.end(this.errorEvent(ids, turn.failure));
+      else
+        turn.end(controller.signal.aborted ? this.interrupted(turn) : this.errorEvent(ids, error));
     }
+  }
+
+  /** Abort a turn and wait for it, force-stopping it if it ignores the abort for `interruptMs`. */
+  private async abortTurn(turn: ActiveTurn): Promise<void> {
+    turn.controller.abort();
+    const settled = await Promise.race([turn.finished, delay(this.timeouts.interruptMs)]);
+    if (settled === 'timeout') this.forceStop(turn);
   }
 
   private forceStop(turn: ActiveTurn): void {
@@ -269,11 +334,12 @@ export abstract class ProviderSession {
     turn.end(
       this.errorEvent(
         turn.ids,
-        new ProviderError(
-          'interrupt-timeout',
-          `the turn did not stop within ${String(this.timeouts.interruptMs)} ms of the interrupt and was force-stopped`,
-          this.errorMeta(),
-        ),
+        turn.failure ??
+          new ProviderError(
+            'interrupt-timeout',
+            `the turn did not stop within ${String(this.timeouts.interruptMs)} ms of the interrupt and was force-stopped`,
+            this.errorMeta(),
+          ),
       ),
     );
   }

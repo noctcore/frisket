@@ -17,9 +17,17 @@ export {
   nodeCommandRunner,
 } from './process/command-runner.ts';
 export {
+  isInsideFolder,
+  type PermissionAnswer,
+  type PermissionRequest,
+  summarizeInput,
+} from './permission-broker.ts';
+export {
+  DEFAULT_SESSION_TIMEOUTS,
   ProviderSession,
   type SessionOptions,
   type SessionState,
+  type SessionTimeouts,
   type TerminalEvent,
   type TurnContext,
   type TurnEventDraft,
