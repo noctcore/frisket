@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 
+import { trapTab } from './focusable.ts';
 import { type ToastApi, ToastContext, type ToastEntry, type ToastInput } from './toast-context.ts';
 
 /** How long a toast without an action stays on screen. */
@@ -96,5 +97,31 @@ export function useToastHost(target: HTMLElement | null): HTMLElement {
     },
     [host],
   );
+  useModalKeys(host, target);
   return host;
+}
+
+/**
+ * Keeps the dialog's keyboard rules for keys pressed on a toast inside it. The toast region is a
+ * React portal, so its key events travel up the React tree, never reaching the dialog's
+ * `onKeyDown`: a native listener on the host applies the Tab trap and turns Escape into the
+ * dialog's `cancel`, which closes it once (the default is prevented so the browser does not
+ * send a second one).
+ */
+function useModalKeys(host: HTMLElement, modal: HTMLElement | null): void {
+  useEffect(() => {
+    if (modal === null) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        if (trapTab(modal, event.shiftKey, document.activeElement)) event.preventDefault();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        modal.dispatchEvent(new Event('cancel', { cancelable: true }));
+      }
+    };
+    host.addEventListener('keydown', onKeyDown);
+    return () => {
+      host.removeEventListener('keydown', onKeyDown);
+    };
+  }, [host, modal]);
 }
