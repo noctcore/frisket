@@ -148,6 +148,15 @@
     color: HighlightText;
     border-color: Highlight;
   }
+  /* Labels inside keep their own colour class, which `forced-color-adjust: none` lets through. */
+  .segment[aria-checked='true'] *,
+  .tab[aria-selected='true'] *,
+  .tab[aria-current='page'] *,
+  .rail-item[aria-current='page'] *,
+  .rail-item[aria-current='true'] *,
+  .chip[data-selected] * {
+    color: inherit;
+  }
 
   .progress-track {
     border: 1px solid CanvasText;

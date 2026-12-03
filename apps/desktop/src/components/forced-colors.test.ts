@@ -24,6 +24,18 @@ describe('forced colors', () => {
     }
   });
 
+  it('gives the labels inside a selected item HighlightText, not their own colour class', () => {
+    for (const selector of [
+      ".rail-item[aria-current='page'] *",
+      ".rail-item[aria-current='true'] *",
+      ".tab[aria-current='page'] *",
+      ".segment[aria-checked='true'] *",
+      '.chip[data-selected] *',
+    ]) {
+      expect(rule(selector), selector).toContain('color: inherit');
+    }
+  });
+
   it('draws keyboard focus as a thicker outline outside the selection border', () => {
     const body = rule('.focus-ring:focus-visible');
     expect(body).toContain('outline: 3px solid CanvasText');
