@@ -1,0 +1,157 @@
+/*
+ * Behaviour the components share: press feedback, the focus ring, the switch, segmented control,
+ * tabs and progress bar states, and their reduced-motion and forced-colors fallbacks. Layout and
+ * colour live in the components as Tailwind utilities; this file holds what utilities cannot say
+ * cleanly (state selectors, keyframes, forced-colors system colours).
+ */
+
+@layer components {
+  /* Press: scale(.97) over 160 ms. Hover changes colour only, never size or position. */
+  .press {
+    transition-property: transform, background-color, border-color, color, box-shadow;
+    transition-duration:
+      var(--duration-press), var(--duration-fast), var(--duration-fast), var(--duration-fast),
+      var(--duration-fast);
+    transition-timing-function: var(--ease-out);
+  }
+  .press:active:not(:disabled, [aria-disabled='true']) {
+    transform: scale(var(--press-scale));
+  }
+
+  .focus-ring:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* Switch: the thumb slides with transform; on is ink, never the accent. */
+  .switch-track {
+    background: var(--surface-3);
+    box-shadow: inset 0 0 0 1px var(--ctl);
+  }
+  .switch-track[aria-checked='true'] {
+    background: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--ink);
+  }
+  .switch-thumb {
+    background: var(--ink-3);
+    transition: transform var(--duration-base) var(--ease-out);
+  }
+  [aria-checked='true'] > .switch-thumb {
+    background: var(--surface);
+    box-shadow: 0 1px 2px var(--sh-2);
+    transform: translateX(16px);
+  }
+
+  /* Progress: the fill scales on the x axis so nothing reflows. */
+  .progress-fill {
+    transform-origin: left center;
+    transition: transform var(--duration-base) var(--ease-out);
+  }
+  .progress-indeterminate {
+    width: 40%;
+    animation: progress-slide 1.4s var(--ease-out) infinite;
+  }
+
+  /* Overlays enter with opacity and a slight scale from where they come from. */
+  .pop-in {
+    animation: pop-in var(--duration-base) var(--ease-out);
+  }
+
+  .dialog::backdrop {
+    background: rgb(14 17 20 / 0.45);
+  }
+
+  .skip-link {
+    transform: translateY(calc(-100% - 32px));
+    transition: transform var(--duration-base) var(--ease-out);
+  }
+  .skip-link:focus-visible {
+    transform: translateY(0);
+  }
+
+  .dot-table {
+    background-color: var(--bg);
+    background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.3px);
+    background-size: 16px 16px;
+  }
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+  .pop-in {
+    animation: none;
+  }
+}
+
+/*
+ * Forced colors: the system palette replaces ours, so every state that was shown by a fill gets a
+ * system colour or a border instead.
+ */
+@media (forced-colors: active) {
+  .switch-track {
+    forced-color-adjust: none;
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  .switch-track[aria-checked='true'] {
+    background: Highlight;
+    box-shadow: inset 0 0 0 1px Highlight;
+  }
+  .switch-thumb {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
+  }
+  [aria-checked='true'] > .switch-thumb {
+    background: HighlightText;
+  }
+
+  .segment[aria-checked='true'],
+  .tab[aria-selected='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 1px solid Highlight;
+  }
+
+  .progress-track {
+    border: 1px solid CanvasText;
+  }
+  .progress-fill,
+  .progress-indeterminate {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .skip-link {
+    border: 2px solid CanvasText;
+  }
+
+  .focus-ring:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .dot-table {
+    background-image: none;
+  }
+}
