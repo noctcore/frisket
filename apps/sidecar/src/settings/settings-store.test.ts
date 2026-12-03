@@ -27,6 +27,7 @@ import {
   SETTINGS_MAX_BYTES,
   SettingsStore,
 } from './settings-store.ts';
+import { readBounded } from '../fs/bounded-read.ts';
 
 const FIXTURE_V1 = fileURLToPath(new URL('../fixtures/settings/settings-v1.json', import.meta.url));
 const CLOCK = new Date('2026-12-03T09:15:30.123Z');
@@ -60,10 +61,11 @@ function store<S extends { readonly version: number } = Settings>(
 
 const errno = (code: string): Error => Object.assign(new Error(`${code}: busy`), { code });
 
-/** Real file operations, with a rename that fails while `failing` returns true. */
+/** Real file operations, with a rename that fails while `failing` returns an errno. */
 function flakyFs(failing: () => string | null): SettingsFs & { renames: number } {
   const fs = {
     renames: 0,
+    read: readBounded,
     rename: async (from: string, to: string) => {
       fs.renames += 1;
       const code = failing();
@@ -71,6 +73,22 @@ function flakyFs(failing: () => string | null): SettingsFs & { renames: number }
       await rename(from, to);
     },
     copyFileExclusive: (from: string, to: string) => copyFile(from, to, constants.COPYFILE_EXCL),
+  };
+  return fs;
+}
+
+/** Real file operations, with a backup copy that fails while `failing` returns an errno. */
+function flakyCopyFs(failing: () => string | null): SettingsFs & { copies: number } {
+  const fs = {
+    copies: 0,
+    read: readBounded,
+    rename,
+    copyFileExclusive: async (from: string, to: string) => {
+      fs.copies += 1;
+      const code = failing();
+      if (code !== null) throw errno(code);
+      await copyFile(from, to, constants.COPYFILE_EXCL);
+    },
   };
   return fs;
 }
@@ -227,11 +245,47 @@ describe('a bad file that cannot be moved aside', () => {
     expect(await readJson(SETTINGS_FILE)).toMatchObject({ theme: 'dark' });
   });
 
+  it('unblocks when the person moved the bad file away', async () => {
+    await writeFile(path, BAD);
+    let present = true;
+    // Locked while it is there; once it is gone the real rename reports ENOENT.
+    const fs = flakyFs(() => (present ? 'EPERM' : null));
+    const settings = store(SETTINGS_FORMAT, { fs });
+    await settings.load();
+    await expect(settings.update({ theme: 'dark' })).rejects.toThrow(SettingsFileBlockedError);
+
+    await rm(path);
+    present = false;
+    await expect(settings.update({ theme: 'dark' })).resolves.toMatchObject({ theme: 'dark' });
+    expect(await readJson(SETTINGS_FILE)).toMatchObject({ theme: 'dark' });
+  });
+
   it('does not retry an error that is not a lock', async () => {
     await writeFile(path, BAD);
     const fs = flakyFs(() => 'EXDEV');
     await store(SETTINGS_FORMAT, { fs }).load();
     expect(fs.renames).toBe(1);
+  });
+});
+
+describe('reading the settings file', () => {
+  it('retries a read that fails with a Windows lock error', async () => {
+    await writeFile(path, await readFile(FIXTURE_V1));
+    let failures = 2;
+    let reads = 0;
+    const fs: SettingsFs = {
+      read: (file, max) => {
+        reads += 1;
+        return failures-- > 0 ? Promise.reject(errno('EBUSY')) : readBounded(file, max);
+      },
+      rename,
+      copyFileExclusive: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
+    };
+    const settings = store(SETTINGS_FORMAT, { fs });
+    await settings.load();
+    expect(reads).toBe(3);
+    expect(settings.recovery()).toBeNull();
+    expect(settings.current()).toMatchObject({ theme: 'dark' });
   });
 });
 
@@ -318,15 +372,44 @@ describe('a version bump', () => {
   it('does not write the new version when the backup copy fails', async () => {
     const original = await readFile(FIXTURE_V1, 'utf8');
     await writeFile(path, original);
-    const fs: SettingsFs = {
-      rename,
-      copyFileExclusive: () => Promise.reject(errno('ENOSPC')),
-    };
-    const settings = store(format(renameTheme), { fs });
+    const settings = store(format(renameTheme), { fs: flakyCopyFs(() => 'ENOSPC') });
     await settings.load();
     expect(settings.current()).toMatchObject({ version: 2, appearance: 'dark' });
     expect(await readFile(path, 'utf8')).toBe(original);
     expect(await files()).toEqual([SETTINGS_FILE]);
+  });
+
+  it('refuses an update after a failed copy and keeps the old version bytes', async () => {
+    const original = await readFile(FIXTURE_V1, 'utf8');
+    await writeFile(path, original);
+    const settings = store(format(renameTheme), { fs: flakyCopyFs(() => 'EBUSY') });
+    await settings.load();
+    await expect(settings.update({ defaultModel: 'opus' })).rejects.toBeInstanceOf(
+      SettingsFileBlockedError,
+    );
+    expect(await readFile(path, 'utf8')).toBe(original);
+    expect(await files()).toEqual([SETTINGS_FILE]);
+  });
+
+  it('retries the copy on a lock, then backs up and saves once it works', async () => {
+    const original = await readFile(FIXTURE_V1, 'utf8');
+    await writeFile(path, original);
+    let locked = true;
+    let transient = 2;
+    const fs = flakyCopyFs(() => (locked ? 'EBUSY' : transient-- > 0 ? 'EPERM' : null));
+    const settings = store(format(renameTheme), { fs });
+    await settings.load();
+    expect(fs.copies).toBe(5);
+
+    locked = false;
+    await expect(settings.update({ defaultModel: 'opus' })).resolves.toMatchObject({
+      version: 2,
+      defaultModel: 'opus',
+    });
+    const backups = (await files()).filter((name) => name.includes('.v1-'));
+    expect(backups).toHaveLength(1);
+    expect(await readFile(join(dir, backups[0] ?? ''), 'utf8')).toBe(original);
+    expect(await readJson(SETTINGS_FILE)).toMatchObject({ version: 2, defaultModel: 'opus' });
   });
 
   it.each([

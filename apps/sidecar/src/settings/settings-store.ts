@@ -13,7 +13,7 @@ import type { z } from 'zod';
 
 import { now } from '../clock.ts';
 import { retryTransient, writeFileAtomic } from '../fs/atomic-write.ts';
-import { readBounded } from '../fs/bounded-read.ts';
+import { type BoundedRead, readBounded } from '../fs/bounded-read.ts';
 import {
   migrateSettings,
   type RawSettings,
@@ -44,15 +44,16 @@ export const SETTINGS_FORMAT: SettingsFormat<Settings> = {
 export const SETTINGS_MAX_BYTES = 1024 * 1024;
 
 /**
- * Refused update: the unusable settings file could not be moved aside at startup and still
- * cannot, so writing would destroy it without a backup.
+ * Refused update: the settings file on disk has no backup yet (an unusable file that could not be
+ * moved aside, or an older version whose backup copy failed), so writing would destroy it. The
+ * message goes to the UI over the wire, so it names no path; the log line has the details.
  */
 export class SettingsFileBlockedError extends Error {
   readonly code = 'settings-file-blocked';
 
-  constructor(path: string, cause: unknown) {
+  constructor() {
     super(
-      `the settings file ${path} could not be read and could not be backed up, so it is left as it is and settings cannot be saved: ${String(cause)}`,
+      'the settings file could not be backed up, so it is left as it is and settings cannot be saved until it can be; close any program using it, or move it away, and try again',
     );
     this.name = 'SettingsFileBlockedError';
   }
@@ -60,14 +61,24 @@ export class SettingsFileBlockedError extends Error {
 
 /** The file operations the store uses, injectable so tests can make them fail. */
 export interface SettingsFs {
+  readonly read: (path: string, maxBytes: number) => Promise<BoundedRead>;
   readonly rename: (from: string, to: string) => Promise<void>;
   readonly copyFileExclusive: (from: string, to: string) => Promise<void>;
 }
 
 const nodeFs: SettingsFs = {
+  read: readBounded,
   rename,
   copyFileExclusive: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
 };
+
+/** The backup still owed before the file on disk may be overwritten. */
+type PendingBackup =
+  | { readonly kind: 'move-aside'; readonly backupPath: string }
+  | { readonly kind: 'copy-old-version'; readonly backupPath: string };
+
+const isMissing = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 
 /** A partial update; `undefined` leaves a field as it is. */
 export type PatchOf<S> = { readonly [K in Exclude<keyof S, 'version'>]?: S[K] | undefined };
@@ -108,8 +119,8 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
   private readonly now: () => Date;
   private readonly fs: SettingsFs;
   private settings: S;
-  /** Set while an unusable file is still in place because moving it aside failed. */
-  private blocked: { readonly backupPath: string } | null = null;
+  /** Set while the file on disk still needs its backup; updates are refused until it is made. */
+  private pending: PendingBackup | null = null;
   private recovered: SettingsRecovery | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -167,7 +178,7 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
   private async read(): Promise<LoadOutcome<S>> {
     let text: string;
     try {
-      const read = await retryTransient(() => readBounded(this.path, SETTINGS_MAX_BYTES));
+      const read = await retryTransient(() => this.fs.read(this.path, SETTINGS_MAX_BYTES));
       if ('tooLarge' in read) {
         const limit = String(SETTINGS_MAX_BYTES);
         return { kind: 'broken', reason: 'unreadable', message: `larger than ${limit} bytes` };
@@ -225,7 +236,7 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
       await retryTransient(() => this.fs.rename(this.path, backupPath));
     } catch (error) {
       kept = null;
-      this.blocked = { backupPath };
+      this.pending = { kind: 'move-aside', backupPath };
       this.log(`settings: could not back up ${this.path}: ${String(error)}`);
     }
     this.log(`settings: ${message}; using the defaults${kept === null ? '' : `, kept ${kept}`}`);
@@ -233,32 +244,55 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
     this.recovered = { reason, message, backupPath: kept };
   }
 
-  /** Try once more to move a blocked file aside; refuse the write if it still fails. */
+  /**
+   * Make the backup still owed, or refuse the write. A file that is gone (the person moved or
+   * deleted it, as the error suggests) has nothing left to protect, so that unblocks too.
+   */
   private async unblock(): Promise<void> {
-    if (this.blocked === null) return;
-    const { backupPath } = this.blocked;
+    const pending = this.pending;
+    if (pending === null) return;
     try {
-      await retryTransient(() => this.fs.rename(this.path, backupPath));
+      await this.makeBackup(pending);
     } catch (error) {
-      throw new SettingsFileBlockedError(this.path, error);
+      if (!isMissing(error)) {
+        this.log(`settings: still cannot back up ${this.path}: ${String(error)}`);
+        throw new SettingsFileBlockedError();
+      }
+      this.log(`settings: ${this.path} is gone, nothing to back up`);
+      this.pending = null;
+      return;
     }
-    this.blocked = null;
-    if (this.recovered !== null) this.recovered = { ...this.recovered, backupPath };
-    this.log(`settings: kept ${backupPath}`);
+    this.pending = null;
+    if (pending.kind === 'move-aside' && this.recovered !== null) {
+      this.recovered = { ...this.recovered, backupPath: pending.backupPath };
+    }
+    this.log(`settings: kept ${pending.backupPath}`);
+  }
+
+  private makeBackup(pending: PendingBackup): Promise<void> {
+    return retryTransient(() =>
+      pending.kind === 'move-aside'
+        ? this.fs.rename(this.path, pending.backupPath)
+        : this.fs.copyFileExclusive(this.path, pending.backupPath),
+    );
   }
 
   /**
    * Keep the old file under a name no other migration uses, then write the migrated one. When the
-   * copy fails nothing is written: the old file stays on disk and the migration runs again on the
-   * next start.
+   * copy fails nothing is written and updates are refused until a retried copy succeeds, so the
+   * old version is never overwritten without a backup.
    */
   private async persistMigration(from: number): Promise<void> {
-    const backupPath = `${this.path}.v${String(from)}-${fileStamp(this.now())}.bak`;
+    const pending: PendingBackup = {
+      kind: 'copy-old-version',
+      backupPath: `${this.path}.v${String(from)}-${fileStamp(this.now())}.bak`,
+    };
     try {
-      await this.fs.copyFileExclusive(this.path, backupPath);
+      await this.makeBackup(pending);
     } catch (error) {
+      this.pending = pending;
       this.log(
-        `settings: could not back up the version ${String(from)} file, not migrating it on disk: ${String(error)}`,
+        `settings: could not back up the version ${String(from)} file, not migrating it on disk yet: ${String(error)}`,
       );
       return;
     }
