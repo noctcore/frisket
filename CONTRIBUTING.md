@@ -125,9 +125,10 @@ pnpm version:check      # fail when the version files disagree
 ```
 
 A change someone using the app would notice needs a changeset naming `@frisket/desktop`: a new
-screen or behaviour is `minor` and a fix is `patch` while the version is 0.x. Docs, tests, CI and
-internal refactors do not need one; add an empty one with `pnpm changeset --empty` if you want the
-changeset check to pass explicitly. Write the summary for a reader of the changelog.
+screen or behaviour is `minor` and a fix is `patch` while the version is 0.x. The changeset check
+fails on any change under `apps/desktop/` without one, Rust and tests included, so add an empty one
+with `pnpm changeset --empty` for internal changes there. Docs and CI changes outside `apps/desktop/`
+need none. Write the summary for a reader of the changelog.
 
 ## Writing style
 

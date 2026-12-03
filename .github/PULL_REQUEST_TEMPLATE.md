@@ -23,7 +23,7 @@ Closes #
 
 ## Checklist
 
-- [ ] A changeset in `.changeset/` (`pnpm changeset`) if the change is visible to someone using the app; none for docs, tests, CI and refactors
+- [ ] A changeset in `.changeset/` (`pnpm changeset`) if the change is visible to someone using the app; an empty one (`pnpm changeset --empty`) for other changes under `apps/desktop/`
 - [ ] `pnpm gate` passes locally
 - [ ] Wire changes ran `pnpm codegen` and committed the regenerated files
 - [ ] The PR carries a type label and `area: *` labels (copy them from the issue it closes)
