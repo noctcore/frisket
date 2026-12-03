@@ -14,7 +14,14 @@ interface IProbe {
   /** A repo-relative path the probe pretends to live at. It is never written to disk. */
   readonly file: string;
   readonly specifier: string;
-  readonly kind?: 'static' | 'dynamic' | 'dynamic-expr';
+  readonly kind?:
+    | 'static'
+    | 'dynamic'
+    | 'dynamic-expr'
+    | 'require'
+    | 'require-expr'
+    | 'create-require'
+    | 'cjs-dynamic';
 }
 
 /**
@@ -31,10 +38,40 @@ export const BOUNDARY_PROBES: readonly IProbe[] = [
     file: 'apps/desktop/src/boundary-probe.ts',
     specifier: '../../../packages/providers/src/index.ts',
   },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    specifier: 'react/../../packages/providers/src/index.ts',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    specifier: 'lucide-react/../../../../packages/providers/src/index.ts',
+  },
   { file: 'apps/desktop/src/boundary-probe.ts', specifier: '<dynamic>', kind: 'dynamic-expr' },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    specifier: '<dynamic-require>',
+    kind: 'require-expr',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    specifier: '<create-require>',
+    kind: 'create-require',
+  },
   { file: 'apps/desktop/src/boundary-probe.tsx', specifier: 'node:fs' },
   { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: 'node:fs' },
   { file: 'apps/desktop/src/boundary-probe.mts', specifier: 'node:fs' },
+  { file: 'apps/desktop/src/boundary-probe.cts', specifier: 'node:fs' },
+  { file: 'apps/desktop/src/boundary-probe.js', specifier: 'node:fs' },
+  {
+    file: 'apps/desktop/src/boundary-probe.js',
+    specifier: '@frisket/providers',
+    kind: 'require',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.cjs',
+    specifier: '@frisket/providers',
+    kind: 'cjs-dynamic',
+  },
   { file: 'apps/desktop/vite-plugins/boundary-probe.ts', specifier: '@frisket/sidecar' },
   { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '@frisket/desktop' },
   { file: 'apps/sidecar/src/boundary-probe.ts', specifier: '../../desktop/src/App.tsx' },
@@ -81,19 +118,31 @@ function loadFixtureProbes(ctx: IMetaCtx): { probes: IProbe[]; violations: IViol
       { file: 'apps/desktop/src/boundary-probe.tsx', specifier: parsed.name },
       { file: 'apps/desktop/src/boundary-probe.test.ts', specifier: parsed.name },
       { file: 'apps/desktop/src/boundary-probe.mts', specifier: parsed.name },
+      { file: 'apps/desktop/src/boundary-probe.cts', specifier: parsed.name },
+      { file: 'apps/desktop/src/boundary-probe.js', specifier: parsed.name },
+      { file: 'apps/desktop/src/boundary-probe.cjs', specifier: parsed.name, kind: 'require' },
     ],
     violations: [],
   };
 }
 
 function sourceForProbe(probe: IProbe): string {
-  if (probe.kind === 'dynamic-expr') {
-    return 'export const probe = (specifier: string) => import(specifier);\n';
+  switch (probe.kind) {
+    case 'dynamic-expr':
+      return 'export const probe = (specifier: string) => import(specifier);\n';
+    case 'dynamic':
+      return `export const probe = () => import('${probe.specifier}');\n`;
+    case 'require':
+      return `const probe = require('${probe.specifier}');\nmodule.exports = probe;\n`;
+    case 'require-expr':
+      return 'export const probe = (specifier: string) => require(specifier);\n';
+    case 'create-require':
+      return 'export const probe = () => createRequire(import.meta.url);\n';
+    case 'cjs-dynamic':
+      return `module.exports = () => import('${probe.specifier}');\n`;
+    default:
+      return `import * as probe from '${probe.specifier}';\nexport { probe };\n`;
   }
-  if (probe.kind === 'dynamic') {
-    return `export const probe = () => import('${probe.specifier}');\n`;
-  }
-  return `import * as probe from '${probe.specifier}';\nexport { probe };\n`;
 }
 
 export const boundaryProbe: IMetaRule = {
