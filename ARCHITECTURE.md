@@ -48,17 +48,18 @@ provider uses its re-exports, so an SDK upgrade touches one file.
 **Enforced by:** `noctcore-architecture/no-restricted-imports-layered` (the package and sidecar ban
 sets in `eslint.config.js`), `frisket/desktop-import-allowlist` (a fail-closed allowlist for
 `apps/desktop/src` backed by `DESKTOP_ALLOWED_IMPORTS` in `eslint.config.js`, plus
-`DESKTOP_TEST_ALLOWED_IMPORTS` for `*.test.{ts,tsx}`), `desktop-deps-allowlisted` in lint-meta
-(every runtime dependency in `apps/desktop/package.json` must be listed in
-`DESKTOP_ALLOWED_IMPORTS` on purpose), `noctcore-monorepo/no-deep-package-imports` and
-`no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
-`workspace-deps-declared` lint-meta rule (every `@frisket/*` import is a declared `workspace:*`
-dependency). Apps are leaves: neither app imports the other, by name or by relative path, and the
-`apps-not-importable` rule fails if an app declares an entry point or anything depends on one.
-The `boundary-probe` rule lints a list of forbidden imports (desktop to sidecar, desktop to
-providers, core to `node:fs`, and a fixture package that re-exports a banned Node builtin) through
-the real ESLint config and fails the gate if any of them passes, so a config edit cannot drop a
-boundary silently.
+`DESKTOP_TEST_ALLOWED_IMPORTS` for `*.test.*` and `test-setup.ts`), `desktop-deps-allowlisted` in
+lint-meta (every dependency in `apps/desktop/package.json` under `dependencies`,
+`optionalDependencies`, or `peerDependencies` must be listed in `DESKTOP_ALLOWED_IMPORTS` on
+purpose), `noctcore-monorepo/no-deep-package-imports` and `no-unexported-subpath-import` (packages
+are consumed through their `exports` only), and the `workspace-deps-declared` lint-meta rule (every
+`@frisket/*` import is a declared `workspace:*` dependency). Apps are leaves: neither app imports
+the other, by name or by relative path, and the `apps-not-importable` rule fails if an app declares
+an entry point or anything depends on one. The `boundary-probe` rule lints a list of forbidden
+imports (desktop to sidecar, desktop to providers, core to `node:fs`, dynamic non-literal imports,
+and a fixture package that re-exports a banned Node builtin across `.ts`, `.tsx`, `.test.ts`, and
+`.mts`) through the real ESLint config and fails the gate if any of them passes, so a config edit
+cannot drop a boundary silently.
 
 ## Process model
 
