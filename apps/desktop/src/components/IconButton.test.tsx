@@ -42,3 +42,15 @@ describe('IconButton', () => {
     expect([unnamed, bare]).toHaveLength(2);
   });
 });
+
+describe('IconButton label warning', () => {
+  it('warns in dev when the label is empty or blank, and not otherwise', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { rerender } = render(<IconButton label="Copy" icon={ICON} />);
+    expect(warn).not.toHaveBeenCalled();
+    rerender(<IconButton label="  " icon={ICON} />);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('no accessible name');
+    warn.mockRestore();
+  });
+});

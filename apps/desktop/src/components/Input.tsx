@@ -1,10 +1,9 @@
-import { type InputHTMLAttributes, useId } from 'react';
+import { type ComponentProps, useId } from 'react';
 
 import { cx } from './cx.ts';
 import { CONTROL_BASE, controlBorder, describedBy, Field, type FieldLabelling } from './Field.tsx';
 
-export interface InputProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, 'aria-label'>, FieldLabelling {
+export interface InputProps extends Omit<ComponentProps<'input'>, 'aria-label'>, FieldLabelling {
   /** Class for the wrapper (label, control and messages). */
   readonly fieldClassName?: string;
 }
