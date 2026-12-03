@@ -1,0 +1,9 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "build": {
+    "beforeBuildCommand": "pnpm build && pnpm --filter @frisket/sidecar build"
+  },
+  "bundle": {
+    "externalBin": ["binaries/frisket-sidecar"]
+  }
+}
