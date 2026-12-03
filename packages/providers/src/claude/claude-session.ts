@@ -7,9 +7,19 @@ import {
 } from '../provider-session.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
-import type { Options, query as sdkQuery } from './sdk.ts';
+import type { Options, PermissionResult, query as sdkQuery } from './sdk.ts';
 
 export type QueryFn = typeof sdkQuery;
+
+/** Input fields the CLI's file tools use for the path they touch. */
+const PATH_FIELDS = ['file_path', 'path', 'notebook_path'] as const;
+
+/** The paths a tool call names, so the broker can refuse anything outside the project. */
+export function toolPaths(input: Record<string, unknown>): string[] {
+  return PATH_FIELDS.map((field) => input[field]).filter(
+    (value): value is string => typeof value === 'string' && value.length > 0,
+  );
+}
 
 export type ClaudeSessionInit = SessionInit & {
   readonly launch: Launch;
@@ -50,7 +60,7 @@ export class ClaudeSession extends ProviderSession {
     const mapper = new ClaudeEventMapper();
     const stream = this.queryFn({
       prompt: input.text,
-      options: this.buildOptions(abortController),
+      options: this.buildOptions(abortController, context),
     });
     const running = { turnId: context.turnId, stream };
     this.running = running;
@@ -67,6 +77,21 @@ export class ClaudeSession extends ProviderSession {
     return mapper.finish();
   }
 
+  private async canUseTool(
+    context: TurnContext,
+    toolName: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+    blockedPath: string | undefined,
+  ): Promise<PermissionResult> {
+    const paths = toolPaths(input);
+    if (blockedPath !== undefined) paths.push(blockedPath);
+    const answer = await context.requestPermission({ toolName, input, paths, signal });
+    return answer.allow
+      ? { behavior: 'allow', updatedInput: input }
+      : { behavior: 'deny', message: answer.reason };
+  }
+
   /**
    * The CLI ignored the abort. `close()` ends the query and terminates its child process (the SDK
    * sends SIGTERM, then SIGKILL if the child is still alive after its grace period).
@@ -78,11 +103,16 @@ export class ClaudeSession extends ProviderSession {
     running.stream.close();
   }
 
-  private buildOptions(abortController: AbortController): Options {
+  private buildOptions(abortController: AbortController, context: TurnContext): Options {
     const { cwd, model, systemPrompt } = this.options;
     return {
       cwd,
       abortController,
+      // The project folder is the only directory the CLI may touch without asking; every
+      // request it raises goes to the shell through the session's permission broker.
+      additionalDirectories: [],
+      canUseTool: (toolName, input, { signal, blockedPath }) =>
+        this.canUseTool(context, toolName, input, signal, blockedPath),
       pathToClaudeCodeExecutable: this.launch.path,
       ...(this.launch.runtime === null ? {} : { executable: this.launch.runtime }),
       env: { ...this.env },
