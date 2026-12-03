@@ -2,7 +2,13 @@ import type { SessionEvent } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { ProviderError } from './errors.ts';
-import { ProviderSession, type SessionInit, type TurnOutcome } from './provider-session.ts';
+import {
+  ProviderSession,
+  type SessionInit,
+  type TurnContext,
+  type TurnInput,
+  type TurnOutcome,
+} from './provider-session.ts';
 import { FakeProvider } from './testing/fake-provider.ts';
 
 /** A provider that ignores the abort signal and never finishes disposing. */
@@ -13,6 +19,14 @@ class StuckSession extends ProviderSession {
 
   protected override dispose(): Promise<void> {
     return new Promise(() => undefined);
+  }
+}
+
+/** Emits one text event and completes. */
+class OneTextSession extends ProviderSession {
+  protected override runTurn(_input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
+    context.emit({ type: 'text', text: 'hi' });
+    return Promise.resolve({ reason: 'completed' });
   }
 }
 
@@ -107,5 +121,38 @@ describe('ProviderSession', () => {
     await ended;
     expect(seen).toEqual(['done']);
     expect(session.state).toBe('closed');
+  });
+
+  it('is already running when listeners see the started event', async () => {
+    const session = await new FakeProvider().startSession({ cwd: '/tmp' });
+    const states: string[] = [];
+    session.onEvent((event) => {
+      if (event.type === 'started') states.push(session.state);
+    });
+    await session.send({ text: 'go' }).finished;
+    expect(states).toEqual(['running']);
+    await session.close();
+  });
+
+  it('keeps the turn consistent when a listener throws', async () => {
+    const reported: unknown[] = [];
+    const started = new OneTextSession({
+      id: 'listener-1',
+      providerId: 'fake',
+      options: { cwd: '/tmp' },
+      onListenerError: (error) => reported.push(error),
+    });
+    const seen: string[] = [];
+    started.onEvent(() => {
+      throw new Error('listener bug');
+    });
+    started.onEvent((event) => seen.push(event.type));
+    const terminal = await started.send({ text: 'go' }).finished;
+    expect(terminal.type).toBe('done');
+    expect(started.state).toBe('idle');
+    expect(seen.at(0)).toBe('started');
+    expect(seen.at(-1)).toBe('done');
+    expect(reported.length).toBe(seen.length);
+    await started.close();
   });
 });
