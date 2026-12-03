@@ -23,19 +23,45 @@ export type CommandRunner = (
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+/** Characters cmd.exe treats specially outside quotes; each is escaped with a caret. */
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+/**
+ * Quote one argument for a program run through cmd.exe. Quotes and the backslashes before them
+ * are escaped for the program's own parser, then every cmd metacharacter is escaped twice: once
+ * for the cmd.exe line Frisket builds, and once more because a `.cmd` shim expands `%*` and cmd
+ * parses that line again.
+ */
+export function escapeCmdArgument(arg: string): string {
+  const forProgram = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+  return forProgram.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
+}
+
+export interface Invocation {
+  readonly file: string;
+  readonly args: string[];
+  /** Pass the arguments to Windows as written, with no extra quoting by Node. */
+  readonly verbatim: boolean;
+}
+
 /**
  * Windows cannot execute a `.cmd` or `.bat` shim directly without a shell. Route it through
- * `cmd.exe /d /s /c` with the arguments the caller fixed; none of them come from user input.
+ * `cmd.exe /d /s /c "<line>"`, the form Node itself uses. With `/s`, cmd strips the first and
+ * last quote of the line, so the program path keeps its own quotes (a path such as
+ * `C:\\Users\\John Doe\\R&D\\claude.cmd` stays one token and `&` stays literal) and every
+ * argument is escaped by {@link escapeCmdArgument}. A `%` in the program path itself would still
+ * expand; install paths do not contain one.
  */
 export function resolveInvocation(
   program: string,
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
-): { file: string; args: string[] } {
+): Invocation {
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(program)) {
-    return { file: 'cmd.exe', args: ['/d', '/s', '/c', `"${program}"`, ...args] };
+    const line = [`"${program}"`, ...args.map(escapeCmdArgument)].join(' ');
+    return { file: 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
   }
-  return { file: program, args: [...args] };
+  return { file: program, args: [...args], verbatim: false };
 }
 
 export const nodeCommandRunner: CommandRunner = (program, args, options = {}) => {
@@ -47,7 +73,7 @@ export const nodeCommandRunner: CommandRunner = (program, args, options = {}) =>
       {
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         windowsHide: true,
-        windowsVerbatimArguments: invocation.file === 'cmd.exe',
+        windowsVerbatimArguments: invocation.verbatim,
         maxBuffer: 1024 * 1024,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         ...(options.env === undefined ? {} : { env: options.env }),
