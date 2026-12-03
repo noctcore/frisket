@@ -2,7 +2,7 @@ import { useEffect, useReducer, useState } from 'react';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-/** The theme in the `theme` query parameter (`?kit&theme=dark`), else the system's. */
+/** The theme in the `theme` query parameter (`#/kit?theme=dark`), else the system's. */
 export function themeFromSearch(search: string): ThemeMode {
   const theme = new URLSearchParams(search).get('theme');
   return theme === 'light' || theme === 'dark' ? theme : 'system';
@@ -17,7 +17,12 @@ export interface KitShell {
 
 /** The kit's shell state: the page theme (pinned on the root element) and the rail selection. */
 export function useKitShell(): KitShell {
-  const [theme, setTheme] = useState<ThemeMode>(() => themeFromSearch(window.location.search));
+  // The app routes on the hash, so the kit's query string sits after the `?` inside it.
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const hash = window.location.hash;
+    const query = hash.includes('?') ? hash.slice(hash.indexOf('?')) : '';
+    return themeFromSearch(query);
+  });
   const [railItem, setRailItem] = useState('tokens');
   useEffect(() => {
     const root = document.documentElement;

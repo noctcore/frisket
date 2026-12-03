@@ -18,6 +18,7 @@
     "@frisket/contracts": "workspace:*",
     "@frisket/core": "workspace:*",
     "@frisket/tokens": "workspace:*",
+    "@tanstack/react-router": "1.170.46",
     "@tauri-apps/api": "2.12.5",
     "@tauri-apps/plugin-opener": "2.7.3",
     "lucide-react": "1.81.0",

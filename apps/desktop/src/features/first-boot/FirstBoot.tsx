@@ -18,7 +18,7 @@ export function FirstBoot({ client }: FirstBootProps) {
         ))
       : null;
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-8">
+    <div className="mx-auto flex w-full max-w-xl flex-col gap-6 pt-10">
       <header>
         <p className="font-mono text-xs uppercase tracking-wider text-ink-3">{PRODUCT.name}</p>
         <h1 className="mt-1 text-lg font-semibold text-ink">Agent setup</h1>
@@ -47,6 +47,6 @@ export function FirstBoot({ client }: FirstBootProps) {
         </button>
       </div>
       <p className="font-mono text-xs text-ink-3">via {client.transport.name}</p>
-    </main>
+    </div>
   );
 }
