@@ -2,7 +2,9 @@
  * Dev-only bridge so the UI can run in a plain browser (`pnpm dev:web`) against the real sidecar.
  * It spawns the sidecar with Bun and exposes one local endpoint, POST /__frisket/rpc, that relays
  * a request and returns its response. Inside Tauri the Rust supervisor does this job instead; the
- * plugin only exists in `vite serve` and never ships in a build.
+ * plugin only exists in `vite serve` and never ships in a build. The endpoint answers only the dev
+ * page itself (checked by Origin), so another site open in the same browser cannot drive the
+ * sidecar through it.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -17,6 +19,28 @@ const SIDECAR_ENTRY = fileURLToPath(new URL('../../sidecar/src/main.ts', import.
 interface Pending {
   resolve: (line: string) => void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+/** The id of a response or error line, or null for anything else (events, logs, bad lines). */
+export function replyId(line: string): string | null {
+  let message: unknown;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof message !== 'object' || message === null || !('id' in message)) return null;
+  return typeof message.id === 'string' ? message.id : null;
+}
+
+/** The origins the dev page is served from. */
+export function allowedOrigins(port: number): ReadonlySet<string> {
+  return new Set([`http://127.0.0.1:${String(port)}`, `http://localhost:${String(port)}`]);
+}
+
+/** Browsers send Origin on every POST; a missing or foreign one is refused. */
+export function isAllowedOrigin(origin: string | undefined, allowed: ReadonlySet<string>): boolean {
+  return origin !== undefined && allowed.has(origin);
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -46,9 +70,9 @@ export function sidecarBridge(): Plugin {
         const line = buffered.slice(0, newline);
         buffered = buffered.slice(newline + 1);
         newline = buffered.indexOf('\n');
-        const id = (JSON.parse(line) as { id?: unknown }).id;
-        const waiter = typeof id === 'string' ? pending.get(id) : undefined;
-        if (waiter !== undefined && typeof id === 'string') {
+        const id = replyId(line);
+        const waiter = id === null ? undefined : pending.get(id);
+        if (waiter !== undefined && id !== null) {
           clearTimeout(waiter.timer);
           pending.delete(id);
           waiter.resolve(line);
@@ -93,9 +117,15 @@ export function sidecarBridge(): Plugin {
     name: 'frisket-sidecar-bridge',
     apply: 'serve',
     configureServer(server) {
+      const allowed = allowedOrigins(server.config.server.port);
       server.middlewares.use(ENDPOINT, (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
+          res.end();
+          return;
+        }
+        if (!isAllowedOrigin(req.headers.origin, allowed)) {
+          res.statusCode = 403;
           res.end();
           return;
         }
