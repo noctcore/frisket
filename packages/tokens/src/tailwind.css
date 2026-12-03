@@ -1,0 +1,45 @@
+/*
+ * Maps the tokens onto Tailwind v4 theme keys, so utilities such as bg-surface, text-ink-2,
+ * border-line, rounded-panel and p-4 resolve to the token variables. Import after tailwindcss.
+ */
+@import './tokens.css';
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-dot: var(--dot);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-ctl: var(--ctl);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-pass: var(--pass);
+  --color-pass-soft: var(--pass-soft);
+  --color-warn: var(--warn);
+  --color-fail: var(--fail);
+  --color-fail-soft: var(--fail-soft);
+
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-mono);
+
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-md: var(--text-md);
+  --text-lg: var(--text-lg);
+
+  --spacing: var(--space-1);
+
+  --radius-ctl: var(--radius-ctl);
+  --radius-node: var(--radius-node);
+  --radius-panel: var(--radius-panel);
+  --radius-pill: var(--radius-pill);
+
+  --shadow-panel: var(--shadow);
+  --ease-out: var(--ease-out);
+}
