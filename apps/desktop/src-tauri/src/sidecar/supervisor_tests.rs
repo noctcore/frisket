@@ -93,6 +93,7 @@ impl Launcher for FakeLauncher {
             stdout: Box::new(shell_stdout),
             stderr: None,
             child: None,
+            guard: None,
         })
     }
 }

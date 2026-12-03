@@ -2,6 +2,8 @@
 //! that correlates requests with responses, forwards events and restarts it after a crash.
 
 mod framing;
+#[cfg(windows)]
+mod job;
 mod launcher;
 mod supervisor;
 
