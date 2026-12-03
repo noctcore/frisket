@@ -116,6 +116,56 @@ describe('ToastProvider', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  describe('keys pressed on a toast inside a modal', () => {
+    /** An open dialog with two controls and a toast shown from inside it. */
+    async function toastInDialog() {
+      const onClose = vi.fn();
+      const user = userEvent.setup();
+      function Trap() {
+        const toast = useToast();
+        return (
+          <Dialog open onClose={onClose} title="Settings">
+            <button type="button" onClick={() => toast.show({ title: 'Copied' })}>
+              Copy
+            </button>
+            <button type="button">Rename</button>
+          </Dialog>
+        );
+      }
+      render(
+        <ToastProvider>
+          <Trap />
+        </ToastProvider>,
+      );
+      await user.click(screen.getByRole('button', { name: 'Copy' }));
+      const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+      dismiss.focus();
+      return { user, onClose, dismiss, dialog: screen.getByRole('dialog', { name: 'Settings' }) };
+    }
+
+    it('Tab from the last control, a toast button, wraps to the first control in the dialog', async () => {
+      const { user, dialog } = await toastInDialog();
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+    });
+
+    it('Shift+Tab from the first control reaches the toast, and Tab goes back in', async () => {
+      const { user, dismiss } = await toastInDialog();
+      screen.getByRole('button', { name: 'Close' }).focus();
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(dismiss);
+      await user.tab();
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+    });
+
+    it('Escape on a toast button closes the dialog exactly once', async () => {
+      const { user, onClose } = await toastInDialog();
+      await user.keyboard('{Escape}');
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('keeps the same toast, and its dismiss timer, when a modal opens over it', () => {
     vi.useFakeTimers();
     function Late({ open }: { readonly open: boolean }) {
