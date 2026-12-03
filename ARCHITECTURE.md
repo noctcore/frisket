@@ -264,6 +264,9 @@ that changes on the way (renamed away and replaced by a link) stops the write wi
 `folder-changed`, and a failed write removes only entries that are still its own (files whose
 identity still matches, folders with `rmdir`, which never removes a folder that holds something).
 When a folder changed, nothing is removed and the result lists the files left in `leftFiles`.
+These checks narrow the race to the moment between a check and the next file system call; they
+do not make a write atomic against a process that keeps changing the folder (a swap right after
+the last check is still followed by the next `open` or `unlink`).
 
 **A generated project needs pnpm.** The template ships a pnpm lockfile and the manifest says
 `packageManager: 'pnpm'`, so the dev server (#25) installs with it and first boot should check that
