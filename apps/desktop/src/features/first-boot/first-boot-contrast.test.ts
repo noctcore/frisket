@@ -1,6 +1,11 @@
 import { COLOR_VALUES, contrastRatio, type Theme } from '@frisket/tokens';
 import { describe, expect, it } from 'vitest';
 
+import cliCard from './CliCard.tsx?raw';
+import commandLine from './CommandLine.tsx?raw';
+import firstBoot from './FirstBoot.tsx?raw';
+import nextStep from './NextStep.tsx?raw';
+
 type Token = keyof typeof COLOR_VALUES;
 
 /**
@@ -22,17 +27,14 @@ const TEXT_PAIRS: readonly (readonly [Token, Token, string])[] = [
   ['accent-ink', 'accent', 'primary action'],
 ];
 
-const SOURCES = import.meta.glob<string>('./*.tsx', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-});
+/** The first boot components as text. A new component in this folder joins this list. */
+const SOURCES: readonly string[] = [cliCard, commandLine, firstBoot, nextStep];
 
 /** The colour tokens the sources use with `prefix-`, such as `text-ink-2` or `bg-surface`. */
 function tokensUsed(prefix: 'text' | 'bg'): Set<string> {
   const used = new Set<string>();
   const pattern = new RegExp(`\\b${prefix}-([a-z0-9-]+)`, 'g');
-  for (const source of Object.values(SOURCES)) {
+  for (const source of SOURCES) {
     for (const match of source.matchAll(pattern)) {
       const token = match[1];
       if (token !== undefined && token in COLOR_VALUES) used.add(token);
