@@ -1,4 +1,4 @@
-import { copyFile, readFile, rename } from 'node:fs/promises';
+import { constants, copyFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -12,7 +12,8 @@ import {
 import type { z } from 'zod';
 
 import { now } from '../clock.ts';
-import { writeFileAtomic } from './atomic-write.ts';
+import { retryTransient, writeFileAtomic } from '../fs/atomic-write.ts';
+import { readBounded } from '../fs/bounded-read.ts';
 import {
   migrateSettings,
   type RawSettings,
@@ -39,6 +40,35 @@ export const SETTINGS_FORMAT: SettingsFormat<Settings> = {
   migrations: SETTINGS_MIGRATIONS,
 };
 
+/** The largest settings file read; a real one is a few hundred bytes. */
+export const SETTINGS_MAX_BYTES = 1024 * 1024;
+
+/**
+ * Refused update: the unusable settings file could not be moved aside at startup and still
+ * cannot, so writing would destroy it without a backup.
+ */
+export class SettingsFileBlockedError extends Error {
+  readonly code = 'settings-file-blocked';
+
+  constructor(path: string, cause: unknown) {
+    super(
+      `the settings file ${path} could not be read and could not be backed up, so it is left as it is and settings cannot be saved: ${String(cause)}`,
+    );
+    this.name = 'SettingsFileBlockedError';
+  }
+}
+
+/** The file operations the store uses, injectable so tests can make them fail. */
+export interface SettingsFs {
+  readonly rename: (from: string, to: string) => Promise<void>;
+  readonly copyFileExclusive: (from: string, to: string) => Promise<void>;
+}
+
+const nodeFs: SettingsFs = {
+  rename,
+  copyFileExclusive: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
+};
+
 /** A partial update; `undefined` leaves a field as it is. */
 export type PatchOf<S> = { readonly [K in Exclude<keyof S, 'version'>]?: S[K] | undefined };
 
@@ -49,6 +79,7 @@ export interface SettingsStoreOptions<S extends { readonly version: number }> {
   readonly log: (message: string) => void;
   /** The clock for backup file names. */
   readonly now?: () => Date;
+  readonly fs?: SettingsFs;
 }
 
 type LoadOutcome<S> =
@@ -75,7 +106,10 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
   private readonly format: SettingsFormat<S>;
   private readonly log: (message: string) => void;
   private readonly now: () => Date;
+  private readonly fs: SettingsFs;
   private settings: S;
+  /** Set while an unusable file is still in place because moving it aside failed. */
+  private blocked: { readonly backupPath: string } | null = null;
   private recovered: SettingsRecovery | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -84,6 +118,7 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
     this.format = options.format;
     this.log = options.log;
     this.now = options.now ?? now;
+    this.fs = options.fs ?? nodeFs;
     this.settings = options.format.defaults;
   }
 
@@ -117,6 +152,7 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
   }
 
   private async apply(patch: PatchOf<S>): Promise<S> {
+    await this.unblock();
     const merged: Record<string, unknown> = { ...this.settings };
     for (const [key, value] of Object.entries(patch)) {
       if (value !== undefined) merged[key] = value;
@@ -131,7 +167,12 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
   private async read(): Promise<LoadOutcome<S>> {
     let text: string;
     try {
-      text = await readFile(this.path, 'utf8');
+      const read = await retryTransient(() => readBounded(this.path, SETTINGS_MAX_BYTES));
+      if ('tooLarge' in read) {
+        const limit = String(SETTINGS_MAX_BYTES);
+        return { kind: 'broken', reason: 'unreadable', message: `larger than ${limit} bytes` };
+      }
+      text = read.text;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') return { kind: 'fresh' };
@@ -173,14 +214,18 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
     return { kind: 'loaded', settings: parsed.data, migratedFrom: migrated.migratedFrom };
   }
 
-  /** Move the unusable file aside and run on the defaults. */
+  /**
+   * Move the unusable file aside and run on the defaults. When it cannot be moved, it stays in
+   * place untouched and updates are refused until a later attempt moves it.
+   */
   private async recover(reason: SettingsRecoveryReason, message: string): Promise<void> {
     const backupPath = `${this.path}.${reason}-${fileStamp(this.now())}.bak`;
     let kept: string | null = backupPath;
     try {
-      await rename(this.path, backupPath);
+      await retryTransient(() => this.fs.rename(this.path, backupPath));
     } catch (error) {
       kept = null;
+      this.blocked = { backupPath };
       this.log(`settings: could not back up ${this.path}: ${String(error)}`);
     }
     this.log(`settings: ${message}; using the defaults${kept === null ? '' : `, kept ${kept}`}`);
@@ -188,10 +233,36 @@ export class SettingsStore<S extends { readonly version: number } = Settings> {
     this.recovered = { reason, message, backupPath: kept };
   }
 
-  /** Keep the old file, then write the migrated one. A failed write keeps the old file in use. */
-  private async persistMigration(from: number): Promise<void> {
+  /** Try once more to move a blocked file aside; refuse the write if it still fails. */
+  private async unblock(): Promise<void> {
+    if (this.blocked === null) return;
+    const { backupPath } = this.blocked;
     try {
-      await copyFile(this.path, `${this.path}.v${String(from)}.bak`);
+      await retryTransient(() => this.fs.rename(this.path, backupPath));
+    } catch (error) {
+      throw new SettingsFileBlockedError(this.path, error);
+    }
+    this.blocked = null;
+    if (this.recovered !== null) this.recovered = { ...this.recovered, backupPath };
+    this.log(`settings: kept ${backupPath}`);
+  }
+
+  /**
+   * Keep the old file under a name no other migration uses, then write the migrated one. When the
+   * copy fails nothing is written: the old file stays on disk and the migration runs again on the
+   * next start.
+   */
+  private async persistMigration(from: number): Promise<void> {
+    const backupPath = `${this.path}.v${String(from)}-${fileStamp(this.now())}.bak`;
+    try {
+      await this.fs.copyFileExclusive(this.path, backupPath);
+    } catch (error) {
+      this.log(
+        `settings: could not back up the version ${String(from)} file, not migrating it on disk: ${String(error)}`,
+      );
+      return;
+    }
+    try {
       await writeFileAtomic(this.path, `${JSON.stringify(this.settings, null, 2)}\n`);
       this.log(`settings: migrated from version ${String(from)} to ${String(this.format.version)}`);
     } catch (error) {
