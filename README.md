@@ -25,7 +25,7 @@ the studio screens below are designed but not built. What works today:
 - One gate command (`pnpm gate`) that runs format, lint (with architecture boundaries), repo rules,
   codegen drift, typecheck, tests, build and the Rust checks.
 
-Screenshots arrive with the first UI milestone. The plan, milestone by milestone, is in the pinned
+The design direction, tokens and the eight designed screens are in [docs/design](docs/design/README.md); technical notes behind the plan are in [docs/product/notes.md](docs/product/notes.md). Screenshots of the running app arrive with the first UI milestone. The plan, milestone by milestone, is in the pinned
 **Roadmap to v1.0** issue.
 
 ## How it works
