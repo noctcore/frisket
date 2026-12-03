@@ -122,6 +122,7 @@ describe('an unusable settings file', () => {
     ['not an object', '[1, 2]', 'invalid'],
     ['without a version', '{ "theme": "dark" }', 'invalid'],
     ['with a bad value', JSON.stringify({ ...DEFAULT_SETTINGS, theme: 'sepia' }), 'invalid'],
+    ['with an unknown key', JSON.stringify({ ...DEFAULT_SETTINGS, colour: 'pink' }), 'invalid'],
     ['from a newer build', JSON.stringify({ ...DEFAULT_SETTINGS, version: 99 }), 'newer-version'],
   ])(
     '%s falls back to the defaults and is backed up byte for byte',
@@ -150,6 +151,13 @@ describe('an unusable settings file', () => {
 });
 
 describe('the shipped format', () => {
+  it('reads a file that starts with a byte order mark', async () => {
+    await writeFile(path, `\uFEFF${await readFile(FIXTURE_V1, 'utf8')}`);
+    const settings = await loaded();
+    expect(settings.recovery()).toBeNull();
+    expect(settings.current()).toMatchObject({ theme: 'dark' });
+  });
+
   it('loads the version 1 fixture unchanged and without a backup', async () => {
     await writeFile(path, await readFile(FIXTURE_V1));
     const settings = await loaded();
