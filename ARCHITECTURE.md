@@ -458,7 +458,16 @@ which kills the CLI child) and ends with one `error { code: "interrupt-timeout" 
 session idle and closable; anything a provider throws becomes a typed `error` event via
 `ProviderError` and its `ProviderErrorCode`. A provider implements detection, capabilities, models
 and `runTurn`. Session events are `started`, `text`, `tool-use`, `tool-result`, `file-edit`,
-`usage`, `done` and `error`.
+`usage`, `permission-request`, `done` and `error`.
+
+**Tool permissions.** The Claude CLI runs in permission mode `default` and nothing is approved
+automatically. Its `canUseTool` callback goes through the session's permission broker, which emits
+a `permission-request` event (tool, a bounded input summary, the project folder, a request id) and
+waits for the `session.permission-reply` method (`allow-once`, `allow-session`, `deny`). Requests
+are denied when the turn is interrupted, when the session closes, and after `permissionMs`
+(2 minutes) without an answer, which also ends the turn with `error { code: "permission-timeout" }`.
+Any path outside the project folder is denied without asking, whatever was allowed before;
+`allow-session` covers one tool in the project folder and is forgotten when the session closes.
 
 `describeProviderConformance` (from `@frisket/providers/testing`) is the contract as a vitest suite.
 It runs against `FakeProvider` in every test run and against `ClaudeProvider` when
