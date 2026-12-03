@@ -54,14 +54,36 @@ export const BOUNDARY_PROBES: readonly IProbe[] = [
   staticImportProbe('apps/desktop/src/boundary-probe.ts', '@tauri-apps/plugin-fs'),
   staticImportProbe('apps/desktop/src/boundary-probe.ts', 'tailwind-merge-evil'),
   staticImportProbe('apps/desktop/src/boundary-probe.ts', '@tanstack/react-router-evil'),
-  // Test-only packages must not be allowed in plain src files.
+  // Test-only packages and test files must not be allowed in plain src files.
   staticImportProbe('apps/desktop/src/boundary-probe.ts', 'vitest'),
   staticImportProbe('apps/desktop/src/boundary-probe.ts', '@testing-library/react'),
-  // Dynamic import(), TS import = require, import.meta.glob, eval/Function.
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', './lib/sidecar-client.test.ts'),
+  staticImportProbe('apps/desktop/src/boundary-probe.ts', './test-setup.ts'),
+  // Dynamic import(), new URL(..., import.meta.url), TS import = require, import.meta.glob, eval/Function.
   {
     file: 'apps/desktop/src/boundary-probe.ts',
     label: 'dynamic import(expr)',
     code: 'export const probe = (specifier: string) => import(specifier);\n',
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'new Worker(new URL(..., import.meta.url))',
+    code: "export const probe = new Worker(new URL('../../../sidecar/src/cli.ts', import.meta.url), { type: 'module' });\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'new SharedWorker(new URL(..., import.meta.url))',
+    code: "export const probe = new SharedWorker(new URL('../../../sidecar/src/cli.ts', import.meta.url), { type: 'module' });\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'new URL(..., import.meta.url)',
+    code: "export const probe = new URL('../../../../packages/providers/src/errors.ts', import.meta.url);\n",
+  },
+  {
+    file: 'apps/desktop/src/boundary-probe.ts',
+    label: 'new URL(expr, import.meta.url)',
+    code: 'export const probe = (target: string) => new URL(target, import.meta.url);\n',
   },
   {
     file: 'apps/desktop/src/boundary-probe.ts',

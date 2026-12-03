@@ -89,6 +89,7 @@ function staticStringValue(node) {
 }
 
 const DISALLOWED_DESKTOP_EXT = /\.(?:js|mjs|cjs|jsx|mts|cts)$/i;
+const DESKTOP_TEST_TARGET = /(?:^|[\\/])(?:test-setup(?:\.[^\\/]+)?|[^\\/]+\.test\.[^\\/]+)$/i;
 const BANNED_GLOBALS = new Set([
   'require',
   'module',
@@ -127,6 +128,31 @@ function unwrapExpression(node) {
 }
 
 /**
+ * Return true when an AST subtree contains `import.meta` (e.g. `import.meta.url`).
+ *
+ * @param {any} root
+ */
+function containsImportMeta(root) {
+  if (!root || typeof root !== 'object') return false;
+  if (
+    root.type === 'MetaProperty' &&
+    root.meta?.name === 'import' &&
+    root.property?.name === 'meta'
+  ) {
+    return true;
+  }
+  for (const [key, value] of Object.entries(root)) {
+    if (key === 'parent' || value === null || typeof value !== 'object') continue;
+    if (Array.isArray(value)) {
+      if (value.some((item) => containsImportMeta(item))) return true;
+    } else if (containsImportMeta(value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Fail-closed import allowlist for `apps/desktop/src`. Enforces `.ts`/`.tsx`-only sources (rejects
  * `.js`, `.mjs`, `.cjs`, `.jsx`, `.mts`, `.cts`), static imports, re-exports, dynamic `import()`
  * (static string literals only), TS `import = require(...)`, intra-`src` relative imports, bans
@@ -149,6 +175,7 @@ const desktopImportAllowlistRule = {
         required: ['allow'],
         properties: {
           allow: { type: 'array', items: { type: 'string' }, uniqueItems: true },
+          allowTestImports: { type: 'boolean' },
         },
       },
     ],
@@ -158,8 +185,12 @@ const desktopImportAllowlistRule = {
         '`{{source}}` is not in the desktop UI import allowlist (DESKTOP_ALLOWED_IMPORTS in eslint.config.js).',
       escapesSrc:
         'Relative import `{{source}}` escapes apps/desktop/src; import shared code through an allowlisted package.',
+      noTestImport:
+        'Non-test files in apps/desktop/src may not import test files or test-setup (`{{source}}`).',
       dynamicImport:
         'Dynamic import() in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
+      dynamicImportMetaUrl:
+        'new URL(..., import.meta.url) in apps/desktop/src must use a static string literal so it can be checked against DESKTOP_ALLOWED_IMPORTS.',
       noImportMetaGlob:
         'import.meta.glob and import.meta.globEager are not allowed in apps/desktop/src.',
       bannedGlobal: 'Identifier `{{name}}` is not allowed in apps/desktop/src.',
@@ -173,8 +204,12 @@ const desktopImportAllowlistRule = {
   },
   /** @param {import('eslint').Rule.RuleContext} context */
   create(context) {
-    const option = /** @type {{ allow?: readonly string[] } | undefined} */ (context.options[0]);
+    const option =
+      /** @type {{ allow?: readonly string[]; allowTestImports?: boolean } | undefined} */ (
+        context.options[0]
+      );
     const allow = option?.allow ?? [];
+    const allowTestImports = option?.allowTestImports === true;
 
     /**
      * @param {any} node
@@ -198,15 +233,20 @@ const desktopImportAllowlistRule = {
      * @param {string} source
      */
     function check(node, source) {
-      if (isRelativeSpecifier(source)) {
-        const resolved = path.resolve(path.dirname(context.filename), source);
+      const cleanSource = source.split(/[?#]/, 1)[0] ?? source;
+      if (isRelativeSpecifier(cleanSource)) {
+        const resolved = path.resolve(path.dirname(context.filename), cleanSource);
         const rel = path.relative(DESKTOP_SRC_ROOT, resolved);
         if (rel.startsWith('..') || path.isAbsolute(rel)) {
           context.report({ node, messageId: 'escapesSrc', data: { source } });
+          return;
+        }
+        if (!allowTestImports && DESKTOP_TEST_TARGET.test(rel)) {
+          context.report({ node, messageId: 'noTestImport', data: { source } });
         }
         return;
       }
-      if (!isDesktopImportAllowed(source, allow)) {
+      if (!isDesktopImportAllowed(cleanSource, allow)) {
         context.report({ node, messageId: 'notAllowed', data: { source } });
       }
     }
@@ -280,6 +320,26 @@ const desktopImportAllowlistRule = {
           const source = arg && arg.type !== 'SpreadElement' ? staticStringValue(arg) : null;
           if (source !== null) check(arg, source);
         }
+      },
+      NewExpression(node) {
+        const callee = unwrapExpression(node.callee);
+        const isUrlCtor =
+          (callee?.type === 'Identifier' && callee.name === 'URL') ||
+          (callee?.type === 'MemberExpression' &&
+            !callee.computed &&
+            callee.property.type === 'Identifier' &&
+            callee.property.name === 'URL' &&
+            isGlobalObject(callee.object, context.sourceCode.getScope(node)));
+        if (!isUrlCtor || node.arguments.length < 2 || !containsImportMeta(node.arguments[1])) {
+          return;
+        }
+        const arg0 = node.arguments[0];
+        const source = arg0 && arg0.type !== 'SpreadElement' ? staticStringValue(arg0) : null;
+        if (source === null) {
+          context.report({ node: arg0 ?? node, messageId: 'dynamicImportMetaUrl' });
+          return;
+        }
+        check(arg0, source);
       },
       ImportDeclaration(node) {
         const source = staticStringValue(node.source);
@@ -565,7 +625,10 @@ export default tseslint.config(
     rules: {
       'frisket/desktop-import-allowlist': [
         'error',
-        { allow: [...DESKTOP_ALLOWED_IMPORTS, ...DESKTOP_TEST_ALLOWED_IMPORTS] },
+        {
+          allow: [...DESKTOP_ALLOWED_IMPORTS, ...DESKTOP_TEST_ALLOWED_IMPORTS],
+          allowTestImports: true,
+        },
       ],
       'no-eval': 'error',
       'no-new-func': 'error',

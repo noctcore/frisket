@@ -51,24 +51,25 @@ sets in `eslint.config.js`), `frisket/desktop-import-allowlist` (a fail-closed a
 and `.cts` files are rejected outright while still matched by the rule globs as belt and braces;
 exact allowed packages come from `DESKTOP_ALLOWED_IMPORTS` in `eslint.config.js`, plus
 `DESKTOP_TEST_ALLOWED_IMPORTS` for `*.test.*` and `test-setup.ts`, checking static imports,
-re-exports, dynamic `import()` with non-static arguments rejected, `import.meta.glob` /
-`import.meta.globEager`, TS `import = require`, `..` traversal segments in bare specifiers,
-relative escapes out of `apps/desktop/src`, `no-eval` / `no-new-func`, any reference, call, or
-declaration named `require`, `module`, `exports`, `__dirname`, `__filename`, `process`,
-`createRequire`, `Buffer`, `global`, `setImmediate`, or `clearImmediate`, and static/computed
-access, destructuring, or aliasing of `globalThis`/`window`/`self` through TypeScript casts and
-non-null assertions), `desktop-deps-allowlisted` in lint-meta (every dependency in
-`apps/desktop/package.json` under `dependencies`, `optionalDependencies`, or `peerDependencies`
-must be listed in `DESKTOP_ALLOWED_IMPORTS` on purpose), `noctcore-monorepo/no-deep-package-imports`
-and `no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
+re-exports, dynamic `import()` with non-static arguments rejected, `new URL(..., import.meta.url)`
+(covering `new Worker`, `new SharedWorker`, and asset URLs, rejecting non-static paths),
+`import.meta.glob` / `import.meta.globEager`, TS `import = require`, `..` traversal segments in
+bare specifiers, relative escapes out of `apps/desktop/src`, imports of `*.test.*` or `test-setup`
+from non-test files, `no-eval` / `no-new-func`, any reference, call, or declaration named `require`,
+`module`, `exports`, `__dirname`, `__filename`, `process`, `createRequire`, `Buffer`, `global`,
+`setImmediate`, or `clearImmediate`, and static/computed access, destructuring, or aliasing of
+`globalThis`/`window`/`self` through TypeScript casts and non-null assertions),
+`desktop-deps-allowlisted` in lint-meta (every dependency in `apps/desktop/package.json` under
+`dependencies`, `optionalDependencies`, or `peerDependencies` must be listed in
+`DESKTOP_ALLOWED_IMPORTS` on purpose), `noctcore-monorepo/no-deep-package-imports` and
+`no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
 `workspace-deps-declared` lint-meta rule (every `@frisket/*` import is a declared `workspace:*`
 dependency). Apps are leaves: neither app imports the other, by name or by relative path, and the
 `apps-not-importable` rule fails if an app declares an entry point or anything depends on one. The
 `boundary-probe` rule lints a list of forbidden imports and patterns through the real ESLint config
 and fails the gate if any of them passes, so a config edit cannot drop a boundary silently.
 
-Known gaps not covered by `frisket/desktop-import-allowlist`: `new Worker(new URL(...))`,
-`new URL(...)` asset paths, and CSS `@import`.
+Known gaps not covered by `frisket/desktop-import-allowlist`: CSS `@import`.
 
 ## Process model
 
