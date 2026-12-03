@@ -57,7 +57,6 @@ export {
   ProviderSummarySchema,
 } from './provider.ts';
 export { RUST_EXPORTS } from './rust-exports.ts';
-export { WIRE_SAMPLES } from './samples.ts';
 export {
   type FileEditOperation,
   FileEditOperationSchema,

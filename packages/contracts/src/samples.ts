@@ -3,7 +3,7 @@ import type { RequestEnvelope, SidecarOutbound } from './protocol.ts';
 /**
  * Representative wire messages. The TypeScript tests parse each one with zod, and the codegen
  * writes them to a fixture the Rust tests deserialize and re-serialize, so both sides are held to
- * the same bytes.
+ * the same bytes. Test and codegen data only: not exported from the package entry.
  */
 export const WIRE_SAMPLES: {
   readonly requests: readonly RequestEnvelope[];
