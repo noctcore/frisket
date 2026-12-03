@@ -45,11 +45,44 @@ export interface SessionOptions {
   readonly systemPrompt?: string;
 }
 
+/** Upper bounds on waiting for a provider, so a stuck provider cannot hang shutdown. */
+export interface SessionTimeouts {
+  /** After aborting, how long to wait for `runTurn` before ending the turn anyway. */
+  readonly interruptMs?: number;
+  /** How long `close` waits for `dispose`. */
+  readonly disposeMs?: number;
+}
+
+export const DEFAULT_SESSION_TIMEOUTS: Required<SessionTimeouts> = {
+  interruptMs: 10_000,
+  disposeMs: 5_000,
+};
+
 export interface SessionInit {
   readonly id: string;
   readonly providerId: ProviderId;
   readonly options: SessionOptions;
   readonly now?: () => number;
+  readonly timeouts?: SessionTimeouts;
+}
+
+/** The running turn. `end` settles it once; later calls are ignored. */
+interface ActiveTurn {
+  readonly ids: { readonly sessionId: string; readonly turnId: number };
+  readonly controller: AbortController;
+  readonly startedAt: number;
+  readonly finished: Promise<TerminalEvent>;
+  end(terminal: TerminalEvent): void;
+}
+
+/** Resolves after `ms`, without keeping the process alive for it. */
+function delay(ms: number): Promise<'timeout'> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      resolve('timeout');
+    }, ms);
+    if (typeof timer === 'object') timer.unref();
+  });
 }
 
 /**
@@ -65,7 +98,8 @@ export abstract class ProviderSession {
   private readonly channel = new EventChannel<SessionEvent>();
   private readonly now: () => number;
   private turnCounter = 0;
-  private current: { controller: AbortController; finished: Promise<TerminalEvent> } | null = null;
+  private readonly timeouts: Required<SessionTimeouts>;
+  private current: ActiveTurn | null = null;
   private closed = false;
 
   constructor(init: SessionInit) {
@@ -73,6 +107,7 @@ export abstract class ProviderSession {
     this.providerId = init.providerId;
     this.options = init.options;
     this.now = init.now ?? (() => performance.now());
+    this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...init.timeouts };
   }
 
   get state(): SessionState {
@@ -107,27 +142,34 @@ export abstract class ProviderSession {
     }
     this.turnCounter += 1;
     const turnId = this.turnCounter;
-    const controller = new AbortController();
-    const finished = this.drive(turnId, input, controller);
-    this.current = { controller, finished };
-    return { turnId, finished };
+    const turn = this.createTurn(turnId);
+    void this.drive(turn, input);
+    this.current = turn;
+    return { turnId, finished: turn.finished };
   }
 
-  /** Abort the running turn, if any, and wait for its terminal event. */
+  /**
+   * Abort the running turn, if any, and wait for its terminal event. A provider that ignores the
+   * abort gets `interruptMs`; then the turn ends as interrupted without it.
+   */
   async interrupt(): Promise<void> {
-    const current = this.current;
-    if (current === null) return;
-    current.controller.abort();
-    await current.finished;
+    const turn = this.current;
+    if (turn === null) return;
+    turn.controller.abort();
+    const settled = await Promise.race([turn.finished, delay(this.timeouts.interruptMs)]);
+    if (settled === 'timeout') turn.end(this.interrupted(turn));
   }
 
-  /** Interrupt any running turn, release the provider's resources and end the event stream. */
+  /**
+   * Interrupt any running turn, release the provider's resources (waiting at most `disposeMs`)
+   * and end the event stream.
+   */
   async close(): Promise<void> {
     if (this.closed) return;
     await this.interrupt();
     this.closed = true;
     try {
-      await this.dispose();
+      await Promise.race([this.dispose(), delay(this.timeouts.disposeMs)]);
     } finally {
       this.channel.close();
     }
@@ -145,13 +187,30 @@ export abstract class ProviderSession {
     return { providerId: this.providerId };
   }
 
-  private async drive(
-    turnId: number,
-    input: TurnInput,
-    controller: AbortController,
-  ): Promise<TerminalEvent> {
-    const startedAt = this.now();
-    const ids = { sessionId: this.id, turnId };
+  private createTurn(turnId: number): ActiveTurn {
+    let resolve: (terminal: TerminalEvent) => void = () => undefined;
+    const finished = new Promise<TerminalEvent>((done) => {
+      resolve = done;
+    });
+    let settled = false;
+    const turn: ActiveTurn = {
+      ids: { sessionId: this.id, turnId },
+      controller: new AbortController(),
+      startedAt: this.now(),
+      finished,
+      end: (terminal) => {
+        if (settled) return;
+        settled = true;
+        if (this.current === turn) this.current = null;
+        this.channel.push(terminal);
+        resolve(terminal);
+      },
+    };
+    return turn;
+  }
+
+  private async drive(turn: ActiveTurn, input: TurnInput): Promise<void> {
+    const { ids, controller } = turn;
     this.channel.push({
       type: 'started',
       ...ids,
@@ -159,30 +218,33 @@ export abstract class ProviderSession {
       ...(this.options.model === undefined ? {} : { model: this.options.model }),
     });
     const context: TurnContext = {
-      turnId,
+      turnId: ids.turnId,
       signal: controller.signal,
       emit: (draft) => {
         if (!controller.signal.aborted) this.channel.push({ ...draft, ...ids });
       },
     };
-    let terminal: TerminalEvent;
     try {
       const outcome = await this.runTurn(input, context);
-      terminal = {
+      turn.end({
         type: 'done',
         ...ids,
         reason: controller.signal.aborted ? 'interrupted' : outcome.reason,
         ...(outcome.result === undefined ? {} : { result: outcome.result }),
-        durationMs: this.elapsed(startedAt),
-      };
+        durationMs: this.elapsed(turn.startedAt),
+      });
     } catch (error) {
-      terminal = controller.signal.aborted
-        ? { type: 'done', ...ids, reason: 'interrupted', durationMs: this.elapsed(startedAt) }
-        : this.errorEvent(ids, error);
+      turn.end(controller.signal.aborted ? this.interrupted(turn) : this.errorEvent(ids, error));
     }
-    this.current = null;
-    this.channel.push(terminal);
-    return terminal;
+  }
+
+  private interrupted(turn: ActiveTurn): TerminalEvent {
+    return {
+      type: 'done',
+      ...turn.ids,
+      reason: 'interrupted',
+      durationMs: this.elapsed(turn.startedAt),
+    };
   }
 
   private errorEvent(ids: { sessionId: string; turnId: number }, error: unknown): TerminalEvent {

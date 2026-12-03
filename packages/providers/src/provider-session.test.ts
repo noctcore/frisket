@@ -2,7 +2,26 @@ import type { SessionEvent } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { ProviderError } from './errors.ts';
+import { ProviderSession, type SessionInit, type TurnOutcome } from './provider-session.ts';
 import { FakeProvider } from './testing/fake-provider.ts';
+
+/** A provider that ignores the abort signal and never finishes disposing. */
+class StuckSession extends ProviderSession {
+  protected override runTurn(): Promise<TurnOutcome> {
+    return new Promise(() => undefined);
+  }
+
+  protected override dispose(): Promise<void> {
+    return new Promise(() => undefined);
+  }
+}
+
+const stuckInit: SessionInit = {
+  id: 'stuck-1',
+  providerId: 'stuck',
+  options: { cwd: '/tmp' },
+  timeouts: { interruptMs: 30, disposeMs: 30 },
+};
 
 describe('ProviderSession', () => {
   it('turns a thrown provider error into one typed error event', async () => {
@@ -64,5 +83,29 @@ describe('ProviderSession', () => {
     await expect(provider.startSession({ cwd: '/tmp' })).rejects.toMatchObject({
       code: 'not-installed',
     });
+  });
+
+  it('ends a turn as interrupted when the provider ignores the abort past the timeout', async () => {
+    const session = new StuckSession(stuckInit);
+    const events: SessionEvent[] = [];
+    session.onEvent((event) => events.push(event));
+    const turn = session.send({ text: 'go' });
+    await session.interrupt();
+    await expect(turn.finished).resolves.toMatchObject({ type: 'done', reason: 'interrupted' });
+    expect(session.state).toBe('idle');
+    expect(events.map((event) => event.type)).toEqual(['started', 'done']);
+  });
+
+  it('closes even when the provider never finishes disposing', async () => {
+    const session = new StuckSession(stuckInit);
+    session.send({ text: 'go' });
+    const seen: string[] = [];
+    const ended = (async () => {
+      for await (const event of session.events()) seen.push(event.type);
+    })();
+    await session.close();
+    await ended;
+    expect(seen).toEqual(['done']);
+    expect(session.state).toBe('closed');
   });
 });
