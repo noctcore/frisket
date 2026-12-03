@@ -1,22 +1,37 @@
 {
   "schemaVersion": 1,
   "checks": [
-    { "name": "format", "kind": "format", "command": "pnpm run format:check" },
-    { "name": "lint", "kind": "lint", "command": "pnpm run lint", "timeoutMs": 600000 },
-    { "name": "repo-rules", "kind": "lint-meta", "command": "pnpm exec harness lint-meta" },
-    { "name": "codegen", "kind": "lint", "command": "pnpm run codegen:check" },
+    { "name": "format", "kind": "format", "command": "node scripts/pnpm-run.mjs format:check" },
+    {
+      "name": "lint",
+      "kind": "lint",
+      "command": "node scripts/pnpm-run.mjs lint",
+      "timeoutMs": 600000
+    },
+    { "name": "repo-rules", "kind": "lint-meta", "command": "node scripts/pnpm-run.mjs lint:meta" },
+    { "name": "codegen", "kind": "lint", "command": "node scripts/pnpm-run.mjs codegen:check" },
     {
       "name": "typecheck",
       "kind": "typecheck",
-      "command": "pnpm run typecheck",
+      "command": "node scripts/pnpm-run.mjs typecheck",
       "timeoutMs": 600000
     },
-    { "name": "test", "kind": "test", "command": "pnpm run test", "timeoutMs": 600000 },
-    { "name": "build", "kind": "build", "command": "pnpm run build", "timeoutMs": 900000 },
+    {
+      "name": "test",
+      "kind": "test",
+      "command": "node scripts/pnpm-run.mjs test",
+      "timeoutMs": 600000
+    },
+    {
+      "name": "build",
+      "kind": "build",
+      "command": "node scripts/pnpm-run.mjs build",
+      "timeoutMs": 900000
+    },
     {
       "name": "rust",
       "kind": "test",
-      "command": "pnpm run rust",
+      "command": "node scripts/pnpm-run.mjs rust",
       "timeoutMs": 1800000
     }
   ]
