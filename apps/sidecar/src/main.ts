@@ -4,13 +4,14 @@
  */
 import { homedir } from 'node:os';
 
+import { findTemplate, writeTemplate } from '@frisket/templates';
+
 import { now } from './clock.ts';
 import { installShutdown } from './lifecycle.ts';
 import { createGitRunner } from './projects/git.ts';
 import { pathRulesFor } from './projects/path-safety.ts';
 import { createProjectsHost } from './projects/projects-host.ts';
 import { createRecentsStore } from './projects/recents.ts';
-import { NO_TEMPLATES } from './projects/templates.ts';
 import { createDefaultRegistry } from './registry.ts';
 import { currentAppConfigDir } from './settings/config-dir.ts';
 import { createSettingsStore } from './settings/settings-store.ts';
@@ -34,8 +35,7 @@ await settings.load();
 const projects = createProjectsHost({
   settings: () => settings.current(),
   recents: createRecentsStore(configDir),
-  // Until the templates package is bundled, create refuses every template id.
-  templates: NO_TEMPLATES,
+  templates: { find: findTemplate, write: writeTemplate },
   git: createGitRunner(),
   rules: pathRulesFor(process.platform),
   home: homedir(),
