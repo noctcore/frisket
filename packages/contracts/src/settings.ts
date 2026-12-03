@@ -71,6 +71,13 @@ export const DEFAULT_SETTINGS: Settings = {
 export const SettingsPatchSchema = SettingsSchema.omit({ version: true }).partial().strict();
 export type SettingsPatch = z.infer<typeof SettingsPatchSchema>;
 
+/** Why a settings method failed, carried as `settingsCode` on a `settings-error` wire error. */
+export const SettingsErrorCodeSchema = z.enum([
+  /** The file on disk has no backup yet, so it is not overwritten; saving is refused. */
+  'settings-file-blocked',
+]);
+export type SettingsErrorCode = z.infer<typeof SettingsErrorCodeSchema>;
+
 /** Why the settings file could not be used. */
 export const SettingsRecoveryReasonSchema = z.enum([
   'unreadable',
