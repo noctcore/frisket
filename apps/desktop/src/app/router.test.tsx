@@ -214,6 +214,18 @@ describe('routes', () => {
     }
   });
 
+  it('first boot checks the provider the settings name, not the fallback', async () => {
+    const other: ProviderDetection = { ...CLAUDE, providerId: 'other', displayName: 'Other' };
+    await open('/first-boot', [{ ...CLAUDE, installed: false }, other], {
+      ...ONBOARDED,
+      defaultProviderId: 'other',
+    });
+    expect(await screen.findByRole('button', { name: /Continue to setup/ })).toHaveProperty(
+      'disabled',
+      false,
+    );
+  });
+
   it('an unknown stage falls back to the first stage', async () => {
     const router = await open('/projects/ledgerly/launch');
     expect(router.state.location.pathname).toBe('/projects/ledgerly/references');
