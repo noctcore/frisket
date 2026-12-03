@@ -1,8 +1,11 @@
-import type { SessionEvent } from '@frisket/contracts';
-import { describe, expect, it } from 'vitest';
+import { type ChildProcess, spawn } from 'node:child_process';
 
+import type { SessionEvent } from '@frisket/contracts';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { isProcessAlive, waitForExit } from '../testing/processes.ts';
 import { ClaudeProvider, type ClaudeProviderDeps } from './claude-provider.ts';
-import type { QueryFn } from './claude-session.ts';
+import { ClaudeSession, type QueryFn } from './claude-session.ts';
 import type { Options, SDKMessage } from './sdk.ts';
 
 const SDK_SESSION = 'sdk-session-1';
@@ -106,7 +109,72 @@ async function runTurns(turns: SDKMessage[][], prompts: string[], deps: ClaudePr
   return { events, calls: scripted.calls };
 }
 
+/**
+ * A query whose CLI child ignores the abort: it spawns a real child process that traps SIGTERM
+ * and yields nothing until `close()`, which kills the child the way the SDK does. Nothing else
+ * stops it, so the child outlives the turn unless the session calls `close()`.
+ */
+function abortIgnoringQuery(children: ChildProcess[]): QueryFn {
+  return (() => {
+    const child = spawn(
+      process.execPath,
+      ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+      { stdio: 'ignore', windowsHide: true },
+    );
+    children.push(child);
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stream = (async function* () {
+      yield sdk.init();
+      await released;
+    })();
+    return Object.assign(stream, {
+      close: () => {
+        child.kill('SIGKILL');
+        release();
+      },
+    });
+  }) as unknown as QueryFn;
+}
+
 describe('ClaudeSession', () => {
+  const spawned: ChildProcess[] = [];
+
+  afterEach(() => {
+    for (const child of spawned.splice(0)) if (child.exitCode === null) child.kill('SIGKILL');
+  });
+
+  it('kills the CLI child and ends with one interrupt-timeout error when it ignores the abort', async () => {
+    const session = new ClaudeSession({
+      id: 'stuck-claude',
+      providerId: 'claude',
+      options: { cwd: process.cwd() },
+      launch: { path: '/bin/claude', runtime: null },
+      query: abortIgnoringQuery(spawned),
+      env: {},
+      timeouts: { interruptMs: 100, disposeMs: 500 },
+    });
+    const events: SessionEvent[] = [];
+    session.onEvent((event) => events.push(event));
+    const handle = session.send({ text: 'go' });
+    await expect.poll(() => spawned.length).toBe(1);
+    const pid = spawned[0]?.pid;
+    if (pid === undefined) throw new Error('the fake CLI did not start');
+    expect(isProcessAlive(pid)).toBe(true);
+
+    await session.interrupt();
+    expect(await handle.finished).toMatchObject({ type: 'error', code: 'interrupt-timeout' });
+    expect(await waitForExit(pid, 2_000)).toBe(true);
+    expect(session.state).toBe('idle');
+
+    const closeStarted = performance.now();
+    await session.close();
+    expect(performance.now() - closeStarted).toBeLessThan(500);
+    expect(events.map((event) => event.type)).toEqual(['started', 'error']);
+  });
+
   it('maps a streamed turn with a file write into session events', async () => {
     const { events } = await runTurns(
       [
