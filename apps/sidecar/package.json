@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@frisket/contracts": "workspace:*",
+    "@frisket/core": "workspace:*",
     "@frisket/providers": "workspace:*",
     "zod": "4.6.7"
   },
