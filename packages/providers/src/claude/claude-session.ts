@@ -28,6 +28,8 @@ export class ClaudeSession extends ProviderSession {
   private readonly queryFn: QueryFn;
   private readonly env: Readonly<Record<string, string>>;
   private sdkSessionId: string | null = null;
+  /** The running turn's SDK query, so a forced stop can terminate its CLI child. */
+  private running: { readonly turnId: number; readonly stream: ReturnType<QueryFn> } | null = null;
 
   constructor(init: ClaudeSessionInit) {
     super(init);
@@ -50,13 +52,30 @@ export class ClaudeSession extends ProviderSession {
       prompt: input.text,
       options: this.buildOptions(abortController),
     });
-    for await (const message of stream) {
-      for (const draft of mapper.map(message)) context.emit(draft);
-      // Kept as soon as the SDK reports it, so a turn that is interrupted or fails before its
-      // result can still be resumed by the next one.
-      if (mapper.sdkSessionId !== null) this.sdkSessionId = mapper.sdkSessionId;
+    const running = { turnId: context.turnId, stream };
+    this.running = running;
+    try {
+      for await (const message of stream) {
+        for (const draft of mapper.map(message)) context.emit(draft);
+        // Kept as soon as the SDK reports it, so a turn that is interrupted or fails before its
+        // result can still be resumed by the next one.
+        if (mapper.sdkSessionId !== null) this.sdkSessionId = mapper.sdkSessionId;
+      }
+    } finally {
+      if (this.running === running) this.running = null;
     }
     return mapper.finish();
+  }
+
+  /**
+   * The CLI ignored the abort. `close()` ends the query and terminates its child process (the SDK
+   * sends SIGTERM, then SIGKILL if the child is still alive after its grace period).
+   */
+  protected override terminateTurn(turnId: number): void {
+    const running = this.running;
+    if (running?.turnId !== turnId) return;
+    this.running = null;
+    running.stream.close();
   }
 
   private buildOptions(abortController: AbortController): Options {

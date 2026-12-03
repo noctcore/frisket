@@ -6,6 +6,12 @@ import { describe } from 'vitest';
 
 import { describeProviderConformance } from '../testing/conformance.ts';
 import { ClaudeProvider } from './claude-provider.ts';
+import type { QueryFn } from './claude-session.ts';
+import { query } from './sdk.ts';
+
+/** The real SDK, but the CLI never sees the turn's abort, so only a forced stop ends it. */
+const abortIgnoringQuery: QueryFn = (params) =>
+  query({ ...params, options: { ...params.options, abortController: new AbortController() } });
 
 /**
  * The conformance suite against the real `claude` CLI. It spends real usage, so it only runs
@@ -20,5 +26,10 @@ describe.runIf(live)('claude against the real CLI', () => {
     longPrompt: 'Write a 600 word essay about the history of letterpress printing.',
     cwd: mkdtempSync(join(tmpdir(), 'frisket-live-')),
     timeoutMs: 120_000,
+    abortIgnoring: {
+      createProvider: () => new ClaudeProvider({ query: abortIgnoringQuery }),
+      // The default dispose bound is 5 s; close should never need more than that.
+      closeWithinMs: 6_000,
+    },
   });
 });
