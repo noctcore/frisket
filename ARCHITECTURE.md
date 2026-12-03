@@ -294,6 +294,12 @@ with `data-theme` on the root or on any subtree. `values.ts` lists every colour 
 The shared components live in `apps/desktop/src/components` and are imported from its `index.ts`.
 State and effects sit in colocated `*.hooks.ts` files; behaviour CSS that utilities cannot express
 (press feedback, the switch, reduced motion and forced colors) is in `src/styles/components.css`.
+Components take `ref` as a prop (React 19) and join classes with `cx`, which runs tailwind-merge
+configured with the token names, so a caller's `className` wins over a conflicting base class. A
+new theme key in `tailwind.css` goes into the lists in `cx.ts` too. In forced colors, selection is
+a Highlight fill and border and keyboard focus a thicker outline outside it. A modal Dialog
+registers in `modal-stack.ts`, and the toast region renders into the top open dialog so toasts stay
+reachable while the rest of the page is inert.
 In a dev build, `?kit` on the dev server opens the component kit (`src/kit`), every component in a
 light and a dark pane; release builds drop it.
 
