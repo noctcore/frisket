@@ -231,6 +231,10 @@ pub enum MethodName {
     SessionInterrupt,
     #[serde(rename = "session.close")]
     SessionClose,
+    #[serde(rename = "settings.get")]
+    SettingsGet,
+    #[serde(rename = "settings.update")]
+    SettingsUpdate,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
