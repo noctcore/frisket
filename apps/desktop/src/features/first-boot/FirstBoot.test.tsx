@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import type { ProviderDetection } from '@frisket/contracts';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../../components/index.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../../lib/transport.ts';
+import DETECTED from './fixtures/claude-detections.json';
 import { FirstBoot } from './FirstBoot.tsx';
 
 const { openUrl } = vi.hoisted(() => ({
@@ -14,24 +15,9 @@ const { openUrl } = vi.hoisted(() => ({
 }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl }));
 
-const READY: ProviderDetection = {
-  providerId: 'claude',
-  displayName: 'Claude Code',
-  installed: true,
-  executablePath: '/usr/local/bin/claude',
-  version: '2.1.4',
-  auth: 'logged-in',
-  authMethod: 'claude.ai',
-  problems: [],
-};
-const MISSING: ProviderDetection = {
-  ...READY,
-  installed: false,
-  auth: 'unknown',
-  executablePath: undefined,
-  version: undefined,
-  authMethod: undefined,
-};
+// What the real detector returns for each CLI state (kept in step with it by the providers tests).
+const READY: ProviderDetection = DETECTED.ready;
+const MISSING: ProviderDetection = DETECTED.missing;
 
 /** A client whose detection answers come from `answers`, one per request, the last repeating. */
 function clientFor(...answers: (readonly ProviderDetection[] | Error)[]) {
@@ -92,21 +78,22 @@ describe('FirstBoot states', () => {
   });
 
   it('too old: shows what the CLI reported and the update command', async () => {
-    setup([
-      {
-        ...READY,
-        version: '1.0.3',
-        problems: ['claude 1.0.3 is older than 2.1.0; update it with `claude update`.'],
-      },
-    ]);
+    setup([DETECTED.outdated]);
     await settled('Update needed');
     expect(screen.getByText(/claude 1\.0\.3 is older than 2\.1\.0/)).toBeTruthy();
     expect(screen.getByText('claude update')).toBeTruthy();
     expect(primaryActions().map((button) => button.textContent)).toEqual(['Check again']);
   });
 
+  it('too old and signed out: the update comes first, without the login problem', async () => {
+    setup([DETECTED.outdatedSignedOut]);
+    await settled('Update needed');
+    expect(screen.getByText(/claude 1\.0\.3 is older than 2\.1\.0/)).toBeTruthy();
+    expect(screen.queryByText(/is not signed in\. Run/)).toBeNull();
+  });
+
   it('signed out: how to sign in, a link to the login page, and no claim that it is signed in', async () => {
-    const { user } = setup([{ ...READY, auth: 'logged-out', authMethod: undefined }]);
+    const { user } = setup([DETECTED.signedOut]);
     await settled('Not signed in');
     expect(screen.getByText(/sign in with your Claude account/)).toBeTruthy();
     expect(screen.queryByText(/signed-in CLI/)).toBeNull();
@@ -119,7 +106,7 @@ describe('FirstBoot states', () => {
   });
 
   it('login unknown: can continue, with a note on signing in later', async () => {
-    const { user, onContinue } = setup([{ ...READY, auth: 'unknown', authMethod: undefined }]);
+    const { user, onContinue } = setup([DETECTED.loginUnknown]);
     await settled('Login not confirmed');
     expect(screen.getByText(/did not say whether it is signed in/)).toBeTruthy();
     expect(primaryActions().map((button) => button.textContent)).toEqual(['Continue to setup']);
@@ -150,5 +137,31 @@ describe('FirstBoot states', () => {
     await waitFor(() => {
       expect(primaryActions().map((button) => button.textContent)).toEqual(['Continue to setup']);
     });
+  });
+});
+
+describe('copying a command', () => {
+  /** Runs after user-event's setup, which installs a clipboard stub of its own. */
+  async function copyWith(clipboard: Partial<Clipboard> | undefined): Promise<string> {
+    setup([MISSING]);
+    await settled('Not installed');
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /Copy/ }));
+      const toast = await screen.findByText(/Command copied|Could not copy/);
+      return toast.textContent;
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(navigator, 'clipboard');
+      else Object.defineProperty(navigator, 'clipboard', original);
+    }
+  }
+
+  it('says it copied when the clipboard takes it', async () => {
+    expect(await copyWith({ writeText: () => Promise.resolve() })).toBe('Command copied');
+  });
+
+  it('says how to copy by hand when there is no clipboard', async () => {
+    expect(await copyWith(undefined)).toBe('Could not copy');
   });
 });
