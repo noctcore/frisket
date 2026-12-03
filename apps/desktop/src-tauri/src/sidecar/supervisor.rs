@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{oneshot, watch, Notify};
 
 use super::framing::{read_capped_line, WireLine, MAX_LINE_BYTES};
 use super::launcher::Launcher;
@@ -17,6 +17,10 @@ use crate::contracts::{
 
 /// How long a request waits for its response before it fails with [`SidecarError::Timeout`].
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long [`Supervisor::shutdown`] waits for the sidecar to exit on its own (closing its
+/// sessions and their agent processes) before it kills it.
+pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 /// Where the sidecar process is in its life. Sent to the UI on every change.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -117,6 +121,10 @@ struct Inner {
     status: watch::Sender<SidecarStatus>,
     next_id: AtomicU64,
     shutting_down: AtomicBool,
+    /// True from a launch until that sidecar has exited and been reaped.
+    alive: watch::Sender<bool>,
+    /// Tells the run loop to stop reading and kill the current sidecar.
+    kill: Notify,
 }
 
 /// Owns the sidecar process. Cheap to clone; every clone talks to the same process.
@@ -137,6 +145,8 @@ impl Supervisor {
                 status: watch::Sender::new(SidecarStatus::Starting),
                 next_id: AtomicU64::new(1),
                 shutting_down: AtomicBool::new(false),
+                alive: watch::Sender::new(false),
+                kill: Notify::new(),
             }),
         }
     }
@@ -156,18 +166,26 @@ impl Supervisor {
             let started = Instant::now();
             match self.inner.launcher.launch() {
                 Ok(launched) => {
+                    self.inner.alive.send_replace(true);
                     *self.inner.stdin.lock().await = Some(launched.stdin);
                     if let Some(stderr) = launched.stderr {
                         tokio::spawn(forward_stderr(stderr));
                     }
-                    self.read_stdout(launched.stdout).await;
+                    let killed = tokio::select! {
+                        () = self.read_stdout(launched.stdout) => false,
+                        () = self.inner.kill.notified() => true,
+                    };
                     self.inner.stdin.lock().await.take();
                     self.fail_pending(SidecarError::Exited);
-                    if let Some(mut child) = launched.child {
-                        let _ = child.start_kill();
-                        let _ = child.wait().await;
+                    if let Some(child) = launched.child {
+                        reap(child, killed).await;
                     }
-                    tracing::warn!(target: "sidecar", "sidecar stdout closed");
+                    self.inner.alive.send_replace(false);
+                    if killed {
+                        tracing::warn!(target: "sidecar", "killed the sidecar after the shutdown grace period");
+                    } else {
+                        tracing::warn!(target: "sidecar", "sidecar stdout closed");
+                    }
                 }
                 Err(error) => {
                     tracing::error!(target: "sidecar", %error, "failed to launch the sidecar");
@@ -234,13 +252,22 @@ impl Supervisor {
         }
     }
 
-    /// Stop for good: close the sidecar's stdin so it exits, and stop restarting it.
-    pub async fn shutdown(&self) {
+    /// Stop for good. Closes the sidecar's stdin so it can close its sessions and exit, waits up
+    /// to `grace` for that, then kills it. Restarts stop either way.
+    pub async fn shutdown(&self, grace: Duration) {
         self.inner.shutting_down.store(true, Ordering::SeqCst);
         if let Some(mut stdin) = self.inner.stdin.lock().await.take() {
             let _ = stdin.shutdown().await;
         }
         self.fail_pending(SidecarError::NotRunning);
+        let mut alive = self.inner.alive.subscribe();
+        let exited = tokio::time::timeout(grace, alive.wait_for(|alive| !*alive))
+            .await
+            .is_ok();
+        if !exited {
+            self.inner.kill.notify_one();
+            let _ = tokio::time::timeout(REAP_TIMEOUT, alive.wait_for(|alive| !*alive)).await;
+        }
     }
 
     async fn wait_until_settled(&self, timeout: Duration) -> Result<(), SidecarError> {
@@ -355,6 +382,22 @@ impl Supervisor {
         self.inner.status.send_replace(status.clone());
         (self.inner.sink)(SupervisorEvent::Status(status));
     }
+}
+
+/// How long a sidecar whose stdout closed gets to exit before it is killed, and how long a
+/// shutdown waits for a killed sidecar to be reaped.
+const REAP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Wait for a sidecar process to exit, killing it first when asked to or when it lingers after
+/// closing its stdout.
+async fn reap(mut child: tokio::process::Child, kill: bool) {
+    if !kill {
+        if let Ok(Ok(_)) = tokio::time::timeout(REAP_TIMEOUT, child.wait()).await {
+            return;
+        }
+    }
+    let _ = child.start_kill();
+    let _ = child.wait().await;
 }
 
 /// A poisoned lock only means another thread panicked mid-update; the maps stay usable.

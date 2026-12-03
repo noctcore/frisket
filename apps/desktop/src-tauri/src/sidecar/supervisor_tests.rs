@@ -20,6 +20,8 @@ enum Behaviour {
     ExitImmediately,
     /// Announces a protocol version this build does not speak.
     WrongProtocol,
+    /// Announces readiness and never exits, even when its stdin closes.
+    IgnoresStdinClose,
 }
 
 struct FakeLauncher {
@@ -38,6 +40,13 @@ async fn fake_sidecar(behaviour: Behaviour, stdin: DuplexStream, mut stdout: Dup
         }
         Behaviour::Echo | Behaviour::CrashOnFirstRequest => {
             let _ = stdout.write_all(format!("{READY}\n").as_bytes()).await;
+        }
+        Behaviour::IgnoresStdinClose => {
+            let _ = stdout.write_all(format!("{READY}\n").as_bytes()).await;
+            drop(stdin);
+            std::future::pending::<()>().await;
+            drop(stdout);
+            return;
         }
     }
     let mut lines = BufReader::new(stdin).lines();
@@ -150,7 +159,7 @@ async fn correlates_responses_and_forwards_events() {
         event,
         SupervisorEvent::Status(SidecarStatus::Ready { sidecar_version, .. }) if sidecar_version == "test"
     )));
-    harness.supervisor.shutdown().await;
+    harness.supervisor.shutdown(Duration::from_secs(5)).await;
     wait_for(&harness.supervisor, |status| {
         *status == SidecarStatus::Stopped
     })
@@ -174,7 +183,7 @@ async fn fails_the_pending_request_when_the_sidecar_dies_and_restarts_it() {
         harness.launches.load(Ordering::SeqCst) == 2
     })
     .await;
-    harness.supervisor.shutdown().await;
+    harness.supervisor.shutdown(Duration::from_secs(5)).await;
 }
 
 #[tokio::test]
@@ -203,7 +212,7 @@ async fn refuses_a_sidecar_with_another_protocol_version() {
         matches!(status, SidecarStatus::Failed { .. })
     })
     .await;
-    harness.supervisor.shutdown().await;
+    harness.supervisor.shutdown(Duration::from_secs(5)).await;
 }
 
 #[test]
@@ -217,4 +226,38 @@ fn maps_errors_to_stable_codes() {
     });
     assert_eq!(remote.code(), "invalid-params");
     assert_eq!(remote.message(), "bad");
+}
+
+#[tokio::test]
+async fn shutdown_returns_as_soon_as_the_sidecar_exits() {
+    let harness = start(Behaviour::Echo, 0);
+    wait_for(&harness.supervisor, is_ready).await;
+    let started = std::time::Instant::now();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        harness.supervisor.shutdown(Duration::from_secs(5)),
+    )
+    .await
+    .expect("shutdown finishes");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    wait_for(&harness.supervisor, |status| {
+        *status == SidecarStatus::Stopped
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_kills_a_sidecar_that_ignores_stdin_closing() {
+    let harness = start(Behaviour::IgnoresStdinClose, 0);
+    wait_for(&harness.supervisor, is_ready).await;
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        harness.supervisor.shutdown(Duration::from_millis(100)),
+    )
+    .await
+    .expect("shutdown gives up waiting after the grace period");
+    wait_for(&harness.supervisor, |status| {
+        *status == SidecarStatus::Stopped
+    })
+    .await;
 }

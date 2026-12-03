@@ -11,6 +11,7 @@ pub use launcher::dev_entry;
 pub use launcher::{Launched, Launcher, ProcessLauncher};
 pub use supervisor::{
     RestartPolicy, SidecarError, SidecarStatus, Supervisor, SupervisorEvent, REQUEST_TIMEOUT,
+    SHUTDOWN_GRACE,
 };
 
 #[cfg(test)]

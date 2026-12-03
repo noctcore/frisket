@@ -66,7 +66,7 @@ async fn real_sidecar_answers_providers_detect() {
         .expect("the claude provider is registered");
     assert_eq!(claude.display_name, "Claude");
 
-    supervisor.shutdown().await;
+    supervisor.shutdown(std::time::Duration::from_secs(5)).await;
     tokio::time::timeout(Duration::from_secs(10), running)
         .await
         .expect("the supervisor stops after shutdown")
