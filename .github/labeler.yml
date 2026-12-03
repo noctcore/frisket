@@ -1,0 +1,47 @@
+# Path based labels for pull requests, applied by .github/workflows/labeler.yml.
+# Names match the repo labels (gh label list); the labeler never creates one.
+
+'area: desktop':
+  - changed-files:
+      - any-glob-to-any-file: ['apps/desktop/src-tauri/**']
+
+'area: ui':
+  - changed-files:
+      - any-glob-to-any-file: ['apps/desktop/src/**', 'packages/tokens/**']
+
+'area: sidecar':
+  - changed-files:
+      - any-glob-to-any-file: ['apps/sidecar/**']
+
+'area: contracts':
+  - changed-files:
+      - any-glob-to-any-file: ['packages/contracts/**']
+
+'area: providers':
+  - changed-files:
+      - any-glob-to-any-file: ['packages/providers/**']
+
+'area: core':
+  - changed-files:
+      - any-glob-to-any-file: ['packages/core/**']
+
+'area: docs':
+  - changed-files:
+      - any-glob-to-any-file:
+          # Not **/*.md: every changeset in .changeset/ is Markdown too.
+          - '*.md'
+          - 'docs/**'
+
+'area: tooling':
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+          - '.noctcore/**'
+          - '.changeset/config.json'
+          - 'scripts/**'
+          - 'eslint.config.js'
+          - 'commitlint.config.js'
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/workflows/**']

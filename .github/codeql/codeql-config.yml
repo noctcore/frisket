@@ -1,0 +1,8 @@
+# What CodeQL reads: the TypeScript sources and the workflows. Build output and the Rust target
+# directory are not ours to fix, and findings in them would bury the ones that are.
+name: frisket
+paths-ignore:
+  - '**/dist/**'
+  - '**/node_modules/**'
+  - 'apps/desktop/src-tauri/target/**'
+  - 'apps/desktop/src-tauri/gen/**'

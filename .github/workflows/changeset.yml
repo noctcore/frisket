@@ -1,0 +1,51 @@
+name: changeset
+
+# A pull request that changes what someone using the app sees must carry a changeset, or it merges
+# green and the change never reaches the changelog. `changeset status --since` fails when
+# `@frisket/desktop` changed since the base branch and no changeset covers it. Every other workspace
+# is ignored in .changeset/config.json, so a change that only touches them opts out by adding nothing.
+#
+# The version check proves the number in apps/desktop/package.json, tauri.conf.json, Cargo.toml and
+# Cargo.lock agree (scripts/sync-version.mjs).
+#
+# The version dry run runs the real version step on a throwaway changeset, so a broken changeset
+# config fails on the pull request instead of on the next release. Nothing is committed or pushed; it
+# is the job's last step.
+#
+# Skipped for the Version Packages PR (it consumes changesets) and for Dependabot.
+#
+# Every action is pinned to a full commit SHA with its version beside it.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    name: changeset status
+    if: github.head_ref != 'changeset-release/main' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # changesets compares against the base branch, so it needs history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061 # v4.2.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec changeset status --since="origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref }}
+      - run: pnpm version:check
+      - name: Dry run the version step
+        run: |
+          printf -- "---\n'@frisket/desktop': patch\n---\n\nA throwaway entry for the version dry run.\n" > .changeset/zz-version-dry-run.md
+          pnpm version-packages
+          pnpm version:check
+          git status --short
