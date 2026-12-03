@@ -3,10 +3,15 @@ import { ProviderRegistry } from '@frisket/providers';
 import { FakeProvider } from '@frisket/providers/testing';
 import { describe, expect, it } from 'vitest';
 
+import type { SettingsHost } from './handlers.ts';
 import { memorySettings } from './settings/memory-settings.ts';
+import { SettingsFileBlockedError } from './settings/settings-store.ts';
 import { createSidecar } from './sidecar.ts';
 
-function harness(registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' }))) {
+function harness(
+  registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' })),
+  settings: SettingsHost = memorySettings(),
+) {
   const out: SidecarOutbound[] = [];
   const logs: string[] = [];
   const sidecar = createSidecar(
@@ -18,7 +23,7 @@ function harness(registry = new ProviderRegistry().register(new FakeProvider({ i
       },
       log: (message) => logs.push(message),
     },
-    memorySettings(),
+    settings,
   );
   const request = async (id: string, method: string, params: unknown = {}) => {
     await sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
@@ -165,5 +170,37 @@ describe('settings methods', () => {
       kind: 'error',
       error: { code: 'invalid-params' },
     });
+  });
+});
+
+describe('error messages on the wire', () => {
+  const failingSettings = (error: Error): SettingsHost => ({
+    ...memorySettings(),
+    update: () => Promise.reject(error),
+  });
+
+  it('sends a blocked settings file as a typed settings-error without a path', async () => {
+    const { request, logs } = harness(undefined, failingSettings(new SettingsFileBlockedError()));
+    const reply = await request('b1', 'settings.update', { theme: 'dark' });
+    expect(reply).toMatchObject({
+      kind: 'error',
+      error: { code: 'settings-error', settingsCode: 'settings-file-blocked' },
+    });
+    expect(JSON.stringify(reply)).not.toMatch(/[\\/]/);
+    expect(logs.some((line) => line.includes('settings.update failed'))).toBe(true);
+  });
+
+  it('keeps the path of a file system error in the log, not on the wire', async () => {
+    const fsError = Object.assign(
+      new Error("EACCES: permission denied, open '/Users/someone/Library/settings.json'"),
+      { code: 'EACCES', syscall: 'open' },
+    );
+    const { request, logs } = harness(undefined, failingSettings(fsError));
+    const reply = await request('b2', 'settings.update', { theme: 'dark' });
+    expect(reply).toMatchObject({
+      kind: 'error',
+      error: { code: 'internal-error', message: 'a file system operation failed (EACCES)' },
+    });
+    expect(logs.join('\n')).toContain('/Users/someone');
   });
 });
