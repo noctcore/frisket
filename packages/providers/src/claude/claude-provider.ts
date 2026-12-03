@@ -5,6 +5,7 @@ import { ProviderError } from '../errors.ts';
 import { type CommandRunner, nodeCommandRunner } from '../process/command-runner.ts';
 import { findExecutable, isFile } from '../process/find-executable.ts';
 import type { ProviderSession, SessionOptions } from '../provider-session.ts';
+import { type Launch, resolveLaunch } from '../process/windows-shim.ts';
 import { ClaudeSession, type QueryFn } from './claude-session.ts';
 import { claudeFallbackPaths, detectClaude } from './detect.ts';
 import { query } from './sdk.ts';
@@ -15,6 +16,8 @@ export interface ClaudeProviderDeps {
   readonly locate?: () => string | null;
   readonly query?: QueryFn;
   readonly env?: NodeJS.ProcessEnv;
+  /** Turns the located CLI into what the SDK can spawn (resolves Windows npm shims). */
+  readonly resolveLaunch?: (executable: string) => Launch | null;
 }
 
 /** Env override for the CLI path, for machines where `claude` lives somewhere unusual. */
@@ -37,6 +40,7 @@ export class ClaudeProvider extends AgentProvider {
   private readonly locate: () => string | null;
   private readonly queryFn: QueryFn;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly resolveLaunch: (executable: string) => Launch | null;
   private executablePath: string | null = null;
 
   constructor(deps: ClaudeProviderDeps = {}) {
@@ -45,6 +49,7 @@ export class ClaudeProvider extends AgentProvider {
     this.runner = deps.runner ?? nodeCommandRunner;
     this.queryFn = deps.query ?? query;
     this.locate = deps.locate ?? (() => this.locateDefault());
+    this.resolveLaunch = deps.resolveLaunch ?? ((executable) => resolveLaunch(executable));
   }
 
   override async detect(options: DetectOptions = {}): Promise<ProviderDetection> {
@@ -79,11 +84,19 @@ export class ClaudeProvider extends AgentProvider {
         providerId: this.id,
       });
     }
+    const launch = this.resolveLaunch(executablePath);
+    if (launch === null) {
+      throw new ProviderError(
+        'unsupported',
+        `cannot start the claude CLI through the shim at ${executablePath}; install the native Claude Code build or set ${CLAUDE_PATH_ENV} to claude.exe`,
+        { providerId: this.id },
+      );
+    }
     return new ClaudeSession({
       id,
       providerId: this.id,
       options,
-      executablePath,
+      launch,
       query: this.queryFn,
       env: this.env,
     });

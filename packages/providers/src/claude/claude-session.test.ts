@@ -1,7 +1,7 @@
 import type { SessionEvent } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { ClaudeProvider } from './claude-provider.ts';
+import { ClaudeProvider, type ClaudeProviderDeps } from './claude-provider.ts';
 import type { QueryFn } from './claude-session.ts';
 import type { Options, SDKMessage } from './sdk.ts';
 
@@ -77,7 +77,14 @@ function scriptedQuery(turns: SDKMessage[][]): { query: QueryFn; calls: Options[
   return { query, calls };
 }
 
-async function runTurns(turns: SDKMessage[][], prompts: string[]) {
+const readyRunner: ClaudeProviderDeps['runner'] = (_program, args) =>
+  Promise.resolve({
+    exitCode: 0,
+    stdout: args[0] === '--version' ? '2.1.334' : '{"loggedIn":true}',
+    stderr: '',
+  });
+
+async function runTurns(turns: SDKMessage[][], prompts: string[], deps: ClaudeProviderDeps = {}) {
   const scripted = scriptedQuery(turns);
   const provider = new ClaudeProvider({
     query: scripted.query,
@@ -89,6 +96,7 @@ async function runTurns(turns: SDKMessage[][], prompts: string[]) {
         stderr: '',
       }),
     env: { PATH: '/bin', SOME_TOKEN: 'dropped' },
+    ...deps,
   });
   const session = await provider.startSession({ cwd: '/work', model: 'sonnet' });
   const events: SessionEvent[] = [];
@@ -175,5 +183,28 @@ describe('ClaudeSession', () => {
   it('errors when the stream ends without a result', async () => {
     const { events } = await runTurns([[sdk.init()]], ['hi']);
     expect(events.at(-1)).toMatchObject({ type: 'error', code: 'provider-failure' });
+  });
+
+  it('runs the cli.js behind a Windows npm shim with node', async () => {
+    const { calls } = await runTurns([[sdk.success('ok')]], ['hi'], {
+      locate: () => 'C:\\npm\\claude.cmd',
+      resolveLaunch: () => ({ path: 'C:\\npm\\node_modules\\cli.js', runtime: 'node' }),
+    });
+    expect(calls[0]).toMatchObject({
+      pathToClaudeCodeExecutable: 'C:\\npm\\node_modules\\cli.js',
+      executable: 'node',
+    });
+  });
+
+  it('refuses to start a session on a shim it cannot resolve', async () => {
+    const provider = new ClaudeProvider({
+      locate: () => 'C:\\npm\\claude.cmd',
+      runner: readyRunner,
+      resolveLaunch: () => null,
+      env: {},
+    });
+    await expect(provider.startSession({ cwd: '/work' })).rejects.toMatchObject({
+      code: 'unsupported',
+    });
   });
 });
