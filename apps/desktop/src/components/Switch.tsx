@@ -50,7 +50,7 @@ export function Switch({
         onClick={() => {
           onCheckedChange(!checked);
         }}
-        className="switch-track press focus-ring relative mt-px inline-flex h-5 w-9 shrink-0 items-center rounded-pill p-[3px] disabled:cursor-not-allowed"
+        className="switch-track press focus-ring relative mt-px inline-flex h-5 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-[''] shrink-0 items-center rounded-pill p-[3px] disabled:cursor-not-allowed"
       >
         <span aria-hidden="true" className="switch-thumb block size-3.5 rounded-pill" />
       </button>

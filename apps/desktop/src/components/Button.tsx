@@ -1,3 +1,4 @@
+import { LoaderCircle } from 'lucide-react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
 import { cx } from './cx.ts';
@@ -11,6 +12,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly size?: ButtonSize;
   /** A leading icon, decorative: the label carries the meaning. */
   readonly icon?: ReactNode;
+  /** Work is running: shows a spinner in place of the icon and blocks clicks until it ends. */
+  readonly busy?: boolean;
 }
 
 const VARIANTS: Record<ButtonVariant, string> = {
@@ -27,22 +30,33 @@ const SIZES: Record<ButtonSize, string> = {
 
 /** Shared look of every button, exported for IconButton. */
 export const BUTTON_BASE =
-  'press focus-ring inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-ctl font-medium disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0';
+  'press focus-ring inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-ctl font-medium disabled:not-aria-busy:cursor-not-allowed disabled:not-aria-busy:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0';
 
 export function Button({
   variant = 'secondary',
   size = 'md',
   icon,
+  busy = false,
   className,
   type = 'button',
+  disabled,
   children,
   ...rest
 }: ButtonProps) {
-  const leading = icon === undefined ? null : <span aria-hidden="true">{icon}</span>;
+  const glyph = busy ? <LoaderCircle className="animate-spin" /> : icon;
+  const leading = glyph === undefined ? null : <span aria-hidden="true">{glyph}</span>;
   return (
     <button
       type={type}
-      className={cx(BUTTON_BASE, VARIANTS[variant], SIZES[size], className)}
+      disabled={disabled === true || busy}
+      aria-busy={busy || undefined}
+      className={cx(
+        BUTTON_BASE,
+        VARIANTS[variant],
+        SIZES[size],
+        busy && 'cursor-progress',
+        className,
+      )}
       {...rest}
     >
       {leading}

@@ -77,6 +77,14 @@ export function ActionsSection() {
             Resolve
           </Button>
         </Row>
+        <Row label="Busy">
+          <Button variant="primary" busy>
+            Checking
+          </Button>
+          <Button size="sm" busy icon={<Send />}>
+            Sending
+          </Button>
+        </Row>
         <Row label="Disabled">
           <Button variant="primary" disabled>
             Open pull request
