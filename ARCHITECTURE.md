@@ -62,7 +62,9 @@ of them passes, so a config edit cannot drop a ban silently.
    id, forwards events to the UI as Tauri events (`sidecar://event`, `sidecar://status`), and
    restarts the sidecar with backoff when it exits (three consecutive restarts, then it reports
    `failed`). It holds no provider logic. A request made while the sidecar is starting waits for the
-   `sidecar.ready` handshake; a sidecar that reports another protocol version is refused.
+   `sidecar.ready` handshake; a sidecar that reports another protocol version is refused, and so
+   is any envelope whose `v` differs. On exit the shell closes the sidecar's stdin, waits up to
+   five seconds for it to close its sessions and exit, then kills it.
 2. **Sidecar (Bun).** Hosts the `ProviderRegistry` and open sessions. stdin carries requests, stdout
    carries responses, errors and events, stderr carries logs only. In a packaged app it is the
    `bun build --compile` binary that Tauri ships as an `externalBin`
@@ -77,7 +79,14 @@ build:app` uses the release config).
    the account.
 
 The UI can also run in a plain browser (`pnpm dev:web`): a dev-only Vite plugin spawns the sidecar
-and relays requests over one local endpoint. It is excluded from builds (`apply: 'serve'`).
+and relays requests over one local endpoint, answering only requests whose Origin is the dev page.
+It is excluded from builds (`apply: 'serve'`).
+
+**Shutdown.** Closing a session aborts its turn, which ends the agent CLI process that turn
+started. The sidecar closes every session when its stdin closes or it receives SIGINT, SIGTERM or
+SIGHUP, and exits within four seconds even if a provider hangs (`interrupt` and `close` are
+bounded too). On Windows, processes the CLI itself starts are not yet tied to the sidecar's
+lifetime by a job object; that is a tracked follow-up.
 
 ## Message flow
 
