@@ -47,7 +47,10 @@ export interface SessionOptions {
 
 /** Upper bounds on waiting for a provider, so a stuck provider cannot hang shutdown. */
 export interface SessionTimeouts {
-  /** After aborting, how long to wait for `runTurn` before ending the turn anyway. */
+  /**
+   * After aborting, how long to wait for `runTurn` before force-stopping the turn with
+   * {@link ProviderSession.terminateTurn} and ending it with an `interrupt-timeout` error.
+   */
   readonly interruptMs?: number;
   /** How long `close` waits for `dispose`. */
   readonly disposeMs?: number;
@@ -158,14 +161,16 @@ export abstract class ProviderSession {
 
   /**
    * Abort the running turn, if any, and wait for its terminal event. A provider that ignores the
-   * abort gets `interruptMs`; then the turn ends as interrupted without it.
+   * abort gets `interruptMs`; then the base class force-stops the turn through
+   * {@link terminateTurn} and ends it with one `interrupt-timeout` error, leaving the session idle
+   * so it can still take a turn or close.
    */
   async interrupt(): Promise<void> {
     const turn = this.current;
     if (turn === null) return;
     turn.controller.abort();
     const settled = await Promise.race([turn.finished, delay(this.timeouts.interruptMs)]);
-    if (settled === 'timeout') turn.end(this.interrupted(turn));
+    if (settled === 'timeout') this.forceStop(turn);
   }
 
   /**
@@ -185,6 +190,15 @@ export abstract class ProviderSession {
 
   /** Run one turn, emitting its events through `context.emit`. */
   protected abstract runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome>;
+
+  /**
+   * Force-stop a turn that ignored its abort signal for `interruptMs`: kill the CLI child, close
+   * the stream, drop whatever the turn holds. Called at most once per turn, after the abort. It
+   * must not wait for the turn; whatever it throws is swallowed, and the turn ends with an
+   * `interrupt-timeout` error either way. Events the turn emits afterwards are dropped. Optional:
+   * a provider that holds no process has nothing to stop.
+   */
+  protected terminateTurn?(turnId: number): void;
 
   /** Release provider resources. Called once, from `close`. */
   protected dispose(): Promise<void> {
@@ -244,6 +258,24 @@ export abstract class ProviderSession {
     } catch (error) {
       turn.end(controller.signal.aborted ? this.interrupted(turn) : this.errorEvent(ids, error));
     }
+  }
+
+  private forceStop(turn: ActiveTurn): void {
+    try {
+      this.terminateTurn?.(turn.ids.turnId);
+    } catch {
+      // The turn ends below regardless; a failing kill must not keep the session busy.
+    }
+    turn.end(
+      this.errorEvent(
+        turn.ids,
+        new ProviderError(
+          'interrupt-timeout',
+          `the turn did not stop within ${String(this.timeouts.interruptMs)} ms of the interrupt and was force-stopped`,
+          this.errorMeta(),
+        ),
+      ),
+    );
   }
 
   private interrupted(turn: ActiveTurn): TerminalEvent {
