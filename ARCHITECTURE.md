@@ -259,7 +259,11 @@ project name filled in (the package name in `package.json`, the escaped name in 
 that is not an empty real folder, a manifest path that could land outside `app/`, and a name that
 core's `checkProjectName` refuses. The package name is the name's ASCII letters and digits, or the
 project id when it has none (`Москва`). Files are created with the `wx` flag, so nothing is ever
-overwritten, and a failed write removes the files and folders that call created.
+overwritten. Every folder and file the call creates is pinned by its device and inode: a folder
+that changes on the way (renamed away and replaced by a link) stops the write with
+`folder-changed`, and a failed write removes only entries that are still its own (files whose
+identity still matches, folders with `rmdir`, which never removes a folder that holds something).
+When a folder changed, nothing is removed and the result lists the files left in `leftFiles`.
 
 **A generated project needs pnpm.** The template ships a pnpm lockfile and the manifest says
 `packageManager: 'pnpm'`, so the dev server (#25) installs with it and first boot should check that
