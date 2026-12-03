@@ -226,10 +226,10 @@ interleave index writes.
   created is removed whole, and a picked folder that already existed (and was empty) is emptied of
   the entries create added and kept. The template step is a `TemplateWriter` (`find` a template by
   id, then `write` it, which returns a result instead of throwing), the shape of the templates
-  package's `findTemplate` and `writeTemplate`. Until that package is bundled the sidecar ships
-  with a writer that knows no template, so create refuses every template id with `invalid-input`.
-  A failed write is a `template-failed` error; the writer's own message names paths, so it goes to
-  the log only.
+  package's `findTemplate` and `writeTemplate`, which the sidecar passes in. An unknown template
+  id is `invalid-input`. A failed write (`folder-changed`, `source-missing` and the rest) is a
+  `template-failed` error whose message names only the writer's code; the writer's own message
+  names paths, so it goes to the log only.
 - **git** runs without a shell, in the new folder as its working directory (the path is never part
   of a command line), with an environment reduced to what git needs (no provider keys, no
   `GIT_DIR` or other `GIT_*` overrides), `GIT_TERMINAL_PROMPT=0` and a 15 second timeout. A test
@@ -260,20 +260,29 @@ folder is always a new direct child of the projects folder. A `picked` location 
 absolute path, and the sidecar resolves `..` and links (the real path of the nearest existing
 part) before checking it. It refuses a filesystem root (`/`, `C:\`), the home folder, the projects
 folder or a folder that contains it, anything inside the projects folder other than a direct
-child, and anything at or inside a project the sidecar knows (the recents index plus the scan of
-the projects folder), so a project is never nested in another project's `app/` or `.frisket/`.
-An existing folder must be empty. `settings.update` refuses a projects folder at or inside a known
-project, and a default create checks the configured folder again (a hand edited settings file).
-Paths compare case-insensitively on Windows and macOS.
+child, and anything at or inside a project, so a project is never nested in another project's
+`app/` or `.frisket/`. "A project" means two things here: the projects the sidecar knows (the
+recents index plus the scan of the projects folder), and any folder on the way from the target up
+to the filesystem root that holds a project (a `.frisket` folder, or a `project.json` this build
+reads or a newer build wrote). The walk catches the projects the index does not know: removed
+ones, ones past the index cap, an index that was deleted, a project folder copied in. An existing
+folder must be empty. `settings.update` refuses a projects folder that is a filesystem root, the
+home folder, at or inside a known project, or under any folder that holds a project, and a default
+create checks the configured folder again (a hand edited settings file). Paths compare
+case-insensitively on Windows and macOS.
 
 **Network paths.** On Windows the sidecar refuses UNC and device paths (`\\server\share`,
-`\\?\...`) as a picked location and as the projects folder, before any disk access: resolving or
+`\\?\...`, `\??\...`) as a picked location and as the projects folder, before any disk access: resolving or
 reading one makes Windows connect to that server over SMB and offer the user's credentials (an
 NTLM hash) to whoever runs it. A recents entry on such a path is listed as unavailable without
 being touched. On macOS and Linux a Windows drive or UNC path is refused too, since it would
 otherwise resolve as a relative name inside the sidecar's working directory. A drive letter mapped
 to a share, or a share mounted under `/Volumes`, is a local path to the sidecar and is allowed: the
-OS connected it on the person's behalf.
+OS connected it on the person's behalf. To keep the drive letter, the sidecar resolves links with
+Node's JavaScript `fs.realpath`, not `fs.promises.realpath`: on Windows the promise version is the
+native one, which turns a mapped drive into its UNC path, so a project there would be stored under
+a path the sidecar refuses and drop out of the nesting checks. A real path that still comes out as
+a network path (a link that points at a share) is refused like a typed one.
 
 Residual risk, stated plainly: the sidecar cannot tell a folder the person picked in a dialog from
 a path the webview made up, because the webview sends both, and it cannot tell a projects folder
@@ -282,11 +291,11 @@ the person chose from one script set. Script running in a compromised webview co
 - create a new project (an empty or missing folder filled with the template, `.frisket/` and a git
   repository) at any writable local path that passes the checks above, such as a new folder inside
   Documents;
-- change the projects folder with `settings.update` to any local folder that is not inside a known
-  project, so later default creates land there.
+- change the projects folder with `settings.update` to any local folder that is not a root, home,
+  or inside a project, so later default creates land there.
 
 It cannot write into a non-empty folder, take over home, a root or the projects folder, create a
-project inside a known project, or reach a network path. The fix is a shell-side folder grant: a
+project inside another project (known or found by the walk up), or reach a network path. The fix is a shell-side folder grant: a
 Rust command opens the native dialog and hands the chosen path to the sidecar over a shell-only
 method that the shell never relays from the webview, used for picked locations and for the
 projects folder. That is tracked as a follow-up and is needed by onboarding anyway.
