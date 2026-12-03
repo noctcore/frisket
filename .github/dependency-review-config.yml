@@ -1,0 +1,27 @@
+# Read by .github/workflows/dependency-review.yml.
+
+fail-on-severity: high
+# Runtime and development alike: development dependencies run in CI.
+fail-on-scopes: [runtime, development, unknown]
+
+# Permissive licences, plus the ones the Rust and Tauri tree commonly carries: Unicode-3.0 (ICU data),
+# Zlib, MPL-2.0 (some Tauri build crates, never modified) and the LLVM exception. A new licence needs
+# an explicit decision here.
+allow-licenses:
+  - MIT
+  - MIT-0
+  - ISC
+  - 0BSD
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - Apache-2.0
+  - Apache-2.0 WITH LLVM-exception
+  - BlueOak-1.0.0
+  - CC0-1.0
+  - CC-BY-4.0
+  - Unlicense
+  - Python-2.0
+  - MPL-2.0
+  - OFL-1.1
+  - Unicode-3.0
+  - Zlib
