@@ -107,6 +107,8 @@ export type SessionAction =
   | { readonly type: 'send-failed'; readonly sessionId: string; readonly message: string }
   | { readonly type: 'session-event'; readonly event: SessionEvent }
   | { readonly type: 'session-closed'; readonly sessionId: string }
+  /** A session that opened on a sidecar process that has since restarted. */
+  | { readonly type: 'session-lost'; readonly sessionId: string }
   | { readonly type: 'sidecar-status'; readonly status: SidecarStatus };
 
 export const INITIAL_SESSIONS_STATE: SessionsState = { sidecar: null, sessions: {}, order: [] };
@@ -153,8 +155,13 @@ function withToolResult(
   );
 }
 
-/** Fold one event into its turn. Permission requests join this switch once the contract has them. */
+/**
+ * Fold one event into its turn. A turn that has ended takes nothing more: an error after done
+ * does not flip it, late text does not append. Permission requests join this switch once the
+ * contract has them.
+ */
 function foldTurn(turn: Turn, event: SessionEvent): Turn {
+  if (turn.status !== 'running') return turn;
   switch (event.type) {
     case 'started':
       return { ...turn, model: event.model ?? turn.model };
@@ -231,6 +238,17 @@ function cutOff(turns: readonly Turn[]): readonly Turn[] {
   return turns.map((turn) => (turn.status === 'running' ? { ...turn, status: 'cut-off' } : turn));
 }
 
+/**
+ * Put new turns on a session. A closed session has no process to finish a turn, so a turn that
+ * appears or starts there (a send answer or an event that raced the close) is cut off at once.
+ */
+function withTurns(session: SessionView, turns: readonly Turn[], accepted = false): SessionView {
+  if (session.status === 'closed') return { ...session, turns: cutOff(turns) };
+  // A session stays sending until the send answer, which may come after the turn's first events.
+  const status = session.status === 'sending' && !accepted ? 'sending' : liveStatus(turns);
+  return { ...session, turns, status };
+}
+
 function closeSession(session: SessionView, closedBy: 'user' | 'sidecar-restart'): SessionView {
   if (session.status === 'closed') return session;
   return { ...session, status: 'closed', closedBy, turns: cutOff(session.turns) };
@@ -295,17 +313,13 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
         session.status === 'closed' ? session : { ...session, status: 'sending', sendError: null },
       );
     case 'send-accepted':
-      return updateSession(state, action.sessionId, (session) => {
-        const turns = updateTurn(session.turns, action.turnId, (turn) => ({
-          ...turn,
-          prompt: action.text,
-        }));
-        return {
-          ...session,
-          turns,
-          status: session.status === 'closed' ? 'closed' : liveStatus(turns),
-        };
-      });
+      return updateSession(state, action.sessionId, (session) =>
+        withTurns(
+          session,
+          updateTurn(session.turns, action.turnId, (turn) => ({ ...turn, prompt: action.text })),
+          true,
+        ),
+      );
     case 'send-failed':
       return updateSession(state, action.sessionId, (session) =>
         session.status === 'closed'
@@ -316,17 +330,17 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       return updateSession(state, action.event.sessionId, (session) => {
         // A restarted sidecar's old sessions are gone; nothing more can arrive for them.
         if (session.closedBy === 'sidecar-restart') return session;
-        const turns = updateTurn(session.turns, action.event.turnId, (turn) =>
-          foldTurn(turn, action.event),
+        return withTurns(
+          session,
+          updateTurn(session.turns, action.event.turnId, (turn) => foldTurn(turn, action.event)),
         );
-        const status =
-          session.status === 'closed' || session.status === 'sending'
-            ? session.status
-            : liveStatus(turns);
-        return { ...session, turns, status };
       });
     case 'session-closed':
       return updateSession(state, action.sessionId, (session) => closeSession(session, 'user'));
+    case 'session-lost':
+      return updateSession(state, action.sessionId, (session) =>
+        closeSession(session, 'sidecar-restart'),
+      );
     case 'sidecar-status': {
       const next = { ...state, sidecar: action.status };
       return action.status.state === 'ready' ? next : loseLiveSessions(next);
