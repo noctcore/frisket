@@ -21,7 +21,11 @@ const MODELS = [
  * A sidecar for the panel: it answers the requests the panel makes and lets the test push the
  * session events the fake provider recorded (lib/fixtures/session-recordings.json).
  */
-function setup(cwd: string | null = CWD, folderProblem: string | null = null) {
+function setup(
+  cwd: string | null = CWD,
+  folderProblem: string | null = null,
+  refuseSend: string | null = null,
+) {
   const calls: [MethodName, unknown][] = [];
   let listener: (signal: SidecarSignal) => void = () => undefined;
   let sessions = 0;
@@ -34,6 +38,7 @@ function setup(cwd: string | null = CWD, folderProblem: string | null = null) {
       return { sessionId: sessions === 1 ? RECORDED_SESSION : `session-${String(sessions)}` };
     },
     'session.send': () => {
+      if (refuseSend !== null) throw new Error(refuseSend);
       turns += 1;
       return { turnId: turns };
     },
@@ -45,9 +50,12 @@ function setup(cwd: string | null = CWD, folderProblem: string | null = null) {
     request: (method, params) => {
       calls.push([method, params]);
       const answer = answers[method];
-      return answer === undefined
-        ? Promise.reject(new Error(`unexpected ${method}`))
-        : Promise.resolve(answer());
+      if (answer === undefined) return Promise.reject(new Error(`unexpected ${method}`));
+      try {
+        return Promise.resolve(answer());
+      } catch (error) {
+        return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+      }
     },
     subscribe: (next) => {
       listener = next;
@@ -55,9 +63,20 @@ function setup(cwd: string | null = CWD, folderProblem: string | null = null) {
     },
   };
   const user = userEvent.setup();
-  render(
-    <AgentPanel client={new SidecarClient(transport)} cwd={cwd} folderProblem={folderProblem} />,
+  const client = new SidecarClient(transport);
+  const panel = (folder: string | null) => (
+    <AgentPanel client={client} cwd={folder} folderProblem={folderProblem} />
   );
+  const view = render(panel(cwd));
+  /** The same panel moved to another project folder, as a route change without a remount. */
+  const moveTo = (folder: string) => {
+    view.rerender(panel(folder));
+  };
+  /** Leave the screen and come back: a fresh panel on the same sidecar client. */
+  const leaveAndReturn = () => {
+    view.unmount();
+    render(panel(cwd));
+  };
   const push = (events: readonly SessionEvent[]) => {
     act(() => {
       for (const event of events) {
@@ -81,7 +100,7 @@ function setup(cwd: string | null = CWD, folderProblem: string | null = null) {
       expect(sent('session.send').length).toBeGreaterThan(0);
     });
   };
-  return { user, push, status, sent, field, conversation, ask };
+  return { user, push, status, sent, field, conversation, ask, moveTo, leaveAndReturn };
 }
 
 const turn = (list: readonly SessionEvent[], turnId: number) =>
@@ -260,5 +279,47 @@ describe('AgentPanel', () => {
     await user.click(screen.getByRole('button', { name: 'New chat' }));
     expect(model.disabled).toBe(false);
     expect(screen.getByText('Ask for a change to this site.')).toBeTruthy();
+  });
+
+  it('keeps each project folder to its own conversation', async () => {
+    const { ask, push, sent, moveTo, conversation } = setup();
+    await ask('Make the header calmer');
+    push(turn(RECORDINGS.completed, 1).slice(0, 3));
+    moveTo('/Users/ada/atlas');
+    expect(within(conversation()).queryByText('Make the')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    await ask('Calm the footer');
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(2);
+    });
+    expect(sent('session.start')[1]?.[1]).toMatchObject({ cwd: '/Users/ada/atlas' });
+    expect(sent('session.send')[1]).toEqual([
+      'session.send',
+      { sessionId: 'session-2', text: 'Calm the footer' },
+    ]);
+    moveTo(CWD);
+    expect(within(conversation()).getByText('Make the')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+  });
+
+  it('finds the running turn again after leaving the screen mid-turn', async () => {
+    const { ask, push, sent, user, leaveAndReturn, conversation } = setup();
+    await ask('Make the header calmer');
+    push(turn(RECORDINGS.completed, 1).slice(0, 3));
+    leaveAndReturn();
+    expect(within(conversation()).getByText('Make the')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(sent('session.interrupt')).toEqual([
+      ['session.interrupt', { sessionId: RECORDED_SESSION }],
+    ]);
+    expect(sent('session.start')).toHaveLength(1);
+  });
+
+  it('shows why a prompt was refused and gives it back to the composer', async () => {
+    const { ask, field } = setup(CWD, null, 'The agent is busy.');
+    await ask('Make the header calmer');
+    expect(await screen.findByText('The agent is busy.')).toBeTruthy();
+    expect(field().value).toBe('Make the header calmer');
+    expect(field().getAttribute('aria-describedby')).toContain('agent-error');
   });
 });

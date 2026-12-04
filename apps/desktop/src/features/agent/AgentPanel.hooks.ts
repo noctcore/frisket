@@ -82,18 +82,25 @@ function chainOf(
 /**
  * One agent conversation in a project folder: starts the session on the first prompt, sends,
  * stops, starts again after a sidecar restart and begins a new chat. Everything goes through the
- * session store, so the panel never talks to the shell itself.
+ * session store, so the panel never talks to the shell itself. The store keeps each folder's
+ * conversation, so leaving the screen mid-turn and coming back finds the running turn again,
+ * and another project's folder never sees (or sends to) this one's session.
  */
 export function useAgentChat(client: SidecarClient, cwd: string | null): AgentChat {
   const { state, store } = useSessions(client);
   const { state: settings } = useSettings(client);
   const models = useModels(client);
-  const [sessionId, setSessionId] = useState<string | null>(null);
+  const sessionId = cwd === null ? null : (state.conversations[cwd] ?? null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [chosenModel, setChosenModel] = useState<string | null>(null);
 
-  const chain = useMemo(() => chainOf(state.sessions, sessionId), [state.sessions, sessionId]);
+  const chain = useMemo(
+    () =>
+      // Only sessions working in this folder: a conversation never crosses into another project.
+      chainOf(state.sessions, sessionId).filter((session) => session.startParams.cwd === cwd),
+    [state.sessions, sessionId, cwd],
+  );
   const current = chain.at(-1) ?? null;
   const segments = useMemo(
     () =>
@@ -130,7 +137,7 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
                   systemPrompt: AGENT_SYSTEM_PROMPT,
                   ...(model === null ? {} : { model }),
                 });
-          setSessionId(id);
+          store.setConversation(cwd, id);
         } catch (error) {
           setStartError(messageOf(error));
           return false;
@@ -159,9 +166,12 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
   const resume = useCallback(() => {
     if (current === null) return;
     setStartError(null);
+    const folder = current.startParams.cwd;
     store
       .resume(current.sessionId)
-      .then(setSessionId)
+      .then((id) => {
+        store.setConversation(folder, id);
+      })
       .catch((error: unknown) => {
         setStartError(messageOf(error));
       });
@@ -173,9 +183,9 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
         // Closed in the store either way; nothing to show for a session already gone.
       });
     }
-    setSessionId(null);
+    if (cwd !== null) store.setConversation(cwd, null);
     setStartError(null);
-  }, [current, store]);
+  }, [current, cwd, store]);
 
   return {
     sidecar: state.sidecar,

@@ -284,3 +284,18 @@ describe('closing and losing sessions', () => {
     expect(state.order).toEqual([RECORDED_SESSION, 'next']);
   });
 });
+
+describe('conversations', () => {
+  it('keeps one newest session per place and forgets it on null', () => {
+    const state = run([
+      { type: 'conversation-set', key: '/a', sessionId: 'one' },
+      { type: 'conversation-set', key: '/b', sessionId: 'two' },
+      { type: 'conversation-set', key: '/a', sessionId: 'three' },
+      { type: 'conversation-set', key: '/b', sessionId: null },
+    ]);
+    expect(state.conversations).toEqual({ '/a': 'three' });
+    expect(
+      sessionsReducer(state, { type: 'conversation-set', key: '/a', sessionId: 'three' }),
+    ).toBe(state);
+  });
+});
