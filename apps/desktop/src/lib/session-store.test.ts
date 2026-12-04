@@ -1,0 +1,175 @@
+import type { MethodName } from '@frisket/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { RECORDED_SESSION, RECORDINGS } from './fixtures/session-recordings.ts';
+import { SessionClient } from './session-client.ts';
+import { SessionStore, sessionStoreFor } from './session-store.ts';
+import { SidecarClient } from './sidecar-client.ts';
+import { type SidecarSignal, SidecarRequestError, type SidecarTransport } from './transport.ts';
+
+const START = { providerId: 'claude', cwd: '/Users/ada/ledgerly' };
+
+/** A sidecar that answers the session methods and lets the test push signals. */
+function fakeSidecar(answers: Partial<Record<MethodName, (params: unknown) => unknown>> = {}) {
+  const calls: [MethodName, unknown][] = [];
+  const listeners = new Set<(signal: SidecarSignal) => void>();
+  let nextSession = 0;
+  const defaults: Partial<Record<MethodName, (params: unknown) => unknown>> = {
+    'session.start': () => {
+      nextSession += 1;
+      return { sessionId: nextSession === 1 ? RECORDED_SESSION : `session-${String(nextSession)}` };
+    },
+    'session.send': () => ({ turnId: 1 }),
+    'session.interrupt': () => ({ ok: true }),
+    'session.close': () => ({ ok: true }),
+  };
+  const transport: SidecarTransport = {
+    name: 'fake',
+    request: (method, params) => {
+      calls.push([method, params]);
+      const answer = answers[method] ?? defaults[method];
+      if (answer === undefined) return Promise.reject(new Error(`unexpected ${method}`));
+      try {
+        return Promise.resolve(answer(params));
+      } catch (error) {
+        return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  const push = (channel: SidecarSignal['channel'], payload: unknown): void => {
+    for (const listener of listeners) listener({ channel, payload });
+  };
+  const store = new SessionStore(new SessionClient(new SidecarClient(transport)));
+  return { store, calls, push, listeners, transport };
+}
+
+const pushEvents = (
+  push: (channel: 'event', payload: unknown) => void,
+  events: readonly unknown[],
+) => {
+  for (const event of events) push('event', { type: 'session.event', event });
+};
+
+describe('SessionStore', () => {
+  it('streams a pushed turn into the session and tells subscribers', async () => {
+    const { store, push } = fakeSidecar();
+    const id = await store.start(START);
+    let renders = 0;
+    store.subscribe(() => {
+      renders += 1;
+    });
+    await store.send(id, 'Make the header calmer');
+    pushEvents(push, RECORDINGS.completed);
+    const view = store.getSnapshot().sessions[id];
+    expect(view?.status).toBe('idle');
+    expect(view?.turns[0]).toMatchObject({ prompt: 'Make the header calmer', status: 'completed' });
+    expect(renders).toBeGreaterThan(RECORDINGS.completed.length);
+  });
+
+  it('drops pushed payloads that do not match the contract', async () => {
+    const { store, push } = fakeSidecar();
+    const id = await store.start(START);
+    const before = store.getSnapshot();
+    push('event', { type: 'session.event', event: { type: 'text', sessionId: id } });
+    push('status', { state: 'exploded' });
+    push('event', { type: 'sidecar.ready', protocolVersion: 1, sidecarVersion: '0.1.0' });
+    expect(store.getSnapshot()).toBe(before);
+  });
+
+  it('closes a running session on a sidecar restart, so nothing keeps spinning, and resumes it', async () => {
+    const { store, push, calls } = fakeSidecar();
+    const id = await store.start({ ...START, model: 'opus' });
+    await store.send(id, 'Make the header calmer');
+    pushEvents(push, RECORDINGS.completed.slice(0, 3));
+    expect(store.getSnapshot().sessions[id]?.status).toBe('running');
+
+    push('status', { state: 'restarting', attempt: 1 });
+    const lost = store.getSnapshot().sessions[id];
+    expect(lost).toMatchObject({ status: 'closed', closedBy: 'sidecar-restart' });
+    expect(lost?.turns.some((turn) => turn.status === 'running')).toBe(false);
+
+    push('status', { state: 'ready', protocolVersion: 1, sidecarVersion: '0.1.0' });
+    const next = await store.resume(id);
+    expect(calls.filter(([method]) => method === 'session.start').at(-1)).toEqual([
+      'session.start',
+      { ...START, model: 'opus' },
+    ]);
+    expect(store.getSnapshot().sessions[next]).toMatchObject({ status: 'idle', resumedFrom: id });
+    await expect(store.resume(id)).rejects.toThrow(/cannot be resumed/);
+  });
+
+  it('refuses to resume a session that is still open', async () => {
+    const { store } = fakeSidecar();
+    const id = await store.start(START);
+    await expect(store.resume(id)).rejects.toThrow(/cannot be resumed/);
+    await expect(store.resume('nope')).rejects.toThrow(/cannot be resumed/);
+  });
+
+  it('shows a refused prompt on the session and rejects', async () => {
+    const { store } = fakeSidecar({
+      'session.send': () => {
+        throw new SidecarRequestError('session-busy', 'a turn is already running');
+      },
+    });
+    const id = await store.start(START);
+    await expect(store.send(id, 'Again')).rejects.toThrow('a turn is already running');
+    expect(store.getSnapshot().sessions[id]).toMatchObject({
+      status: 'idle',
+      sendError: 'a turn is already running',
+    });
+  });
+
+  it('marks a session closed even when the sidecar no longer knew it', async () => {
+    const { store } = fakeSidecar({
+      'session.close': () => {
+        throw new SidecarRequestError('unknown-session', 'no such session');
+      },
+    });
+    const id = await store.start(START);
+    await expect(store.close(id)).rejects.toThrow('no such session');
+    expect(store.getSnapshot().sessions[id]).toMatchObject({ status: 'closed', closedBy: 'user' });
+  });
+
+  it('sends interrupt and close with the session id', async () => {
+    const { store, calls } = fakeSidecar();
+    const id = await store.start(START);
+    await store.interrupt(id);
+    await store.close(id);
+    expect(calls.slice(1)).toEqual([
+      ['session.interrupt', { sessionId: id }],
+      ['session.close', { sessionId: id }],
+    ]);
+  });
+
+  it('stops listening once disposed', async () => {
+    const { store, listeners } = fakeSidecar();
+    await store.start(START);
+    expect(listeners.size).toBe(1);
+    store.dispose();
+    expect(listeners.size).toBe(0);
+  });
+
+  it('keeps one store per sidecar client', () => {
+    const { transport } = fakeSidecar();
+    const client = new SidecarClient(transport);
+    expect(sessionStoreFor(client)).toBe(sessionStoreFor(client));
+    expect(sessionStoreFor(new SidecarClient(transport))).not.toBe(sessionStoreFor(client));
+  });
+
+  it('starts nothing streaming on a transport without pushed signals', async () => {
+    const { transport } = fakeSidecar();
+    const requestOnly: SidecarTransport = {
+      name: 'request-only',
+      request: (method, params) => transport.request(method, params),
+    };
+    const store = new SessionStore(new SessionClient(new SidecarClient(requestOnly)));
+    const id = await store.start(START);
+    expect(store.getSnapshot().sessions[id]?.status).toBe('idle');
+  });
+});

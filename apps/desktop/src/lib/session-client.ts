@@ -1,0 +1,54 @@
+import type { MethodParams, SessionEvent } from '@frisket/contracts';
+
+import type { SidecarClient } from './sidecar-client.ts';
+import type { SidecarStatus } from './sidecar-status.ts';
+
+export type SessionStartParams = MethodParams<'session.start'>;
+
+/** What a session client reports: an agent event, or a change in the sidecar process. */
+export type SessionSignal =
+  | { readonly kind: 'session-event'; readonly event: SessionEvent }
+  | { readonly kind: 'sidecar-status'; readonly status: SidecarStatus };
+
+/**
+ * The session methods of the sidecar, typed by the contracts, plus the session events it pushes.
+ * Components reach sessions through this (via the session store), never through the shell.
+ */
+export class SessionClient {
+  private readonly sidecar: SidecarClient;
+
+  constructor(sidecar: SidecarClient) {
+    this.sidecar = sidecar;
+  }
+
+  /** Open a session; resolves with its id. */
+  async start(params: SessionStartParams): Promise<string> {
+    const { sessionId } = await this.sidecar.request('session.start', params);
+    return sessionId;
+  }
+
+  /** Start a turn; resolves with its 1-based turn id once the sidecar accepted it. */
+  async send(sessionId: string, text: string): Promise<number> {
+    const { turnId } = await this.sidecar.request('session.send', { sessionId, text });
+    return turnId;
+  }
+
+  async interrupt(sessionId: string): Promise<void> {
+    await this.sidecar.request('session.interrupt', { sessionId });
+  }
+
+  async close(sessionId: string): Promise<void> {
+    await this.sidecar.request('session.close', { sessionId });
+  }
+
+  /** Listen for session events and sidecar status changes; returns the unsubscribe. */
+  subscribe(listener: (signal: SessionSignal) => void): () => void {
+    return this.sidecar.subscribe((message) => {
+      if (message.kind === 'status') {
+        listener({ kind: 'sidecar-status', status: message.status });
+      } else if (message.event.type === 'session.event') {
+        listener({ kind: 'session-event', event: message.event.event });
+      }
+    });
+  }
+}
