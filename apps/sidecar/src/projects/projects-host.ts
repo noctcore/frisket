@@ -2,12 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readdir, realpath as nativeRealpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type {
-  ProjectEntry,
-  ProjectLocation,
-  ProjectSummary,
-  ProjectUnavailableReason,
-} from '@frisket/contracts';
+import type { ProjectEntry, ProjectSummary, ProjectUnavailableReason } from '@frisket/contracts';
 import {
   createProjectManifest,
   PROJECT_LAYOUT,
@@ -63,10 +58,17 @@ export interface ProjectsHostDeps {
   readonly readManifest?: (root: string) => Promise<ReadManifestResult>;
 }
 
+/**
+ * Where create puts the project: the projects folder, or a folder the person picked. The handler
+ * resolves a picked folder's grant to its path; the host never sees a grant.
+ */
+export type HostLocation =
+  { readonly kind: 'default' } | { readonly kind: 'picked'; readonly path: string };
+
 export interface CreateProjectInput {
   readonly name: string;
   readonly templateId: string;
-  readonly location?: ProjectLocation | undefined;
+  readonly location?: HostLocation | undefined;
 }
 
 export interface OpenedProject {

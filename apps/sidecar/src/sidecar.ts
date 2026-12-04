@@ -9,6 +9,8 @@ import {
 import { isProviderError, type ProviderRegistry, type ProviderSession } from '@frisket/providers';
 import { ZodError } from 'zod';
 
+import { now } from './clock.ts';
+import { createGrantStore, GrantError, type GrantStore } from './grants/grant-store.ts';
 import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
 import { ProjectOperationError } from './projects/errors.ts';
 import type { ProjectsHost } from './projects/projects-host.ts';
@@ -47,6 +49,9 @@ function wireErrorOf(error: unknown): WireError {
   if (error instanceof ProjectOperationError) {
     return { code: 'project-error', message: error.message, projectCode: error.code };
   }
+  if (error instanceof GrantError) {
+    return { code: 'grant-invalid', message: error.message };
+  }
   return { code: 'internal-error', message: internalMessage(error) };
 }
 
@@ -73,6 +78,7 @@ export function createSidecar(
   io: SidecarIo,
   settings: SettingsHost,
   projects: ProjectsHost,
+  grants: GrantStore = createGrantStore({ now }),
 ): Sidecar {
   const send = (message: SidecarOutbound): void => {
     io.write(encodeLine(message));
@@ -88,6 +94,7 @@ export function createSidecar(
     },
     settings,
     projects,
+    grants,
   );
 
   const fail = (id: string | null, error: WireError): void => {
