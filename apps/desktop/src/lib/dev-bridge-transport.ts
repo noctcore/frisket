@@ -1,8 +1,14 @@
 import { ErrorEnvelopeSchema, ResponseEnvelopeSchema } from '@frisket/contracts';
 
-import { SidecarRequestError, type SidecarTransport } from './transport.ts';
+import { type SidecarSignal, SidecarRequestError, type SidecarTransport } from './transport.ts';
 
 const BRIDGE_TIMEOUT_MS = 35_000;
+
+/** The bridge's named server-sent events, from vite-plugins/sidecar-bridge.ts. */
+const STREAM_EVENTS = {
+  event: 'sidecar-event',
+  status: 'sidecar-status',
+} as const satisfies Record<SidecarSignal['channel'], string>;
 
 /** In a plain browser during `pnpm dev:web`: the Vite dev server relays to a sidecar it spawned. */
 export const devBridgeTransport: SidecarTransport = {
@@ -21,5 +27,22 @@ export const devBridgeTransport: SidecarTransport = {
       throw new SidecarRequestError(error.data.error.code, error.data.error.message);
     }
     return ResponseEnvelopeSchema.parse(body).result;
+  },
+  subscribe(listener) {
+    const source = new EventSource('/__frisket/events');
+    for (const channel of Object.keys(STREAM_EVENTS) as SidecarSignal['channel'][]) {
+      source.addEventListener(STREAM_EVENTS[channel], (message: MessageEvent<string>) => {
+        let payload: unknown;
+        try {
+          payload = JSON.parse(message.data);
+        } catch {
+          return;
+        }
+        listener({ channel, payload });
+      });
+    }
+    return () => {
+      source.close();
+    };
   },
 };
