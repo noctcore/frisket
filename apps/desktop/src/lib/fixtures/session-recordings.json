@@ -1,0 +1,205 @@
+{
+  "completed": [
+    {
+      "type": "started",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "providerId": "fake"
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "text": "Make "
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "text": "the "
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "text": "header "
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "text": "calmer"
+    },
+    {
+      "type": "tool-use",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "toolUseId": "fake-tool-1",
+      "toolName": "Write",
+      "input": {
+        "file_path": "a.txt"
+      }
+    },
+    {
+      "type": "tool-result",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "toolUseId": "fake-tool-1",
+      "isError": false,
+      "content": "written"
+    },
+    {
+      "type": "file-edit",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "toolUseId": "fake-tool-1",
+      "path": "a.txt",
+      "operation": "create"
+    },
+    {
+      "type": "usage",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "inputTokens": 22,
+      "outputTokens": 22,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "costUsd": 0
+    },
+    {
+      "type": "done",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "reason": "completed",
+      "result": "Make the header calmer",
+      "durationMs": 0
+    },
+    {
+      "type": "started",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "providerId": "fake"
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "text": "Now "
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "text": "tighten "
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "text": "the "
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "text": "spacing"
+    },
+    {
+      "type": "tool-use",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "toolUseId": "fake-tool-1",
+      "toolName": "Write",
+      "input": {
+        "file_path": "a.txt"
+      }
+    },
+    {
+      "type": "tool-result",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "toolUseId": "fake-tool-1",
+      "isError": false,
+      "content": "written"
+    },
+    {
+      "type": "file-edit",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "toolUseId": "fake-tool-1",
+      "path": "a.txt",
+      "operation": "create"
+    },
+    {
+      "type": "usage",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "inputTokens": 23,
+      "outputTokens": 23,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "costUsd": 0
+    },
+    {
+      "type": "done",
+      "sessionId": "recorded-session",
+      "turnId": 2,
+      "reason": "completed",
+      "result": "Now tighten the spacing",
+      "durationMs": 0
+    }
+  ],
+  "interrupted": [
+    {
+      "type": "started",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "providerId": "fake"
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "text": "Redesign "
+    },
+    {
+      "type": "done",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "reason": "interrupted",
+      "durationMs": 0
+    }
+  ],
+  "errored": [
+    {
+      "type": "started",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "providerId": "fake"
+    },
+    {
+      "type": "text",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "text": "Reading the tokens"
+    },
+    {
+      "type": "tool-use",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "toolUseId": "fake-tool-1",
+      "toolName": "Read",
+      "input": {
+        "path": "a"
+      }
+    },
+    {
+      "type": "error",
+      "sessionId": "recorded-session",
+      "turnId": 1,
+      "code": "provider-failure",
+      "message": "the claude CLI exited with code 1",
+      "retryable": false
+    }
+  ]
+}
