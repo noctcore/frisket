@@ -131,6 +131,76 @@ describe('sidecar protocol', () => {
     });
   });
 
+  it('refuses a reply that names another session, leaving the request pending', async () => {
+    const asking = new FakeProvider({
+      id: 'fake',
+      script: () => [
+        { type: 'permission', toolName: 'Bash', input: { command: 'ls' } },
+        { type: 'text', text: 'listed' },
+      ],
+    });
+    const { request, out } = harness(new ProviderRegistry().register(asking));
+    const startSession = async (id: string): Promise<string> => {
+      const started = await request(id, 'session.start', { providerId: 'fake', cwd: '/tmp' });
+      return started?.kind === 'response'
+        ? (started.result as { sessionId: string }).sessionId
+        : '';
+    };
+    const sessionA = await startSession('a1');
+    const sessionB = await startSession('b1');
+    const events = () =>
+      out.flatMap((message) =>
+        message.kind === 'event' && message.event.type === 'session.event'
+          ? [message.event.event]
+          : [],
+      );
+    const requestOf = (sessionId: string) =>
+      events().find(
+        (event) => event.type === 'permission-request' && event.sessionId === sessionId,
+      );
+    await request('a2', 'session.send', { sessionId: sessionA, text: 'list files' });
+    await request('b2', 'session.send', { sessionId: sessionB, text: 'list files' });
+    await expect.poll(() => requestOf(sessionA)).toBeTruthy();
+    await expect.poll(() => requestOf(sessionB)).toBeTruthy();
+    const askedA = requestOf(sessionA);
+    const requestIdA = askedA?.type === 'permission-request' ? askedA.requestId : '';
+    // Both sessions number their requests the same way, so make B's request id differ by
+    // answering it first; A's id then names nothing open in B.
+    const askedB = requestOf(sessionB);
+    const requestIdB = askedB?.type === 'permission-request' ? askedB.requestId : '';
+    expect(
+      await request('b3', 'session.permission-reply', {
+        sessionId: sessionB,
+        requestId: requestIdB,
+        decision: 'allow-once',
+      }),
+    ).toMatchObject({ kind: 'response' });
+    await expect
+      .poll(() => events().some((event) => event.type === 'done' && event.sessionId === sessionB))
+      .toBe(true);
+
+    expect(
+      await request('x1', 'session.permission-reply', {
+        sessionId: sessionB,
+        requestId: requestIdA,
+        decision: 'allow-once',
+      }),
+    ).toMatchObject({ kind: 'error', error: { providerCode: 'invalid-input' } });
+    expect(events().some((event) => event.type === 'done' && event.sessionId === sessionA)).toBe(
+      false,
+    );
+    expect(
+      await request('a3', 'session.permission-reply', {
+        sessionId: sessionA,
+        requestId: requestIdA,
+        decision: 'allow-once',
+      }),
+    ).toMatchObject({ kind: 'response' });
+    await expect
+      .poll(() => events().some((event) => event.type === 'done' && event.sessionId === sessionA))
+      .toBe(true);
+  });
+
   it('forwards a permission request and routes the reply back to the session', async () => {
     const asking = new FakeProvider({
       id: 'fake',
