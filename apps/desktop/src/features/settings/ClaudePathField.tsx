@@ -1,11 +1,12 @@
-import type { ProviderDetection } from '@frisket/contracts';
-import { CircleAlert, FlaskConical, LoaderCircle, Save, Undo2 } from 'lucide-react';
+import type { GrantRef, ProviderDetection } from '@frisket/contracts';
+import { CircleAlert, FlaskConical, FolderOpen, LoaderCircle, Save, Undo2 } from 'lucide-react';
 import { useId } from 'react';
 
 import { cx } from '../../components/cx.ts';
-import { Button, Input } from '../../components/index.ts';
+import { Button } from '../../components/index.ts';
+import type { PickedGrant } from '../../lib/pick-grant.ts';
 import { PATH_ISSUE_COPY } from './copy.ts';
-import { type PathTest, usePathDraft, useSaveOnLeave } from './Settings.hooks.ts';
+import { type PathTest, useCliPick } from './Settings.hooks.ts';
 
 export interface ClaudePathFieldProps {
   /** The saved override, or null to search PATH. */
@@ -13,15 +14,15 @@ export interface ClaudePathFieldProps {
   /** The live detection, to report a saved path that is not being used. */
   readonly detection: ProviderDetection | undefined;
   readonly pathTest: PathTest;
-  readonly onTest: (path: string) => void;
-  /** Saves the override (null clears it); resolves false when the save failed. */
-  readonly onSave: (path: string | null) => Promise<boolean>;
+  readonly onTest: (candidate: PickedGrant) => void;
+  /** Saves a picked CLI by its grant (null clears it); resolves false when the save failed. */
+  readonly onSave: (claudePath: GrantRef | null) => Promise<boolean>;
 }
 
-/** What the last test said about `path`; nothing once the typed path is no longer the tested one. */
-function testResult(pathTest: PathTest, path: string): { text: string; ok: boolean } | null {
-  if (pathTest.status === 'idle' || pathTest.path !== path) return null;
-  if (pathTest.status === 'testing') return { text: 'Testing the path', ok: true };
+/** What the last test said about `grantId`; nothing once another file was picked. */
+function testResult(pathTest: PathTest, grantId: string): { text: string; ok: boolean } | null {
+  if (pathTest.status === 'idle' || pathTest.grantId !== grantId) return null;
+  if (pathTest.status === 'testing') return { text: 'Testing the file', ok: true };
   if (pathTest.status === 'failed')
     return { text: `Could not test: ${pathTest.message}`, ok: false };
   const detection = pathTest.detection;
@@ -36,10 +37,10 @@ function testResult(pathTest: PathTest, path: string): { text: string; ok: boole
 }
 
 /**
- * Where the claude program lives, for machines where it is not on PATH. Test tries the typed path
- * without saving it. A typed path that differs from the saved one says it is not saved and offers
- * Save; it also saves on Enter, or when focus leaves the field for anything but Test. A saved path
- * that fails the check is never used: the last working claude keeps running and the reason shows.
+ * Where the claude program lives, for machines where it is not on PATH. The program is chosen in
+ * the system's file dialog (the app never runs a path typed into the page): Choose opens it, the
+ * pick is tested at once, and Save keeps it. A saved path that fails the check is never used: the
+ * last working claude keeps running and the reason shows.
  */
 export function ClaudePathField({
   saved,
@@ -48,15 +49,9 @@ export function ClaudePathField({
   onTest,
   onSave,
 }: ClaudePathFieldProps) {
-  const [draft, setDraft] = usePathDraft(saved);
   const id = useId();
-  const trimmed = draft.trim();
-  const next = trimmed === '' ? null : trimmed;
-  const unsaved = next !== saved;
-  const commit = () => {
-    if (unsaved) void onSave(next);
-  };
-  const { testButton, onBlur } = useSaveOnLeave(commit);
+  const { pick, choose, clear, save } = useCliPick(onTest, onSave);
+  const candidate = pick.status === 'picked' ? pick.candidate : null;
   const savedIssue =
     saved !== null && detection?.pathOverrideIssue !== undefined
       ? `${PATH_ISSUE_COPY[detection.pathOverrideIssue]}${
@@ -65,71 +60,81 @@ export function ClaudePathField({
             : ` Frisket keeps using ${detection.executablePath}.`
         }`
       : undefined;
-  const result = testResult(pathTest, trimmed);
+  const result =
+    pick.status === 'failed'
+      ? { text: pick.message, ok: false }
+      : candidate === null
+        ? null
+        : testResult(pathTest, candidate.grantId);
   const testing = pathTest.status === 'testing';
+  const describedBy = savedIssue === undefined ? `${id}-value` : `${id}-value ${id}-error`;
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-end gap-2">
-        <Input
-          label="Claude CLI path"
-          placeholder="Found on PATH"
-          spellCheck={false}
-          autoComplete="off"
-          value={draft}
-          onChange={(event) => {
-            setDraft(event.target.value);
-          }}
-          onBlur={onBlur}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') commit();
-          }}
-          aria-describedby={savedIssue === undefined ? `${id}-hint` : `${id}-hint ${id}-error`}
-          aria-invalid={savedIssue === undefined ? undefined : true}
-          fieldClassName="min-w-0 flex-1 basis-72"
+      <div className="flex flex-col gap-1">
+        <span id={`${id}-label`} className="text-sm font-medium text-ink">
+          Claude CLI path
+        </span>
+        <p
+          id={`${id}-value`}
           className={cx(
-            'font-mono placeholder:font-sans',
-            savedIssue !== undefined && 'border-fail',
+            'min-w-0 break-all text-sm',
+            saved === null ? 'text-ink-2' : 'font-mono text-ink',
+            savedIssue !== undefined && 'text-fail',
           )}
-        />
-        <div className="flex gap-2">
-          <Button
-            ref={testButton}
-            icon={testing ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}
-            disabled={trimmed === ''}
-            onClick={() => {
-              // Not disabled while testing, so focus stays here; the status line says Testing.
-              if (!testing) onTest(trimmed);
-            }}
-          >
-            Test
-          </Button>
-          {unsaved ? (
-            <Button variant="primary" icon={<Save />} onClick={commit}>
-              Save
-            </Button>
-          ) : null}
-          {saved === null ? null : (
+        >
+          {saved ?? 'Found on PATH'}
+        </p>
+      </div>
+      {candidate === null ? null : (
+        <p className="min-w-0 break-all text-sm font-medium text-ink">
+          Picked, not saved yet: <span className="font-mono">{candidate.path}</span>
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          icon={<FolderOpen />}
+          aria-describedby={describedBy}
+          onClick={() => {
+            void choose();
+          }}
+        >
+          {saved === null && candidate === null ? 'Choose the CLI' : 'Choose another'}
+        </Button>
+        {candidate === null ? null : (
+          <>
             <Button
-              variant="ghost"
-              icon={<Undo2 />}
+              icon={testing ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}
               onClick={() => {
-                setDraft('');
-                void onSave(null);
+                // Not disabled while testing, so focus stays here; the status line says Testing.
+                if (!testing) onTest(candidate);
               }}
             >
-              Use PATH
+              Test again
             </Button>
-          )}
-        </div>
+            <Button
+              variant="primary"
+              icon={<Save />}
+              onClick={() => {
+                void save();
+              }}
+            >
+              Save
+            </Button>
+          </>
+        )}
+        {saved === null ? null : (
+          <Button
+            variant="ghost"
+            icon={<Undo2 />}
+            onClick={() => {
+              clear();
+              void onSave(null);
+            }}
+          >
+            Use PATH
+          </Button>
+        )}
       </div>
-      <p
-        id={`${id}-hint`}
-        className={unsaved ? 'text-sm font-medium text-ink' : 'text-sm text-ink-2'}
-      >
-        {unsaved
-          ? 'Not saved yet. Press Save or Enter to use it; Test does not save.'
-          : 'Leave empty to find claude on PATH.'}
-      </p>
       {savedIssue === undefined ? null : (
         <p id={`${id}-error`} className="flex items-start gap-1.5 text-sm font-medium text-fail">
           <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />

@@ -1,6 +1,7 @@
-import type { ProviderDetection, Settings, SettingsPatch } from '@frisket/contracts';
-import { type FocusEvent, type RefObject, useCallback, useRef, useState } from 'react';
+import type { GrantRef, ProviderDetection, Settings, SettingsPatch } from '@frisket/contracts';
+import { useCallback, useRef, useState } from 'react';
 
+import { type PickedGrant, pickGrant } from '../../lib/pick-grant.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 
 import { messageOf } from './message.ts';
@@ -41,40 +42,44 @@ export function useAutosave(update: (patch: SettingsPatch) => Promise<Settings>)
   return { saveState, save };
 }
 
-/** A path test; every state but idle names the path it is about, so a result never outlives it. */
+/**
+ * A test of a picked CLI; every state but idle names the grant it is about, so a result never
+ * outlives the pick it was for.
+ */
 export type PathTest =
   | { readonly status: 'idle' }
-  | { readonly status: 'testing'; readonly path: string }
+  | { readonly status: 'testing'; readonly grantId: string }
   | {
       readonly status: 'done';
-      readonly path: string;
+      readonly grantId: string;
       readonly detection: ProviderDetection | undefined;
     }
-  | { readonly status: 'failed'; readonly path: string; readonly message: string };
+  | { readonly status: 'failed'; readonly grantId: string; readonly message: string };
 
 /**
- * Tries a Claude CLI path without saving it: `providers.detect` with `candidatePath`, which the
- * sidecar validates the same way as a saved path and does not remember.
+ * Tries a picked Claude CLI without saving it: `providers.detect` with `candidateGrantId`, which
+ * the sidecar validates the same way as a saved path. Testing does not use the grant up, so the
+ * same pick can be saved afterwards.
  */
 export function usePathTest(
   client: SidecarClient,
   providerId: string,
-): { pathTest: PathTest; test: (path: string) => void; reset: () => void } {
+): { pathTest: PathTest; test: (candidate: PickedGrant) => void; reset: () => void } {
   const [pathTest, setPathTest] = useState<PathTest>({ status: 'idle' });
   const test = useCallback(
-    (path: string) => {
-      setPathTest({ status: 'testing', path });
+    ({ grantId }: PickedGrant) => {
+      setPathTest({ status: 'testing', grantId });
       client
-        .request('providers.detect', { providerId, candidatePath: path })
+        .request('providers.detect', { providerId, candidateGrantId: grantId })
         .then(({ providers }) => {
           setPathTest({
             status: 'done',
-            path,
+            grantId,
             detection: providers.find((detection) => detection.providerId === providerId),
           });
         })
         .catch((error: unknown) => {
-          setPathTest({ status: 'failed', path, message: messageOf(error) });
+          setPathTest({ status: 'failed', grantId, message: messageOf(error) });
         });
     },
     [client, providerId],
@@ -85,22 +90,42 @@ export function usePathTest(
   return { pathTest, test, reset };
 }
 
-/** The text in the path field, starting from the saved path. */
-export function usePathDraft(saved: string | null): [string, (value: string) => void] {
-  return useState(saved ?? '');
-}
+/** A pick in progress or its outcome: the grant waiting to be saved, or why picking failed. */
+export type Pick =
+  | { readonly status: 'none' }
+  | { readonly status: 'picked'; readonly candidate: PickedGrant }
+  | { readonly status: 'failed'; readonly message: string };
 
 /**
- * Saves the path when focus leaves the field, except when it moves to the Test button: Test tries
- * the typed path and must not save it on the way.
+ * Opens the shell's file dialog for the Claude CLI and tests the pick at once. A cancelled dialog
+ * keeps whatever was picked before. `save` keeps the pick by its grant and forgets it once saved.
  */
-export function useSaveOnLeave(commit: () => void): {
-  testButton: RefObject<HTMLButtonElement | null>;
-  onBlur: (event: FocusEvent<HTMLInputElement>) => void;
+export function useCliPick(
+  onPicked: (candidate: PickedGrant) => void,
+  onSave: (claudePath: GrantRef | null) => Promise<boolean>,
+): {
+  pick: Pick;
+  choose: () => Promise<void>;
+  clear: () => void;
+  save: () => Promise<void>;
 } {
-  const testButton = useRef<HTMLButtonElement>(null);
-  const onBlur = (event: FocusEvent<HTMLInputElement>) => {
-    if (event.relatedTarget !== testButton.current) commit();
-  };
-  return { testButton, onBlur };
+  const [pick, setPick] = useState<Pick>({ status: 'none' });
+  const choose = useCallback(async () => {
+    try {
+      const candidate = await pickGrant('claude-cli');
+      if (candidate === null) return;
+      setPick({ status: 'picked', candidate });
+      onPicked(candidate);
+    } catch (error) {
+      setPick({ status: 'failed', message: messageOf(error) });
+    }
+  }, [onPicked]);
+  const clear = useCallback(() => {
+    setPick({ status: 'none' });
+  }, []);
+  const save = useCallback(async () => {
+    if (pick.status !== 'picked') return;
+    if (await onSave({ grantId: pick.candidate.grantId })) clear();
+  }, [pick, onSave, clear]);
+  return { pick, choose, clear, save };
 }

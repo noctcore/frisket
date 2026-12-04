@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, type MethodName } from '@frisket/contracts';
+import { DEFAULT_SETTINGS, type MethodName, type SettingsPatch } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { SettingsStore, settingsStoreFor } from './settings-store.ts';
@@ -97,7 +97,9 @@ describe('SettingsStore', () => {
     next().resolve({ settings: DEFAULT_SETTINGS, recovery: null });
     await loading;
 
-    const saving = store.update({ projectsFolder: '/nope' });
+    const saving = store.update({
+      projectsFolder: { grantId: '9a7e4c2b-1d3f-4b5a-8c6e-0f2d4b6a8c1e' },
+    });
     next().reject(new SidecarRequestError('internal-error', 'disk full'));
     await expect(saving).rejects.toThrow('disk full');
     expect(store.getSnapshot()).toMatchObject({ status: 'ready', settings: DEFAULT_SETTINGS });
@@ -120,7 +122,10 @@ describe('SettingsStore', () => {
   it('refuses an invalid patch before it reaches the sidecar', async () => {
     const { client, pending } = manualTransport();
     const store = new SettingsStore(client);
-    await expect(store.update({ projectsFolder: 'relative' })).rejects.toThrow();
+    // A path where a grant belongs: the webview never names a folder itself.
+    await expect(
+      store.update({ projectsFolder: '/Users/me/Frisket' } as unknown as SettingsPatch),
+    ).rejects.toThrow();
     expect(pending).toHaveLength(0);
   });
 });

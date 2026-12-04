@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../../components/index.ts';
+import type { PickedGrant } from '../../lib/pick-grant.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../../lib/transport.ts';
 import { DETECTED } from '../first-boot/fixtures/claude-detections.ts';
@@ -19,6 +20,19 @@ const { openUrl } = vi.hoisted(() => ({
   openUrl: vi.fn<(url: string) => Promise<void>>(() => Promise.resolve()),
 }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl }));
+
+/** The shell's native file dialog: each test queues what the next pick returns. */
+const { pickGrant } = vi.hoisted(() => ({
+  pickGrant: vi.fn<(kind: string) => Promise<PickedGrant | null>>(() => Promise.resolve(null)),
+}));
+vi.mock('../../lib/pick-grant.ts', () => ({ pickGrant }));
+
+const CLI_GRANT = '0b9d3a52-6a3e-4f43-9a51-3f8e2b7c1d10';
+const pickedCli = (path: string, grantId = CLI_GRANT): PickedGrant => ({
+  grantId,
+  path,
+  expiresAt: '2026-12-04T10:05:00.000Z',
+});
 
 const ONBOARDED: Settings = { ...DEFAULT_SETTINGS, projectsFolder: '/Users/me/Frisket' };
 const MODELS = [
@@ -31,8 +45,10 @@ interface FakeOptions {
   readonly detection?: ProviderDetection;
   /** Makes every settings.update fail with this message. */
   readonly failUpdate?: string;
-  /** Holds a candidate path test until this settles. */
+  /** Holds a candidate test until this settles. */
   readonly holdTest?: Promise<void>;
+  /** The path behind each grant, as the sidecar's grant store would hold it. */
+  readonly grants?: Readonly<Record<string, string>>;
 }
 
 /** A sidecar that keeps settings in memory and records every call. */
@@ -41,6 +57,7 @@ function fakeSidecar({
   detection = DETECTED.ready,
   failUpdate,
   holdTest = Promise.resolve(),
+  grants = {},
 }: FakeOptions) {
   let current = settings;
   const calls: { method: MethodName; params: unknown }[] = [];
@@ -53,7 +70,16 @@ function fakeSidecar({
           return Promise.resolve({ settings: current, recovery: null });
         case 'settings.update': {
           if (failUpdate !== undefined) return Promise.reject(new Error(failUpdate));
-          current = { ...current, ...(params as Partial<Settings>) };
+          const { claudePath, ...rest } = params as Partial<Settings> & {
+            claudePath?: { grantId: string } | null;
+          };
+          current = {
+            ...current,
+            ...rest,
+            ...(claudePath === undefined
+              ? {}
+              : { claudePath: claudePath === null ? null : (grants[claudePath.grantId] ?? null) }),
+          };
           return Promise.resolve({ settings: current });
         }
         case 'providers.list':
@@ -77,7 +103,8 @@ function fakeSidecar({
         case 'providers.models':
           return Promise.resolve({ models: MODELS });
         case 'providers.detect': {
-          const candidate = (params as { candidatePath?: string }).candidatePath;
+          const grantId = (params as { candidateGrantId?: string }).candidateGrantId;
+          const candidate = grantId === undefined ? undefined : grants[grantId];
           const answered = candidate === undefined ? Promise.resolve() : holdTest;
           return answered.then(() => ({
             providers: [
@@ -136,8 +163,9 @@ describe('the agent section', () => {
         .getByRole('switch', { name: 'Allow an API key from the environment' })
         .getAttribute('aria-checked'),
     ).toBe('false');
-    expect(screen.getByRole('textbox', { name: 'Claude CLI path' })).toHaveProperty('value', '');
-    expect(screen.getByRole('button', { name: 'Test' })).toHaveProperty('disabled', true);
+    expect(screen.getByText('Found on PATH')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Choose the CLI' })).toBeDefined();
+    expect(screen.queryByRole('textbox', { name: /Claude CLI/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Re-check' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('complementary', { name: 'Claude CLI status' }).textContent).toContain(
       'Ready',
@@ -193,87 +221,81 @@ describe('the agent section', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true');
   });
 
-  it('tests a typed path without saving it', async () => {
-    const { user, updates, calls } = await setup();
-    await user.type(screen.getByRole('textbox', { name: 'Claude CLI path' }), '/opt/claude/claude');
-    const test = screen.getByRole('button', { name: 'Test' });
-    await user.click(test);
+  it('opens the native picker and tests the pick by its grant, without saving it', async () => {
+    const { user, updates, calls } = await setup({
+      grants: { [CLI_GRANT]: '/opt/claude/claude' },
+    });
+    pickGrant.mockResolvedValueOnce(pickedCli('/opt/claude/claude'));
+    await user.click(screen.getByRole('button', { name: 'Choose the CLI' }));
+    expect(pickGrant).toHaveBeenLastCalledWith('claude-cli');
     expect((await screen.findByText(/Works: claude version 2\.1\.4 answered/)).textContent).toBe(
       'Works: claude version 2.1.4 answered.',
     );
-    expect(document.activeElement).toBe(test);
-    expect(
-      calls.some(
-        (call) =>
-          call.method === 'providers.detect' &&
-          JSON.stringify(call.params).includes('/opt/claude/claude'),
-      ),
-    ).toBe(true);
+    expect(screen.getByText('/opt/claude/claude')).toBeDefined();
+    const detects = calls.filter((call) => call.method === 'providers.detect');
+    expect(detects.at(-1)?.params).toEqual({ providerId: 'claude', candidateGrantId: CLI_GRANT });
+    expect(JSON.stringify(calls)).not.toContain('candidatePath');
     expect(updates()).toEqual([]);
   });
 
-  it('after a passing Test the path says it is not saved and Save saves it', async () => {
-    const { user, updates } = await setup();
-    const field = screen.getByRole('textbox', { name: 'Claude CLI path' });
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-    await user.type(field, '/opt/claude/claude');
-    await user.click(screen.getByRole('button', { name: 'Test' }));
+  it('saves the picked CLI by its grant and checks the CLI again', async () => {
+    const { user, updates, calls, current } = await setup({
+      grants: { [CLI_GRANT]: '/opt/claude/claude' },
+    });
+    pickGrant.mockResolvedValueOnce(pickedCli('/opt/claude/claude'));
+    await user.click(screen.getByRole('button', { name: 'Choose the CLI' }));
     await screen.findByText(/Works: claude/);
-    const hint = document.getElementById(
-      (field.getAttribute('aria-describedby') ?? '').split(' ')[0] ?? '',
-    );
-    expect(hint?.textContent).toBe(
-      'Not saved yet. Press Save or Enter to use it; Test does not save.',
-    );
-    await user.tab();
-    expect(updates()).toEqual([]);
+    const detectsBefore = calls.filter((call) => call.method === 'providers.detect').length;
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
-      expect(updates()).toEqual([{ claudePath: '/opt/claude/claude' }]);
+      expect(updates()).toEqual([{ claudePath: { grantId: CLI_GRANT } }]);
     });
-  });
-
-  it('drops the Test result once the typed path changes', async () => {
-    const { user } = await setup();
-    const field = screen.getByRole('textbox', { name: 'Claude CLI path' });
-    await user.type(field, '/opt/claude/claude');
-    await user.click(screen.getByRole('button', { name: 'Test' }));
-    await screen.findByText(/Works: claude/);
-    await user.type(field, '2');
-    expect(screen.queryByText(/Works: claude/)).toBeNull();
-  });
-
-  it('keeps Test enabled and focused while the test runs, and says it is testing', async () => {
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const { user } = await setup({ holdTest: held });
-    await user.type(screen.getByRole('textbox', { name: 'Claude CLI path' }), '/opt/claude/claude');
-    const test = screen.getByRole('button', { name: 'Test' });
-    await user.click(test);
-    expect(await screen.findByText('Testing the path')).toBeDefined();
-    expect(test).toHaveProperty('disabled', false);
-    expect(document.activeElement).toBe(test);
-    release();
-    await screen.findByText(/Works: claude/);
-  });
-
-  it('saves the path on Enter and checks the CLI again', async () => {
-    const { user, updates, calls } = await setup();
-    const detectsBefore = calls.filter((call) => call.method === 'providers.detect').length;
-    await user.type(
-      screen.getByRole('textbox', { name: 'Claude CLI path' }),
-      '/opt/claude/claude{Enter}',
-    );
-    await waitFor(() => {
-      expect(updates()).toEqual([{ claudePath: '/opt/claude/claude' }]);
-    });
+    expect(current().claudePath).toBe('/opt/claude/claude');
     await waitFor(() => {
       expect(calls.filter((call) => call.method === 'providers.detect').length).toBeGreaterThan(
         detectsBefore,
       );
     });
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('keeps the earlier pick when the dialog is cancelled', async () => {
+    const { user } = await setup({ grants: { [CLI_GRANT]: '/opt/claude/claude' } });
+    pickGrant.mockResolvedValueOnce(pickedCli('/opt/claude/claude'));
+    await user.click(screen.getByRole('button', { name: 'Choose the CLI' }));
+    await screen.findByText(/Works: claude/);
+    pickGrant.mockResolvedValueOnce(null);
+    await user.click(screen.getByRole('button', { name: 'Choose another' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDefined();
+    expect(screen.getByText('/opt/claude/claude')).toBeDefined();
+  });
+
+  it('says why when the picker cannot open', async () => {
+    const { user } = await setup();
+    pickGrant.mockRejectedValueOnce(new Error('Choosing a file needs the desktop app.'));
+    await user.click(screen.getByRole('button', { name: 'Choose the CLI' }));
+    expect(await screen.findByText('Choosing a file needs the desktop app.')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('keeps Test again enabled and focused while the test runs, and says it is testing', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { user } = await setup({
+      holdTest: held,
+      grants: { [CLI_GRANT]: '/opt/claude/claude' },
+    });
+    pickGrant.mockResolvedValueOnce(pickedCli('/opt/claude/claude'));
+    await user.click(screen.getByRole('button', { name: 'Choose the CLI' }));
+    expect(await screen.findByText('Testing the file')).toBeDefined();
+    const again = screen.getByRole('button', { name: 'Test again' });
+    await user.click(again);
+    expect(again).toHaveProperty('disabled', false);
+    expect(document.activeElement).toBe(again);
+    release();
+    await screen.findByText(/Works: claude/);
   });
 
   it('a bad saved path shows why, and that the old one keeps working', async () => {
@@ -281,11 +303,14 @@ describe('the agent section', () => {
       settings: { ...ONBOARDED, claudePath: '/opt/claude/bin' },
       detection: { ...DETECTED.ready, pathOverrideIssue: 'not-a-file' },
     });
-    const field = screen.getByRole('textbox', { name: 'Claude CLI path' });
+    const choose = screen.getByRole('button', { name: 'Choose another' });
     await waitFor(() => {
-      expect(field.getAttribute('aria-invalid')).toBe('true');
+      expect((choose.getAttribute('aria-describedby') ?? '').split(' ')).toHaveLength(2);
     });
-    const describedBy = field.getAttribute('aria-describedby') ?? '';
+    const describedBy = choose.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(describedBy.split(' ')[0] ?? '')?.textContent).toBe(
+      '/opt/claude/bin',
+    );
     const error = document.getElementById(describedBy.split(' ').at(-1) ?? '');
     expect(error?.textContent).toBe(
       'That path is a folder, not the claude program. Frisket keeps using /usr/local/bin/claude.',
