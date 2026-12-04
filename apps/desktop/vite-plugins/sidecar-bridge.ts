@@ -1,10 +1,11 @@
 /**
  * Dev-only bridge so the UI can run in a plain browser (`pnpm dev:web`) against the real sidecar.
- * It spawns the sidecar with Bun and exposes one local endpoint, POST /__frisket/rpc, that relays
- * a request and returns its response. Inside Tauri the Rust supervisor does this job instead; the
- * plugin only exists in `vite serve` and never ships in a build. The endpoint answers only the dev
- * page itself (checked by Origin), so another site open in the same browser cannot drive the
- * sidecar through it.
+ * It spawns the sidecar with Bun and exposes two local endpoints: POST /__frisket/rpc relays a
+ * request and returns its response, and GET /__frisket/events streams the sidecar's events and its
+ * process status as server-sent events. Inside Tauri the Rust supervisor does this job instead;
+ * the plugin only exists in the dev server (`apply: 'serve'`, `configureServer` only, no preview
+ * hook) and never ships in a build. Both endpoints answer only the dev page itself, so another
+ * site open in the same browser cannot drive or watch the sidecar through them.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 
 const ENDPOINT = '/__frisket/rpc';
+const EVENTS_ENDPOINT = '/__frisket/events';
 const REQUEST_TIMEOUT_MS = 30_000;
 const SIDECAR_ENTRY = fileURLToPath(new URL('../../sidecar/src/main.ts', import.meta.url));
 
@@ -61,6 +63,81 @@ export function isAllowedOrigin(origin: string | undefined, allowed: ReadonlySet
   return origin !== undefined && allowed.has(origin);
 }
 
+/** The hosts the dev page is served from, so a rebound DNS name cannot pass as the dev page. */
+export function allowedHosts(port: number): ReadonlySet<string> {
+  return new Set([`127.0.0.1:${String(port)}`, `localhost:${String(port)}`]);
+}
+
+/**
+ * Whether a GET for the event stream comes from the dev page. Browsers send no Origin on a
+ * same-origin GET, so the page is recognised by its Host plus either an allowed Origin or
+ * `Sec-Fetch-Site: same-origin`; a cross-site EventSource always carries its foreign Origin.
+ */
+export function isAllowedEventsRequest(headers: IncomingMessage['headers'], port: number): boolean {
+  if (headers.host === undefined || !allowedHosts(port).has(headers.host)) return false;
+  if (headers.origin !== undefined) return isAllowedOrigin(headers.origin, allowedOrigins(port));
+  return headers['sec-fetch-site'] === 'same-origin';
+}
+
+/** The sidecar event an event line carries (the `event` of an event envelope), or null. */
+export function eventOf(line: string): Record<string, unknown> | null {
+  let message: unknown;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof message !== 'object' || message === null) return null;
+  const { kind, event } = message as { kind?: unknown; event?: unknown };
+  if (kind !== 'event' || typeof event !== 'object' || event === null) return null;
+  return event as Record<string, unknown>;
+}
+
+/** The two named server-sent events: a sidecar event, or a sidecar process status. */
+export type StreamEvent = 'sidecar-event' | 'sidecar-status';
+
+/** The connected event streams; each is dropped when its browser tab disconnects. */
+export class EventStreams {
+  private readonly clients = new Set<ServerResponse>();
+
+  get size(): number {
+    return this.clients.size;
+  }
+
+  /** Answer a GET for the event stream: refuse anything but the dev page, else keep it open. */
+  open(req: IncomingMessage, res: ServerResponse, port: number): void {
+    if (req.method !== 'GET') {
+      res.statusCode = 405;
+      res.end();
+      return;
+    }
+    if (!isAllowedEventsRequest(req.headers, port)) {
+      res.statusCode = 403;
+      res.end();
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader('content-type', 'text/event-stream');
+    res.setHeader('cache-control', 'no-cache');
+    res.setHeader('connection', 'keep-alive');
+    res.write(': open\n\n');
+    this.clients.add(res);
+    req.on('close', () => {
+      this.clients.delete(res);
+    });
+  }
+
+  send(name: StreamEvent, payload: unknown): void {
+    const frame = `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of this.clients) client.write(frame);
+  }
+
+  closeAll(): void {
+    for (const client of this.clients) client.end();
+    this.clients.clear();
+  }
+}
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -77,8 +154,23 @@ export function sidecarBridge(): Plugin {
   const pending = new Map<string, Pending>();
   let counter = 0;
   let buffered = '';
+  const streams = new EventStreams();
+
+  const relayEvent = (line: string): void => {
+    const event = eventOf(line);
+    if (event === null) return;
+    streams.send('sidecar-event', event);
+    if (event.type === 'sidecar.ready') {
+      streams.send('sidecar-status', {
+        state: 'ready',
+        protocolVersion: event.protocolVersion,
+        sidecarVersion: event.sidecarVersion,
+      });
+    }
+  };
 
   const start = (): ChildProcessWithoutNullStreams => {
+    streams.send('sidecar-status', { state: 'starting' });
     const proc = spawn('bun', ['run', SIDECAR_ENTRY], { stdio: 'pipe', windowsHide: true });
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk: string) => {
@@ -89,6 +181,7 @@ export function sidecarBridge(): Plugin {
         buffered = buffered.slice(newline + 1);
         newline = buffered.indexOf('\n');
         const id = replyId(line);
+        if (id === null) relayEvent(line);
         const waiter = id === null ? undefined : pending.get(id);
         if (waiter !== undefined && id !== null) {
           clearTimeout(waiter.timer);
@@ -100,6 +193,8 @@ export function sidecarBridge(): Plugin {
     proc.stderr.pipe(process.stderr);
     proc.on('exit', () => {
       child = null;
+      // Its sessions died with it; the next request starts a fresh sidecar.
+      streams.send('sidecar-status', { state: 'stopped' });
     });
     return proc;
   };
@@ -141,7 +236,11 @@ export function sidecarBridge(): Plugin {
     name: 'frisket-sidecar-bridge',
     apply: 'serve',
     configureServer(server) {
-      const allowed = allowedOrigins(server.config.server.port);
+      const { port } = server.config.server;
+      const allowed = allowedOrigins(port);
+      server.middlewares.use(EVENTS_ENDPOINT, (req, res) => {
+        streams.open(req, res, port);
+      });
       server.middlewares.use(ENDPOINT, (req, res) => {
         if (req.method !== 'POST') {
           res.statusCode = 405;
@@ -159,6 +258,7 @@ export function sidecarBridge(): Plugin {
         });
       });
       server.httpServer?.on('close', () => {
+        streams.closeAll();
         child?.kill();
       });
     },
