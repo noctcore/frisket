@@ -107,9 +107,10 @@ provider that runs a process must kill it there, or the process outlives the tur
 
 If the CLI asks before using tools, set the `permissions` capability and answer its callback with
 `context.requestPermission({ toolName, input, paths, signal })`. Pass every path the call touches in
-`paths`: the base class denies anything outside the project folder without asking, emits the
-`permission-request` event, waits for the reply and denies on interrupt, close or timeout. Never
-approve on the CLI's behalf.
+`paths`: the base class denies anything outside the project folder (or starting with `~`) without
+asking, emits the `permission-request` event, waits for the reply and denies on interrupt, close
+or timeout. The check is lexical and only sees the paths you pass, so commands and patterns are not
+confined by it. Never approve on the CLI's behalf.
 
 Report file changes as `file-edit` events after the tool result confirms them, and keep tool output
 bounded (see `MAX_TOOL_RESULT_CHARS` in the Claude mapper).

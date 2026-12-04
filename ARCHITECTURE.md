@@ -460,14 +460,19 @@ session idle and closable; anything a provider throws becomes a typed `error` ev
 and `runTurn`. Session events are `started`, `text`, `tool-use`, `tool-result`, `file-edit`,
 `usage`, `permission-request`, `done` and `error`.
 
-**Tool permissions.** The Claude CLI runs in permission mode `default` and nothing is approved
-automatically. Its `canUseTool` callback goes through the session's permission broker, which emits
+**Tool permissions.** The Claude CLI runs in permission mode `default`: it runs its built-in
+read-only tools inside the project without asking, and asks for everything else. Its `canUseTool` callback goes through the session's permission broker, which emits
 a `permission-request` event (tool, a bounded input summary, the project folder, a request id) and
 waits for the `session.permission-reply` method (`allow-once`, `allow-session`, `deny`). Requests
 are denied when the turn is interrupted, when the session closes, and after `permissionMs`
 (2 minutes) without an answer, which also ends the turn with `error { code: "permission-timeout" }`.
-Any path outside the project folder is denied without asking, whatever was allowed before;
-`allow-session` covers one tool in the project folder and is forgotten when the session closes.
+A path the call names in `file_path`, `path` or `notebook_path` (or the CLI's blocked path) that
+lies outside the project folder or starts with `~` is denied without asking, whatever was allowed
+before; `allow-session` covers one tool in the project folder and is forgotten when the session
+closes. Known limits: the path check is lexical, so a symlink inside the project that points
+outside it is not detected; Glob patterns and MCP tool inputs are not checked; Bash commands are
+never path-checked, so `allow-session` on Bash grants an unrestricted shell for the rest of the
+session.
 
 `describeProviderConformance` (from `@frisket/providers/testing`) is the contract as a vitest suite.
 It runs against `FakeProvider` in every test run and against `ClaudeProvider` when
