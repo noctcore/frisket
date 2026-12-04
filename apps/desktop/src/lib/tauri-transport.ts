@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
-import { SidecarRequestError, type SidecarTransport } from './transport.ts';
+import { type SidecarSignal, SidecarRequestError, type SidecarTransport } from './transport.ts';
 
 interface CommandError {
   code: string;
@@ -16,6 +17,12 @@ function isCommandError(value: unknown): value is CommandError {
   );
 }
 
+/** The shell's event names, from `SIDECAR_EVENT` and `SIDECAR_STATUS` in src-tauri/src/lib.rs. */
+const CHANNELS = {
+  event: 'sidecar://event',
+  status: 'sidecar://status',
+} as const satisfies Record<SidecarSignal['channel'], string>;
+
 /** Inside the desktop app: the Rust supervisor relays the request to the sidecar. */
 export const tauriTransport: SidecarTransport = {
   name: 'tauri',
@@ -26,5 +33,19 @@ export const tauriTransport: SidecarTransport = {
       if (isCommandError(error)) throw new SidecarRequestError(error.code, error.message);
       throw new SidecarRequestError('internal-error', String(error));
     }
+  },
+  subscribe(listener) {
+    const pending = (Object.keys(CHANNELS) as SidecarSignal['channel'][]).map((channel) =>
+      listen<unknown>(CHANNELS[channel], ({ payload }) => {
+        listener({ channel, payload });
+      }),
+    );
+    return () => {
+      for (const unlisten of pending) {
+        void unlisten.then((stop) => {
+          stop();
+        });
+      }
+    };
   },
 };
