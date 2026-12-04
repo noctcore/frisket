@@ -386,6 +386,8 @@ pub enum WireErrorProjectCode {
     GitFailed,
     #[serde(rename = "template-failed")]
     TemplateFailed,
+    #[serde(rename = "templates-missing")]
+    TemplatesMissing,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
