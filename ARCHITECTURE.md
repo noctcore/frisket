@@ -319,6 +319,14 @@ shell-only methods (`shell-only`, before the sidecar is asked), the dev bridge r
 and the webview gets no `dialog:` or `fs:` permission, so it can open dialogs only through the pick
 commands. The checks above still run on the granted path.
 
+**Paths saved before grants.** The stored format did not change: `settings.json` keeps
+`projectsFolder` and `claudePath` as paths, and only the update patch takes grants. A path an
+earlier build saved is read and used as before (the CLI path still goes through `checkExecutable`
+on every use, the projects folder through the location checks on every create), so an upgrade
+breaks nobody's setup. It can be replaced only through a new pick, or cleared with `null`; no
+raw path is ever written again. The webview could still have set that old value before the
+upgrade, and choosing again in Settings replaces it.
+
 Residual risk, stated plainly: a grant proves that a person picked the path in a native dialog the
 shell opened, not that they meant it for this use. Script running in a compromised webview can
 call the pick commands, which open a visible native dialog; if the person picks something there,
