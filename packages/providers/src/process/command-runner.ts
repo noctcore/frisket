@@ -50,7 +50,7 @@ export interface Invocation {
  * last quote of the line, so the program path keeps its own quotes (a path such as
  * `C:\\Users\\John Doe\\R&D\\claude.cmd` stays one token and `&` stays literal) and every
  * argument is escaped by {@link escapeCmdArgument}. A `%` in the program path itself would still
- * expand; install paths do not contain one.
+ * expand inside those quotes, so such a shim is refused (the path override check refuses it first).
  */
 export function resolveInvocation(
   program: string,
@@ -58,6 +58,9 @@ export function resolveInvocation(
   platform: NodeJS.Platform = process.platform,
 ): Invocation {
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(program)) {
+    if (program.includes('%')) {
+      throw new Error('A .cmd or .bat path with % cannot run safely through cmd.exe.');
+    }
     const line = [`"${program}"`, ...args.map(escapeCmdArgument)].join(' ');
     return { file: 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
   }
@@ -65,7 +68,13 @@ export function resolveInvocation(
 }
 
 export const nodeCommandRunner: CommandRunner = (program, args, options = {}) => {
-  const invocation = resolveInvocation(program, args);
+  let invocation: Invocation;
+  try {
+    invocation = resolveInvocation(program, args);
+  } catch (error) {
+    const failure = error instanceof Error ? error.message : String(error);
+    return Promise.resolve({ exitCode: null, stdout: '', stderr: '', failure });
+  }
   return new Promise((resolve) => {
     execFile(
       invocation.file,

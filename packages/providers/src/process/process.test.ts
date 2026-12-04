@@ -51,6 +51,13 @@ describe('resolveInvocation', () => {
     );
   });
 
+  it('refuses a .cmd or .bat path with %, which cmd.exe would expand inside its quotes', () => {
+    expect(() => resolveInvocation('C:\\Users\\%USERNAME%\\claude.cmd', [], 'win32')).toThrow(
+      /cannot run safely/,
+    );
+    expect(() => resolveInvocation('C:\\100%\\tool.bat', [], 'win32')).toThrow(/cannot run safely/);
+  });
+
   it('treats .bat like .cmd and leaves .exe alone on Windows', () => {
     expect(resolveInvocation('C:\\x\\tool.BAT', [], 'win32').file).toBe('cmd.exe');
     expect(resolveInvocation('C:\\x\\claude.exe', ['--version'], 'win32')).toEqual({
