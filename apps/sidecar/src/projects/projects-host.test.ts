@@ -885,6 +885,60 @@ describe('aliases a realpath can miss', () => {
     expect(project.rootPath).toBe(join(link, 'brand'));
   });
 
+  it('refuses the filesystem root through a link as the projects folder', async () => {
+    const link = join(base, 'root-link');
+    await linkDir(parse(base).root, link);
+    const error = await failure(host({ realpath: keepsLinks }).checkProjectsFolder(link));
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses the filesystem root through a link as a picked location', async () => {
+    const link = join(base, 'root-link');
+    await linkDir(parse(base).root, link);
+    settings = { ...settings, projectsFolder: null };
+    const error = await failure(pickedAt(host({ realpath: keepsLinks }), link));
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses the home folder through a link as a picked location', async () => {
+    const link = join(base, 'home-link');
+    await linkDir(home, link);
+    settings = { ...settings, projectsFolder: null };
+    const error = await failure(pickedAt(host({ realpath: keepsLinks }), link));
+    expect(error.code).toBe('unsafe-location');
+    expect(await readdir(home)).toEqual([]);
+  });
+
+  describe('a known project with no markers left', () => {
+    /** A project the index knows whose folder no longer looks like a project on disk. */
+    async function bareKnownProject(): Promise<{ projects: ProjectsHost; link: string }> {
+      const projects = host({ realpath: keepsLinks });
+      const { project } = await projects.create({
+        name: 'Known',
+        templateId: 'landing',
+        location: { kind: 'picked', path: join(base, 'known') },
+      });
+      await rm(join(project.rootPath, '.frisket'), { recursive: true });
+      await writeFile(join(project.rootPath, 'project.json'), 'not json');
+      const link = join(base, 'known-link');
+      await linkDir(project.rootPath, link);
+      return { projects, link };
+    }
+
+    it('refuses a projects folder inside it through a link', async () => {
+      const { projects, link } = await bareKnownProject();
+      const error = await failure(projects.checkProjectsFolder(join(link, 'app')));
+      expect(error.code).toBe('unsafe-location');
+    });
+
+    it('refuses a picked location inside it through a link', async () => {
+      const { projects, link } = await bareKnownProject();
+      const error = await failure(pickedAt(projects, join(link, 'app', 'nested')));
+      expect(error.code).toBe('unsafe-location');
+      expect(await readdir(join(link, 'app'))).toEqual(['index.html']);
+    });
+  });
+
   describe.runIf(process.platform === 'darwin')('Unicode spellings on macOS', () => {
     // Node's JavaScript realpath keeps the spelling it was given; APFS finds the folder anyway.
     const jsRealpath = promisify(realpathCallback);
@@ -906,5 +960,21 @@ describe('aliases a realpath can miss', () => {
       expect(error.code).toBe('unsafe-location');
       expect(await readdir(cafeProjects)).toEqual([]);
     });
+  });
+});
+
+describe('a dangling link as the picked location', () => {
+  it('is a typed error with no path, and nothing is created', async () => {
+    const gone = join(base, 'gone');
+    await mkdir(gone);
+    const link = join(base, 'dangling');
+    await linkDir(gone, link);
+    await rm(gone, { recursive: true });
+    const error = await failure(
+      host().create({ name: 'A', templateId: 'landing', location: { kind: 'picked', path: link } }),
+    );
+    expect(error.code).toBe('not-empty');
+    expect(error.message).toContain('ENOENT');
+    expect(await readdir(base)).not.toContain('gone');
   });
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, realpath as nativeRealpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath as nativeRealpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type {
@@ -276,7 +276,8 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     const chain = await identityChain(folder.existing, dirnameOf);
     if (folder.rest.length === 0) {
       const self = chain[0] ?? null;
-      if (chain.length === 1 || (self !== null && self === (await identityOf(home)))) {
+      const isRoot = chain.length === 1 || (self !== null && self === chain.at(-1));
+      if (isRoot || (self !== null && self === (await identityOf(home)))) {
         throw new ProjectOperationError(
           'unsafe-location',
           'The projects folder cannot be a drive or the home folder; pick a folder in it.',
@@ -323,7 +324,10 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
       : target.rest.length === 1
         ? (chain[0] ?? null)
         : null;
-    if (exists && chain.length === 1) throw new ProjectOperationError('unsafe-location', takeOver);
+    // The root by spelling, or any other spelling of it (a link to `/`, a `subst` drive).
+    if (exists && (chain.length === 1 || (self !== null && self === chain.at(-1)))) {
+      throw new ProjectOperationError('unsafe-location', takeOver);
+    }
     if (self !== null && self === (await identityOf(home))) {
       throw new ProjectOperationError('unsafe-location', takeOver);
     }
@@ -391,6 +395,18 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         return { real: rules.path.join(existing, ...rest), existing, rest };
       } catch (error) {
         if (!isMissing(error)) throw error;
+        // Missing, or a link whose target is missing: a dangling link is never written through.
+        if (
+          await lstat(current).then(
+            () => true,
+            () => false,
+          )
+        ) {
+          throw new ProjectOperationError(
+            'not-empty',
+            'The folder is a link to a folder that does not exist (ENOENT).',
+          );
+        }
         const parent = rules.path.dirname(current);
         if (parent === current) throw error;
         rest.push(rules.path.basename(current));
