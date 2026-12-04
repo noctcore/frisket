@@ -1,6 +1,28 @@
+import { ErrorEnvelopeSchema, SHELL_ONLY_METHODS } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { allowedOrigins, isAllowedOrigin, replyId } from './sidecar-bridge.ts';
+import {
+  allowedOrigins,
+  BRIDGE_REFUSED_METHODS,
+  isAllowedOrigin,
+  replyId,
+  shellOnlyReply,
+} from './sidecar-bridge.ts';
+
+describe('shellOnlyReply', () => {
+  it('refuses exactly the shell-only methods of the contract', () => {
+    expect(BRIDGE_REFUSED_METHODS).toEqual(SHELL_ONLY_METHODS);
+  });
+
+  it('answers grants.issue with a shell-only error envelope and relays the rest', () => {
+    const reply = shellOnlyReply('dev-1', 'grants.issue');
+    expect(ErrorEnvelopeSchema.parse(JSON.parse(reply ?? 'null'))).toMatchObject({
+      id: 'dev-1',
+      error: { code: 'shell-only' },
+    });
+    expect(shellOnlyReply('dev-2', 'projects.create')).toBeNull();
+  });
+});
 
 describe('replyId', () => {
   it('reads the id of a response or error line', () => {

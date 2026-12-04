@@ -1,5 +1,7 @@
 //! The Tauri commands the UI calls. They hold no provider logic: they relay to the sidecar.
 
+use std::time::Duration;
+
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
@@ -7,6 +9,7 @@ use tauri::State;
 use crate::contracts::{
     MethodName, ProviderErrorCode, WireErrorProjectCode, WireErrorSettingsCode,
 };
+use crate::grants::{is_shell_only, shell_only_error};
 use crate::sidecar::{SidecarError, SidecarStatus, Supervisor, REQUEST_TIMEOUT};
 
 /// The error shape the UI receives from a failed command: the wire code and message, plus the
@@ -45,14 +48,27 @@ impl From<SidecarError> for CommandError {
 }
 
 /// Relay one request to the sidecar. `method` must be a contract method name; anything else is
-/// rejected here, before it reaches the sidecar.
+/// rejected here, before it reaches the sidecar. Shell-only methods (`grants.issue`) are refused
+/// too: only the shell's own native pickers call them.
 #[tauri::command]
 pub async fn sidecar_request(
     supervisor: State<'_, Supervisor>,
     method: MethodName,
     params: Value,
 ) -> Result<Value, CommandError> {
-    Ok(supervisor.request(method, params, REQUEST_TIMEOUT).await?)
+    relay(&supervisor, method, params, REQUEST_TIMEOUT).await
+}
+
+async fn relay(
+    supervisor: &Supervisor,
+    method: MethodName,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, CommandError> {
+    if is_shell_only(method) {
+        return Err(shell_only_error(method));
+    }
+    Ok(supervisor.request(method, params, timeout).await?)
 }
 
 #[tauri::command]
@@ -129,6 +145,45 @@ mod tests {
             relayed(SidecarError::Remote(error))["providerCode"],
             json!("not-installed")
         );
+    }
+
+    /// A supervisor that was never started: any request that reaches it fails as not running, so
+    /// a `shell-only` answer proves the refusal happened before the sidecar was asked.
+    fn idle_supervisor() -> crate::sidecar::Supervisor {
+        crate::sidecar::Supervisor::new(
+            crate::sidecar::ProcessLauncher::select(None),
+            std::sync::Arc::new(|_| {}),
+            crate::sidecar::RestartPolicy::default(),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_relay_refuses_the_grant_method_before_the_sidecar() {
+        let supervisor = idle_supervisor();
+        let params = json!({ "kind": "project-location", "path": "/Users/me/anywhere" });
+        let error = super::relay(
+            &supervisor,
+            crate::contracts::MethodName::GrantsIssue,
+            params,
+            std::time::Duration::from_millis(50),
+        )
+        .await
+        .expect_err("grants.issue must be refused");
+        assert_eq!(error.code, "shell-only");
+    }
+
+    #[tokio::test]
+    async fn the_relay_passes_other_methods_to_the_sidecar() {
+        let supervisor = idle_supervisor();
+        let error = super::relay(
+            &supervisor,
+            crate::contracts::MethodName::ProjectsCreate,
+            json!({}),
+            std::time::Duration::from_millis(50),
+        )
+        .await
+        .expect_err("an idle supervisor cannot answer");
+        assert_ne!(error.code, "shell-only");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 pub mod commands;
 pub mod contracts;
+pub mod grants;
 pub mod sidecar;
 
 use std::sync::Arc;
@@ -31,6 +32,9 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
+        // Native pickers for the grant commands. The webview gets no dialog permission: it opens
+        // dialogs only through `grants::pick_*`, which turn a pick into a grant.
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let sink = Arc::new(move |event: SupervisorEvent| {
@@ -59,7 +63,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::sidecar_request,
-            commands::sidecar_status
+            commands::sidecar_status,
+            grants::pick_project_location,
+            grants::pick_projects_folder,
+            grants::pick_claude_cli
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Frisket app");
