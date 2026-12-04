@@ -3,11 +3,26 @@ import { join } from 'node:path';
 import { type SessionEvent, SessionEventSchema } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { isInsideFolder, summarizeInput } from './permission-broker.ts';
-import type { ProviderSession } from './provider-session.ts';
+import { type PermissionAnswer, isInsideFolder, summarizeInput } from './permission-broker.ts';
+import {
+  ProviderSession,
+  type TurnContext,
+  type TurnInput,
+  type TurnOutcome,
+} from './provider-session.ts';
 import { FakeProvider, type FakeStep } from './testing/fake-provider.ts';
 
 const PROJECT = join(process.cwd(), 'project');
+
+/** Records the answer its single permission request got, then completes the turn. */
+class RecordingSession extends ProviderSession {
+  readonly answers: PermissionAnswer[] = [];
+
+  protected override async runTurn(_input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
+    this.answers.push(await context.requestPermission({ toolName: 'Write', input: {} }));
+    return { reason: 'completed' };
+  }
+}
 
 function provider(steps: readonly FakeStep[], permissionMs = 2_000): FakeProvider {
   return new FakeProvider({
@@ -143,6 +158,41 @@ describe('permission requests', () => {
     await reopened.session.close();
   });
 
+  it('answer deny to the provider when a request times out', async () => {
+    const session = new RecordingSession({
+      id: 'recording',
+      providerId: 'fake',
+      options: { cwd: PROJECT },
+      timeouts: { permissionMs: 30, interruptMs: 500, disposeMs: 100 },
+    });
+    expect(await session.send({ text: 'go' }).finished).toMatchObject({
+      code: 'permission-timeout',
+    });
+    expect(session.answers).toEqual([{ allow: false, reason: 'the permission request timed out' }]);
+    await session.close();
+  });
+
+  it.each(['~/.zshrc', '~\\.zshrc', '~root/.ssh/authorized_keys'])(
+    'deny %s without asking, even after allow-session for the tool',
+    async (path) => {
+      const home: FakeStep = {
+        type: 'permission',
+        toolName: 'Write',
+        input: { file_path: path },
+        paths: [path],
+      };
+      const { session, events } = await open(provider([write, home]));
+      const handle = session.send({ text: 'go' });
+      session.replyPermission((await nextRequest(session)).requestId, 'allow-session');
+      expect(await handle.finished).toMatchObject({
+        type: 'error',
+        message: expect.stringContaining(`${path} is outside the project folder`) as string,
+      });
+      expect(events.filter((event) => event.type === 'permission-request')).toHaveLength(1);
+      await session.close();
+    },
+  );
+
   it('deny paths outside the project without asking, even after allow-session', async () => {
     const outside: FakeStep = {
       type: 'permission',
@@ -204,6 +254,10 @@ describe('isInsideFolder', () => {
     ['sub/../../a.txt', false],
     [join(process.cwd(), 'project-other', 'a.txt'), false],
     ['/etc/passwd', false],
+    ['~', false],
+    ['~/.zshrc', false],
+    ['~\\.zshrc', false],
+    ['~root/.ssh/authorized_keys', false],
   ])('%s inside the project: %s', (path, inside) => {
     expect(isInsideFolder(PROJECT, path)).toBe(inside);
   });

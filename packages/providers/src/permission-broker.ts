@@ -61,8 +61,14 @@ export function summarizeInput(input: unknown): string {
   return text.length <= MAX_SUMMARY_CHARS ? text : `${text.slice(0, MAX_SUMMARY_CHARS - 3)}...`;
 }
 
-/** True when `path` (absolute, or relative to `root`) is `root` itself or inside it. */
+/**
+ * True when `path` (absolute, or relative to `root`) is `root` itself or inside it. The check is
+ * lexical: a symlink inside `root` that points outside it is not detected. Any path that starts
+ * with `~` (`~`, `~/x`, `~\x`, `~user/x`) counts as outside, because the CLI expands it to a home
+ * folder while a plain resolve would put it under `root`.
+ */
 export function isInsideFolder(root: string, path: string): boolean {
+  if (path.startsWith('~')) return false;
   const rel = relative(resolve(root), resolve(root, path));
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
