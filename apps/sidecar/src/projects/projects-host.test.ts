@@ -1,4 +1,5 @@
 import {
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -16,7 +17,7 @@ import { dirname, join, parse } from 'node:path';
 import { promisify } from 'node:util';
 
 import { ProjectEntrySchema, ProjectManifestSchema } from '@frisket/contracts';
-import { findTemplate, writeTemplate } from '@frisket/templates';
+import { findTemplate, templateSourceRoot, writeTemplate } from '@frisket/templates';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ProjectOperationError } from './errors.ts';
@@ -30,6 +31,7 @@ import {
   type ProjectsSettings,
 } from './projects-host.ts';
 import { createRecentsStore, RECENTS_FILE } from './recents.ts';
+import { createTemplateWriter } from './template-source.ts';
 import type { TemplateWriter } from './templates.ts';
 
 let base: string;
@@ -833,6 +835,59 @@ describe('the real landing template', () => {
     expect(error.code).toBe('template-failed');
     expect(error.message).toContain('folder-changed');
     expect(logs.some((line) => line.includes('folder-changed), 2 files left'))).toBe(true);
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+});
+
+describe('templates from a resource folder', () => {
+  const realPackage = { find: findTemplate, write: writeTemplate };
+
+  it('reads the template files from <dir>/<id> instead of the repository', async () => {
+    const resources = join(base, 'Resources', 'templates');
+    const landing = findTemplate('landing');
+    if (landing === null) throw new Error('the landing template is missing');
+    await cp(templateSourceRoot(landing), join(resources, 'landing'), { recursive: true });
+    // A marker only the copy has proves the writer read the resource folder.
+    const appFile = join(resources, 'landing', 'src', 'App.tsx');
+    await writeFile(appFile, `${await readFile(appFile, 'utf8')}\n// from the resource folder\n`);
+    const projects = host({
+      templates: createTemplateWriter(realPackage, { kind: 'folder', dir: resources }),
+    });
+    const { project } = await projects.create({ name: 'Bundled', templateId: 'landing' });
+    expect(await readFile(join(project.rootPath, 'app', 'src', 'App.tsx'), 'utf8')).toContain(
+      '// from the resource folder',
+    );
+  });
+
+  it('fails with templates-missing before claiming a folder when the folder is gone', async () => {
+    const logs: string[] = [];
+    const missing = join(base, 'Resources', 'templates');
+    const projects = host({
+      log: (line) => logs.push(line),
+      templates: createTemplateWriter(realPackage, { kind: 'folder', dir: missing }),
+    });
+    const error = await failure(projects.create({ name: 'A', templateId: 'landing' }));
+    expect(error.code).toBe('templates-missing');
+    expect(gitDirs).toEqual([]);
+    expect(await readdir(projectsFolder)).toEqual([]);
+    expect(
+      logs.some(
+        (line) =>
+          line.includes('template landing is not available') &&
+          line.includes(join(missing, 'landing')),
+      ),
+    ).toBe(true);
+  });
+
+  it('fails with templates-missing when the variable is not an absolute path', async () => {
+    const projects = host({
+      templates: createTemplateWriter(realPackage, {
+        kind: 'invalid',
+        reason: 'FRISKET_TEMPLATES_DIR is not an absolute path: templates',
+      }),
+    });
+    const error = await failure(projects.create({ name: 'A', templateId: 'landing' }));
+    expect(error.code).toBe('templates-missing');
     expect(await readdir(projectsFolder)).toEqual([]);
   });
 });
