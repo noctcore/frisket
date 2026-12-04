@@ -35,7 +35,8 @@ export interface TurnContext {
   emit(event: TurnEventDraft): void;
   /**
    * Ask the shell before a tool call that needs approval. Emits a `permission-request` event and
-   * resolves with the answer. Denies without asking for paths outside the project; denies when
+   * resolves with the answer. Denies without asking when a path in `request.paths` is outside
+   * the project or starts with `~` (a lexical check: symlinks are not followed); denies when
    * the turn is interrupted, the session closes or nobody answers in `permissionMs` (the turn
    * then ends with a `permission-timeout` error). Never rejects.
    */
