@@ -4,6 +4,29 @@
     "beforeBuildCommand": "pnpm build && pnpm --filter @frisket/sidecar build"
   },
   "bundle": {
-    "externalBin": ["binaries/frisket-sidecar"]
+    "externalBin": ["binaries/frisket-sidecar"],
+    "resources": {
+      "../../../templates/landing/.gitignore": "templates/landing/.gitignore",
+      "../../../templates/landing/frisket/plugins.ts": "templates/landing/frisket/plugins.ts",
+      "../../../templates/landing/index.html": "templates/landing/index.html",
+      "../../../templates/landing/package.json": "templates/landing/package.json",
+      "../../../templates/landing/pnpm-lock.yaml": "templates/landing/pnpm-lock.yaml",
+      "../../../templates/landing/pnpm-workspace.yaml": "templates/landing/pnpm-workspace.yaml",
+      "../../../templates/landing/public/favicon.svg": "templates/landing/public/favicon.svg",
+      "../../../templates/landing/src/App.tsx": "templates/landing/src/App.tsx",
+      "../../../templates/landing/src/main.tsx": "templates/landing/src/main.tsx",
+      "../../../templates/landing/src/sections/CallToAction.tsx": "templates/landing/src/sections/CallToAction.tsx",
+      "../../../templates/landing/src/sections/Features.tsx": "templates/landing/src/sections/Features.tsx",
+      "../../../templates/landing/src/sections/Hero.tsx": "templates/landing/src/sections/Hero.tsx",
+      "../../../templates/landing/src/sections/SiteFooter.tsx": "templates/landing/src/sections/SiteFooter.tsx",
+      "../../../templates/landing/src/sections/SiteHeader.tsx": "templates/landing/src/sections/SiteHeader.tsx",
+      "../../../templates/landing/src/sections/Steps.tsx": "templates/landing/src/sections/Steps.tsx",
+      "../../../templates/landing/src/sections/Testimonial.tsx": "templates/landing/src/sections/Testimonial.tsx",
+      "../../../templates/landing/src/site.ts": "templates/landing/src/site.ts",
+      "../../../templates/landing/src/styles/index.css": "templates/landing/src/styles/index.css",
+      "../../../templates/landing/src/styles/tokens.css": "templates/landing/src/styles/tokens.css",
+      "../../../templates/landing/tsconfig.json": "templates/landing/tsconfig.json",
+      "../../../templates/landing/vite.config.ts": "templates/landing/vite.config.ts"
+    }
   }
 }
