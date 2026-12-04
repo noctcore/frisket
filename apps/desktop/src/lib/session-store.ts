@@ -22,15 +22,20 @@ export class SessionStore {
   private state: SessionsState = INITIAL_SESSIONS_STATE;
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribe: () => void;
+  /** Resumes in flight, by the session they continue, so a second call joins the first. */
+  private readonly resuming = new Map<string, Promise<string>>();
+  /** Bumped each time the sidecar process goes away, to spot a start that raced a restart. */
+  private generation = 0;
 
   constructor(client: SessionClient) {
     this.client = client;
     this.unsubscribe = client.subscribe((signal) => {
-      this.dispatch(
-        signal.kind === 'session-event'
-          ? { type: 'session-event', event: signal.event }
-          : { type: 'sidecar-status', status: signal.status },
-      );
+      if (signal.kind === 'session-event') {
+        this.dispatch({ type: 'session-event', event: signal.event });
+        return;
+      }
+      if (signal.status.state !== 'ready') this.generation += 1;
+      this.dispatch({ type: 'sidecar-status', status: signal.status });
     });
   }
 
@@ -45,9 +50,7 @@ export class SessionStore {
 
   /** Open a session; resolves with its id. Rejects with the sidecar's error. */
   async start(params: SessionStartParams): Promise<string> {
-    const sessionId = await this.client.start(params);
-    this.dispatch({ type: 'session-opened', sessionId, startParams: params });
-    return sessionId;
+    return this.open(params);
   }
 
   /**
@@ -84,19 +87,35 @@ export class SessionStore {
    * Start a session lost in a sidecar restart again, with the same provider, folder and model.
    * The agent starts fresh: the contract has no way to hand it the old conversation yet.
    */
-  async resume(sessionId: string): Promise<string> {
+  resume(sessionId: string): Promise<string> {
+    const inFlight = this.resuming.get(sessionId);
+    if (inFlight !== undefined) return inFlight;
     const session = this.state.sessions[sessionId];
     if (session === undefined || !canResume(session)) {
-      throw new Error(`session ${sessionId} cannot be resumed`);
+      return Promise.reject(new Error(`session ${sessionId} cannot be resumed`));
     }
-    const next = await this.client.start(session.startParams);
+    const resumed = this.open(session.startParams, sessionId).finally(() => {
+      this.resuming.delete(sessionId);
+    });
+    this.resuming.set(sessionId, resumed);
+    return resumed;
+  }
+
+  /**
+   * Start a session and add it. When the sidecar restarted while the start was on its way, the
+   * new session lived on the old process, so it is added as lost and can be started again.
+   */
+  private async open(params: SessionStartParams, resumedFrom?: string): Promise<string> {
+    const generation = this.generation;
+    const sessionId = await this.client.start(params);
     this.dispatch({
       type: 'session-opened',
-      sessionId: next,
-      startParams: session.startParams,
-      resumedFrom: sessionId,
+      sessionId,
+      startParams: params,
+      ...(resumedFrom === undefined ? {} : { resumedFrom }),
     });
-    return next;
+    if (this.generation !== generation) this.dispatch({ type: 'session-lost', sessionId });
+    return sessionId;
   }
 
   /** Stop listening to the sidecar. */

@@ -104,6 +104,33 @@ describe('SessionStore', () => {
     await expect(store.resume(id)).rejects.toThrow(/cannot be resumed/);
   });
 
+  it('starts one session when resume is called twice in a row', async () => {
+    const { store, push, calls } = fakeSidecar();
+    const id = await store.start(START);
+    push('status', { state: 'restarting', attempt: 1 });
+    const [first, second] = await Promise.all([store.resume(id), store.resume(id)]);
+    expect(first).toBe(second);
+    expect(calls.filter(([method]) => method === 'session.start')).toHaveLength(2);
+    expect(store.getSnapshot().order).toEqual([id, first]);
+  });
+
+  it('marks a session lost when the sidecar restarted while it was starting', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { store, push } = fakeSidecar({
+      'session.start': () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const starting = store.start(START);
+    push('status', { state: 'restarting', attempt: 1 });
+    push('status', { state: 'ready', protocolVersion: 1, sidecarVersion: '0.1.0' });
+    answer({ sessionId: 'on-the-old-process' });
+    const id = await starting;
+    const view = store.getSnapshot().sessions[id];
+    expect(view).toMatchObject({ status: 'closed', closedBy: 'sidecar-restart' });
+  });
+
   it('refuses to resume a session that is still open', async () => {
     const { store } = fakeSidecar();
     const id = await store.start(START);

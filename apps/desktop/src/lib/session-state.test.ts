@@ -99,6 +99,39 @@ describe('replaying recorded sessions', () => {
     expect(session(replay(list.slice(0, terminal + 1))).status).toBe('idle');
   });
 
+  it('takes the model from the started event', () => {
+    const [started, ...rest] = RECORDINGS.completed;
+    if (started === undefined) throw new Error('empty recording');
+    const state = run([
+      opened,
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      { type: 'send-accepted', sessionId: RECORDED_SESSION, turnId: 1, text: 'Hi' },
+      ...events([{ ...started, model: 'opus' }, ...rest]),
+    ]);
+    expect(session(state).turns[0]?.model).toBe('opus');
+    expect(session(replay(RECORDINGS.completed)).turns[0]?.model).toBeNull();
+  });
+
+  it('ignores events for a turn that has already ended', () => {
+    const done = replay(RECORDINGS.completed.slice(0, 10));
+    expect(session(done).turns[0]?.status).toBe('completed');
+    const late = run(
+      events([
+        {
+          type: 'error',
+          sessionId: RECORDED_SESSION,
+          turnId: 1,
+          code: 'provider-failure',
+          message: 'late',
+          retryable: false,
+        },
+        { type: 'text', sessionId: RECORDED_SESSION, turnId: 1, text: ' and more' },
+      ]),
+      done,
+    );
+    expect(session(late).turns[0]).toEqual(session(done).turns[0]);
+  });
+
   it('ignores events for a session it does not know', () => {
     const state = run(events(RECORDINGS.completed));
     expect(state).toBe(INITIAL_SESSIONS_STATE);
@@ -186,6 +219,36 @@ describe('closing and losing sessions', () => {
     ]);
     const after = run(events(RECORDINGS.completed.slice(3)), lost);
     expect(after).toBe(lost);
+  });
+
+  it('cuts off a turn whose send answer arrives after a restart closed the session', () => {
+    const state = run([
+      opened,
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      { type: 'sidecar-status', status: { state: 'restarting', attempt: 1 } },
+      { type: 'send-accepted', sessionId: RECORDED_SESSION, turnId: 1, text: 'Crash it' },
+    ]);
+    const view = session(state);
+    expect(view).toMatchObject({ status: 'closed', closedBy: 'sidecar-restart' });
+    expect(view.turns.map((turn) => [turn.status, turn.prompt])).toEqual([['cut-off', 'Crash it']]);
+  });
+
+  it('cuts off a turn that first shows up after the user closed the session', () => {
+    const state = run([
+      opened,
+      ...events(RECORDINGS.completed.slice(0, 10)),
+      { type: 'session-closed', sessionId: RECORDED_SESSION },
+      ...events(RECORDINGS.completed.slice(10, 12)),
+    ]);
+    const view = session(state);
+    expect(view.status).toBe('closed');
+    expect(view.turns.map((turn) => turn.status)).toEqual(['completed', 'cut-off']);
+  });
+
+  it('closes a single lost session so it can be started again', () => {
+    const state = run([opened, { type: 'session-lost', sessionId: RECORDED_SESSION }]);
+    expect(session(state)).toMatchObject({ status: 'closed', closedBy: 'sidecar-restart' });
+    expect(canResume(session(state))).toBe(true);
   });
 
   it('cuts off a running turn when the user closes the session, and cannot resume it', () => {
