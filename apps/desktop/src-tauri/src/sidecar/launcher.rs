@@ -94,6 +94,46 @@ impl Launcher for ProcessLauncher {
     }
 }
 
+/// The environment variable that tells the sidecar where the bundled templates are.
+pub const TEMPLATES_DIR_ENV: &str = "FRISKET_TEMPLATES_DIR";
+
+/// The real sidecar plus the environment the shell gives it.
+#[derive(Debug, Clone)]
+pub struct SidecarLaunch {
+    pub launcher: ProcessLauncher,
+    /// Passed as `FRISKET_TEMPLATES_DIR`; `None` leaves the sidecar on the repository templates.
+    pub templates_dir: Option<PathBuf>,
+}
+
+impl SidecarLaunch {
+    /// A bundled sidecar always gets `<resource_dir>/templates`, even when that folder is missing,
+    /// so the sidecar reports it at create instead of falling back to a path that only exists on
+    /// the build machine. The dev launcher reads the repository's `templates/` and gets nothing.
+    pub fn new(launcher: ProcessLauncher, resource_dir: Option<PathBuf>) -> Self {
+        let templates_dir = match &launcher {
+            ProcessLauncher::Bundled(_) => resource_dir.map(|dir| dir.join("templates")),
+            #[cfg(debug_assertions)]
+            ProcessLauncher::Dev { .. } => None,
+            #[cfg(not(debug_assertions))]
+            ProcessLauncher::Missing(_) => None,
+        };
+        Self {
+            launcher,
+            templates_dir,
+        }
+    }
+}
+
+impl Launcher for SidecarLaunch {
+    fn launch(&self) -> std::io::Result<Launched> {
+        let mut command = self.launcher.command()?;
+        if let Some(dir) = &self.templates_dir {
+            command.env(TEMPLATES_DIR_ENV, dir);
+        }
+        spawn_command(command)
+    }
+}
+
 /// Spawn `command` with piped stdio. On Windows the child joins a new kill-on-close job object
 /// right after spawn, so no grandchild outlives it.
 fn spawn_command(mut command: Command) -> std::io::Result<Launched> {
@@ -191,6 +231,47 @@ mod tests {
         assert!(matches!(launcher, ProcessLauncher::Dev { .. }));
         #[cfg(not(debug_assertions))]
         assert!(matches!(launcher, ProcessLauncher::Missing(_)));
+    }
+
+    #[test]
+    fn only_a_bundled_sidecar_gets_the_resource_templates_folder() {
+        let resources = PathBuf::from("/app/Resources");
+        let bundled = SidecarLaunch::new(
+            ProcessLauncher::Bundled(PathBuf::from("/app/frisket-sidecar")),
+            Some(resources.clone()),
+        );
+        assert_eq!(bundled.templates_dir, Some(resources.join("templates")));
+        let source = SidecarLaunch::new(ProcessLauncher::select(None), Some(resources));
+        assert_eq!(source.templates_dir, None);
+    }
+
+    /// The variable reaches the spawned process: a stand-in sidecar prints it and exits.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_templates_folder_reaches_the_sidecar_environment() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::AsyncReadExt;
+
+        let dir = std::env::temp_dir().join(format!("frisket-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        let script = dir.join("frisket-sidecar");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s' \"$FRISKET_TEMPLATES_DIR\"\n",
+        )
+        .expect("write the stand-in");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("make it executable");
+        let launch = SidecarLaunch::new(ProcessLauncher::Bundled(script), Some(dir.clone()));
+        let mut launched = launch.launch().expect("the stand-in starts");
+        let mut printed = String::new();
+        launched
+            .stdout
+            .read_to_string(&mut printed)
+            .await
+            .expect("read its stdout");
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(printed, dir.join("templates").display().to_string());
     }
 
     #[cfg(not(debug_assertions))]

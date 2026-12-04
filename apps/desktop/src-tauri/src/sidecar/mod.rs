@@ -10,7 +10,7 @@ mod supervisor;
 pub use framing::{read_capped_line, WireLine, MAX_LINE_BYTES};
 #[cfg(debug_assertions)]
 pub use launcher::dev_entry;
-pub use launcher::{Launched, Launcher, ProcessLauncher};
+pub use launcher::{Launched, Launcher, ProcessLauncher, SidecarLaunch, TEMPLATES_DIR_ENV};
 pub use supervisor::{
     RestartPolicy, SidecarError, SidecarStatus, Supervisor, SupervisorEvent, REQUEST_TIMEOUT,
     SHUTDOWN_GRACE,

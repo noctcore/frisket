@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use tauri::{Emitter, Manager, RunEvent};
 
-use crate::sidecar::{ProcessLauncher, RestartPolicy, Supervisor, SupervisorEvent};
+use crate::sidecar::{ProcessLauncher, RestartPolicy, SidecarLaunch, Supervisor, SupervisorEvent};
 
 /// Event names the UI listens on.
 pub const SIDECAR_EVENT: &str = "sidecar://event";
@@ -42,7 +42,15 @@ pub fn run() {
                     tracing::warn!(target: "frisket", %error, "could not forward a sidecar event");
                 }
             });
-            let launcher = ProcessLauncher::detect();
+            // A packaged app ships the template files as resources; the sidecar reads them there.
+            let resource_dir = app
+                .path()
+                .resource_dir()
+                .inspect_err(|error| {
+                    tracing::warn!(target: "frisket", %error, "no resource folder for the templates");
+                })
+                .ok();
+            let launcher = SidecarLaunch::new(ProcessLauncher::detect(), resource_dir);
             tracing::info!(target: "frisket", ?launcher, "starting the sidecar");
             let supervisor = Supervisor::new(launcher, sink, RestartPolicy::default());
             app.manage(supervisor.clone());
