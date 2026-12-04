@@ -1,12 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window, and only it, may call the sidecar commands, listen for sidecar events and open https links in the system browser.",
+  "description": "The main window, and only it, may call the sidecar commands, open the native pickers that grant a path, listen for sidecar events and open https links in the system browser.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "allow-sidecar-request",
     "allow-sidecar-status",
+    "allow-pick-project-location",
+    "allow-pick-projects-folder",
+    "allow-pick-claude-cli",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

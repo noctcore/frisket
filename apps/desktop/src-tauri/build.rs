@@ -7,8 +7,15 @@ fn main() {
     }
     require_sidecar_in_release();
     // Declaring the app's own commands turns them into permissions (`allow-sidecar-request`,
-    // `allow-sidecar-status`): a window can call them only when its capability grants them.
-    let manifest = tauri_build::AppManifest::new().commands(&["sidecar_request", "sidecar_status"]);
+    // `allow-pick-claude-cli` and so on): a window can call them only when its capability grants
+    // them.
+    let manifest = tauri_build::AppManifest::new().commands(&[
+        "sidecar_request",
+        "sidecar_status",
+        "pick_project_location",
+        "pick_projects_folder",
+        "pick_claude_cli",
+    ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to run the Tauri build script");
 }

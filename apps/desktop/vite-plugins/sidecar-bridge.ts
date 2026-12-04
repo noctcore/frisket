@@ -33,6 +33,24 @@ export function replyId(line: string): string | null {
   return typeof message.id === 'string' ? message.id : null;
 }
 
+/**
+ * Methods only the shell may send, as in the contracts' `SHELL_ONLY_METHODS` (a test holds the two
+ * equal; the Vite config does not load workspace sources). The bridge refuses them like the Tauri
+ * relay does, so the browser dev page cannot mint grants either; it has no native pickers.
+ */
+export const BRIDGE_REFUSED_METHODS: readonly string[] = ['grants.issue'];
+
+/** The error line for a shell-only method, or null when the bridge may relay it. */
+export function shellOnlyReply(id: string, method: string): string | null {
+  if (!BRIDGE_REFUSED_METHODS.includes(method)) return null;
+  return JSON.stringify({
+    v: 1,
+    kind: 'error',
+    id,
+    error: { code: 'shell-only', message: `${method} can only be called by the desktop shell` },
+  });
+}
+
 /** The origins the dev page is served from. */
 export function allowedOrigins(port: number): ReadonlySet<string> {
   return new Set([`http://127.0.0.1:${String(port)}`, `http://localhost:${String(port)}`]);
@@ -91,9 +109,15 @@ export function sidecarBridge(): Plugin {
       method: string;
       params: unknown;
     };
-    child ??= start();
     counter += 1;
     const id = `dev-${String(counter)}`;
+    const refused = shellOnlyReply(id, method);
+    if (refused !== null) {
+      res.setHeader('content-type', 'application/json');
+      res.end(refused);
+      return;
+    }
+    child ??= start();
     const line = await new Promise<string>((resolve) => {
       const timer = setTimeout(() => {
         pending.delete(id);

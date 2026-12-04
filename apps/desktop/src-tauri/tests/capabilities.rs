@@ -23,6 +23,35 @@ fn only_the_main_window_gets_the_sidecar_commands() {
         .collect();
     assert!(permissions.contains(&"allow-sidecar-request"));
     assert!(permissions.contains(&"allow-sidecar-status"));
+    for pick in [
+        "allow-pick-project-location",
+        "allow-pick-projects-folder",
+        "allow-pick-claude-cli",
+    ] {
+        assert!(permissions.contains(&pick), "{pick}");
+    }
+}
+
+/// The webview opens dialogs only through the pick commands, which turn a pick into a grant. A
+/// dialog permission would let it read picked paths without a grant, or open save dialogs.
+#[test]
+fn the_webview_gets_no_dialog_or_fs_permission() {
+    let capability = read_json("capabilities/default.json");
+    let granted: Vec<String> = capability["permissions"]
+        .as_array()
+        .expect("permissions list")
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .as_str()
+                .or_else(|| entry["identifier"].as_str())
+                .map(str::to_owned)
+        })
+        .collect();
+    let plugin = granted
+        .iter()
+        .find(|id| id.starts_with("dialog:") || id.starts_with("fs:"));
+    assert!(plugin.is_none(), "{plugin:?}");
 }
 
 #[test]
@@ -37,6 +66,17 @@ fn the_sidecar_commands_are_declared_app_permissions() {
         app["allow-sidecar-status"]["commands"]["allow"],
         serde_json::json!(["sidecar_status"])
     );
+    for command in [
+        "pick_project_location",
+        "pick_projects_folder",
+        "pick_claude_cli",
+    ] {
+        let permission = format!("allow-{}", command.replace('_', "-"));
+        assert_eq!(
+            app[permission.as_str()]["commands"]["allow"],
+            serde_json::json!([command])
+        );
+    }
 }
 
 #[test]
