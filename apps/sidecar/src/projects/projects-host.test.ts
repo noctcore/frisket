@@ -4,13 +4,16 @@ import {
   readdir,
   readFile,
   realpath,
+  stat,
   rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { realpath as realpathCallback } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
+import { promisify } from 'node:util';
 
 import { ProjectEntrySchema, ProjectManifestSchema } from '@frisket/contracts';
 import { findTemplate, writeTemplate } from '@frisket/templates';
@@ -25,7 +28,6 @@ import {
   type ProjectsHost,
   type ProjectsHostDeps,
   type ProjectsSettings,
-  realpathKeepingDrives,
 } from './projects-host.ts';
 import { createRecentsStore, RECENTS_FILE } from './recents.ts';
 import type { TemplateWriter } from './templates.ts';
@@ -707,6 +709,15 @@ describe('projects the index does not know', () => {
     expect(error.code).toBe('unsafe-location');
   });
 
+  it('refuses a picked folder under a project a newer Frisket wrote', async () => {
+    const newer = join(base, 'newer');
+    await mkdir(newer);
+    await writeFile(join(newer, 'project.json'), '{ "version": 99 }');
+    const error = await failure(pickedIn(host(), join(newer, 'app')));
+    expect(error.code).toBe('unsafe-location');
+    expect(await readdir(newer)).toEqual(['project.json']);
+  });
+
   it('refuses a projects folder inside a removed project', async () => {
     const projects = host();
     const { project } = await projects.create({
@@ -734,7 +745,7 @@ describe('real paths that lead to a network share', () => {
     const mapped = join(base, 'mapped');
     await mkdir(mapped);
     const nativeLike = (path: string) =>
-      path.startsWith(mapped) ? Promise.resolve(share) : realpathKeepingDrives(path);
+      path.startsWith(mapped) ? Promise.resolve(share) : realpath(path);
     const error = await failure(
       host({ realpath: nativeLike }).create({
         name: 'A',
@@ -770,14 +781,6 @@ describe('real paths that lead to a network share', () => {
     ]);
     expect(read).not.toContain(share);
   });
-
-  it('resolves with the JavaScript realpath, which keeps a drive letter', async () => {
-    const { realpath: nativeRealpath } = await import('node:fs/promises');
-    expect(realpathKeepingDrives).not.toBe(nativeRealpath);
-    const link = join(base, 'link');
-    await linkDir(projectsFolder, link);
-    expect(await realpathKeepingDrives(link)).toBe(projectsFolder);
-  });
 });
 
 describe('the real landing template', () => {
@@ -812,7 +815,9 @@ describe('the real landing template', () => {
   });
 
   it('sends a writer failure as template-failed with its code and no path', async () => {
+    const logs: string[] = [];
     const projects = host({
+      log: (line) => logs.push(line),
       templates: {
         find: findTemplate,
         write: () =>
@@ -820,12 +825,86 @@ describe('the real landing template', () => {
             ok: false,
             code: 'folder-changed',
             message: `${base} changed while the template was being written`,
+            leftFiles: ['index.html', 'src/App.tsx'],
           }),
       },
     });
     const error = await failure(projects.create({ name: 'A', templateId: 'landing' }));
     expect(error.code).toBe('template-failed');
     expect(error.message).toContain('folder-changed');
+    expect(logs.some((line) => line.includes('folder-changed), 2 files left'))).toBe(true);
     expect(await readdir(projectsFolder)).toEqual([]);
+  });
+});
+
+describe('aliases a realpath can miss', () => {
+  /** A realpath that leaves links alone: the guards must not depend on the spelling it returns. */
+  const keepsLinks = async (path: string): Promise<string> => {
+    await stat(path);
+    return path;
+  };
+  const pickedAt = (projects: ProjectsHost, path: string) =>
+    projects.create({ name: 'A', templateId: 'landing', location: { kind: 'picked', path } });
+
+  it('refuses the home folder through a link as the projects folder', async () => {
+    const link = join(base, 'home-link');
+    await linkDir(home, link);
+    const error = await failure(host({ realpath: keepsLinks }).checkProjectsFolder(link));
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('refuses a picked location that is the empty projects folder through a link', async () => {
+    const link = join(base, 'projects-link');
+    await linkDir(projectsFolder, link);
+    const error = await failure(pickedAt(host({ realpath: keepsLinks }), link));
+    expect(error.code).toBe('unsafe-location');
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+
+  it('refuses a folder nested in the projects folder through a link', async () => {
+    const link = join(base, 'projects-link');
+    await linkDir(projectsFolder, link);
+    const error = await failure(
+      pickedAt(host({ realpath: keepsLinks }), join(link, 'group', 'evil')),
+    );
+    expect(error.code).toBe('unsafe-location');
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+
+  it('refuses a parent of the projects folder through a link', async () => {
+    const link = join(base, 'base-link');
+    await linkDir(base, link);
+    const error = await failure(pickedAt(host({ realpath: keepsLinks }), link));
+    expect(error.code).toBe('unsafe-location');
+  });
+
+  it('still allows a direct new child of the projects folder through a link', async () => {
+    const link = join(base, 'projects-link');
+    await linkDir(projectsFolder, link);
+    const { project } = await pickedAt(host({ realpath: keepsLinks }), join(link, 'brand'));
+    expect(project.rootPath).toBe(join(link, 'brand'));
+  });
+
+  describe.runIf(process.platform === 'darwin')('Unicode spellings on macOS', () => {
+    // Node's JavaScript realpath keeps the spelling it was given; APFS finds the folder anyway.
+    const jsRealpath = promisify(realpathCallback);
+    const nfd = (path: string): string => path.normalize('NFD');
+
+    it('refuses the home folder spelled in NFD as the projects folder', async () => {
+      const cafeHome = join(base, 'Café home');
+      await mkdir(cafeHome);
+      const projects = host({ realpath: jsRealpath, home: cafeHome });
+      const error = await failure(projects.checkProjectsFolder(nfd(cafeHome)));
+      expect(error.code).toBe('unsafe-location');
+    });
+
+    it('refuses a picked location that is the projects folder spelled in NFD', async () => {
+      const cafeProjects = join(base, 'Café projects');
+      await mkdir(cafeProjects);
+      settings = { ...settings, projectsFolder: cafeProjects };
+      const error = await failure(pickedAt(host({ realpath: jsRealpath }), nfd(cafeProjects)));
+      expect(error.code).toBe('unsafe-location');
+      expect(await readdir(cafeProjects)).toEqual([]);
+    });
   });
 });
