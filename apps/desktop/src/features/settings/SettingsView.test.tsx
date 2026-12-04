@@ -211,6 +211,37 @@ describe('the agent section', () => {
     expect(updates()).toEqual([]);
   });
 
+  it('after a passing Test the path says it is not saved and Save saves it', async () => {
+    const { user, updates } = await setup();
+    const field = screen.getByRole('textbox', { name: 'Claude CLI path' });
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    await user.type(field, '/opt/claude/claude');
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    await screen.findByText(/Works: claude/);
+    const hint = document.getElementById(
+      (field.getAttribute('aria-describedby') ?? '').split(' ')[0] ?? '',
+    );
+    expect(hint?.textContent).toBe(
+      'Not saved yet. Press Save or Enter to use it; Test does not save.',
+    );
+    await user.tab();
+    expect(updates()).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(updates()).toEqual([{ claudePath: '/opt/claude/claude' }]);
+    });
+  });
+
+  it('drops the Test result once the typed path changes', async () => {
+    const { user } = await setup();
+    const field = screen.getByRole('textbox', { name: 'Claude CLI path' });
+    await user.type(field, '/opt/claude/claude');
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    await screen.findByText(/Works: claude/);
+    await user.type(field, '2');
+    expect(screen.queryByText(/Works: claude/)).toBeNull();
+  });
+
   it('keeps Test enabled and focused while the test runs, and says it is testing', async () => {
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {

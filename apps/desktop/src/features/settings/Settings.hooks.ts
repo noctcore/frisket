@@ -41,11 +41,16 @@ export function useAutosave(update: (patch: SettingsPatch) => Promise<Settings>)
   return { saveState, save };
 }
 
+/** A path test; every state but idle names the path it is about, so a result never outlives it. */
 export type PathTest =
   | { readonly status: 'idle' }
-  | { readonly status: 'testing' }
-  | { readonly status: 'done'; readonly detection: ProviderDetection | undefined }
-  | { readonly status: 'failed'; readonly message: string };
+  | { readonly status: 'testing'; readonly path: string }
+  | {
+      readonly status: 'done';
+      readonly path: string;
+      readonly detection: ProviderDetection | undefined;
+    }
+  | { readonly status: 'failed'; readonly path: string; readonly message: string };
 
 /**
  * Tries a Claude CLI path without saving it: `providers.detect` with `candidatePath`, which the
@@ -58,17 +63,18 @@ export function usePathTest(
   const [pathTest, setPathTest] = useState<PathTest>({ status: 'idle' });
   const test = useCallback(
     (path: string) => {
-      setPathTest({ status: 'testing' });
+      setPathTest({ status: 'testing', path });
       client
         .request('providers.detect', { providerId, candidatePath: path })
         .then(({ providers }) => {
           setPathTest({
             status: 'done',
+            path,
             detection: providers.find((detection) => detection.providerId === providerId),
           });
         })
         .catch((error: unknown) => {
-          setPathTest({ status: 'failed', message: messageOf(error) });
+          setPathTest({ status: 'failed', path, message: messageOf(error) });
         });
     },
     [client, providerId],
