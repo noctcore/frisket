@@ -88,6 +88,11 @@ export interface SessionsState {
   readonly sessions: Readonly<Record<string, SessionView>>;
   /** Session ids, oldest first. */
   readonly order: readonly string[];
+  /**
+   * The newest session of each place's conversation, keyed by the place (the agent panel uses
+   * the project folder), so a conversation survives leaving its screen and is found on return.
+   */
+  readonly conversations: Readonly<Record<string, string>>;
 }
 
 export type SessionAction =
@@ -109,9 +114,16 @@ export type SessionAction =
   | { readonly type: 'session-closed'; readonly sessionId: string }
   /** A session that opened on a sidecar process that has since restarted. */
   | { readonly type: 'session-lost'; readonly sessionId: string }
-  | { readonly type: 'sidecar-status'; readonly status: SidecarStatus };
+  | { readonly type: 'sidecar-status'; readonly status: SidecarStatus }
+  /** Point a place's conversation at a session, or forget it with null. */
+  | { readonly type: 'conversation-set'; readonly key: string; readonly sessionId: string | null };
 
-export const INITIAL_SESSIONS_STATE: SessionsState = { sidecar: null, sessions: {}, order: [] };
+export const INITIAL_SESSIONS_STATE: SessionsState = {
+  sidecar: null,
+  sessions: {},
+  order: [],
+  conversations: {},
+};
 
 /** True when a closed session can be started again with the same settings. */
 export function canResume(session: SessionView): boolean {
@@ -347,5 +359,18 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       const next = { ...state, sidecar: action.status };
       return action.status.state === 'ready' ? next : loseLiveSessions(next);
     }
+    case 'conversation-set':
+      return setConversation(state, action.key, action.sessionId);
   }
+}
+
+function setConversation(
+  state: SessionsState,
+  key: string,
+  sessionId: string | null,
+): SessionsState {
+  if ((state.conversations[key] ?? null) === sessionId) return state;
+  const others = Object.entries(state.conversations).filter(([place]) => place !== key);
+  const kept = sessionId === null ? others : [...others, [key, sessionId] as const];
+  return { ...state, conversations: Object.fromEntries(kept) };
 }

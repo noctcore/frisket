@@ -83,6 +83,11 @@ export class SessionStore {
     }
   }
 
+  /** Remember `sessionId` as the newest session of the conversation at `key`; null forgets it. */
+  setConversation(key: string, sessionId: string | null): void {
+    this.dispatch({ type: 'conversation-set', key, sessionId });
+  }
+
   /**
    * Start a session lost in a sidecar restart again, with the same provider, folder and model.
    * The agent starts fresh: the contract has no way to hand it the old conversation yet.
