@@ -1,0 +1,264 @@
+// @vitest-environment happy-dom
+import { DEFAULT_SETTINGS, type MethodName, type SessionEvent } from '@frisket/contracts';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+
+import { RECORDED_SESSION, RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
+import { SidecarClient } from '../../lib/sidecar-client.ts';
+import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
+import { AgentPanel } from './AgentPanel.tsx';
+import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
+
+const CWD = '/Users/ada/ledgerly';
+
+const MODELS = [
+  { id: 'sonnet', displayName: 'Sonnet', isDefault: true },
+  { id: 'opus', displayName: 'Opus', isDefault: false },
+];
+
+/**
+ * A sidecar for the panel: it answers the requests the panel makes and lets the test push the
+ * session events the fake provider recorded (lib/fixtures/session-recordings.json).
+ */
+function setup(cwd: string | null = CWD, folderProblem: string | null = null) {
+  const calls: [MethodName, unknown][] = [];
+  let listener: (signal: SidecarSignal) => void = () => undefined;
+  let sessions = 0;
+  let turns = 0;
+  const answers: Partial<Record<MethodName, () => unknown>> = {
+    'providers.models': () => ({ models: MODELS }),
+    'settings.get': () => ({ settings: DEFAULT_SETTINGS, recovery: null }),
+    'session.start': () => {
+      sessions += 1;
+      return { sessionId: sessions === 1 ? RECORDED_SESSION : `session-${String(sessions)}` };
+    },
+    'session.send': () => {
+      turns += 1;
+      return { turnId: turns };
+    },
+    'session.interrupt': () => ({}),
+    'session.close': () => ({}),
+  };
+  const transport: SidecarTransport = {
+    name: 'test',
+    request: (method, params) => {
+      calls.push([method, params]);
+      const answer = answers[method];
+      return answer === undefined
+        ? Promise.reject(new Error(`unexpected ${method}`))
+        : Promise.resolve(answer());
+    },
+    subscribe: (next) => {
+      listener = next;
+      return () => undefined;
+    },
+  };
+  const user = userEvent.setup();
+  render(
+    <AgentPanel client={new SidecarClient(transport)} cwd={cwd} folderProblem={folderProblem} />,
+  );
+  const push = (events: readonly SessionEvent[]) => {
+    act(() => {
+      for (const event of events) {
+        listener({ channel: 'event', payload: { type: 'session.event', event } });
+      }
+    });
+  };
+  const status = (payload: unknown) => {
+    act(() => {
+      listener({ channel: 'status', payload });
+    });
+  };
+  const sent = (method: MethodName) => calls.filter(([name]) => name === method);
+  const field = () =>
+    screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' });
+  const conversation = () => screen.getByRole('region', { name: 'Conversation' });
+  const ask = async (text: string) => {
+    await user.type(field(), text);
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.send').length).toBeGreaterThan(0);
+    });
+  };
+  return { user, push, status, sent, field, conversation, ask };
+}
+
+const turn = (list: readonly SessionEvent[], turnId: number) =>
+  list.filter((event) => event.turnId === turnId);
+
+const announcer = () => screen.getByTestId('agent-announcer');
+
+describe('AgentPanel', () => {
+  it('sends a prompt, starting the session in the project folder with the default model', async () => {
+    const { ask, sent, field } = setup();
+    await ask('Make the header calmer');
+    expect(sent('session.start')).toEqual([
+      [
+        'session.start',
+        { providerId: 'claude', cwd: CWD, systemPrompt: AGENT_SYSTEM_PROMPT, model: 'sonnet' },
+      ],
+    ]);
+    expect(sent('session.send')).toEqual([
+      ['session.send', { sessionId: RECORDED_SESSION, text: 'Make the header calmer' }],
+    ]);
+    expect(field().value).toBe('');
+  });
+
+  it('streams the reply, steps and changes, offering Stop until the turn ends', async () => {
+    const { ask, push, conversation, user, field, sent } = setup();
+    await ask('Make the header calmer');
+    const events = turn(RECORDINGS.completed, 1);
+    push(events.slice(0, 3));
+    expect(within(conversation()).getByText('Make the')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    expect(announcer().textContent).toContain('The agent is working.');
+
+    // Typing the next request is fine; Enter does not send it while the turn runs.
+    await user.type(field(), 'Next one{Enter}');
+    expect(sent('session.send')).toHaveLength(1);
+
+    push(events.slice(3, 6));
+    expect(screen.getByRole('button', { name: /Working: Write a\.txt/ })).toBeTruthy();
+    push(events.slice(6));
+    const steps = screen.getByRole('button', { name: 'Steps 1' });
+    expect(steps.getAttribute('aria-expanded')).toBe('false');
+    await user.click(steps);
+    expect(steps.getAttribute('aria-expanded')).toBe('true');
+    const list = document.getElementById(steps.getAttribute('aria-controls') ?? '');
+    expect(list?.hidden).toBe(false);
+    expect(list?.textContent).toContain('Write a.txt');
+    expect(screen.getByRole('button', { name: /Changes\s*1/ })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
+    expect(announcer().textContent).toContain('The agent replied: Make the header calmer');
+  });
+
+  it('adds a line with Shift+Enter instead of sending', async () => {
+    const { user, field, sent } = setup();
+    await user.type(field(), 'One{Shift>}{Enter}{/Shift}Two');
+    expect(field().value).toBe('One\nTwo');
+    expect(sent('session.send')).toHaveLength(0);
+  });
+
+  it('stops a running turn and lets the next prompt go', async () => {
+    const { ask, push, user, sent, field } = setup();
+    await ask('Redesign every screen');
+    push(RECORDINGS.interrupted.slice(0, 2));
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(sent('session.interrupt')).toEqual([
+      ['session.interrupt', { sessionId: RECORDED_SESSION }],
+    ]);
+    push(RECORDINGS.interrupted.slice(2));
+    expect(screen.getByText('Stopped')).toBeTruthy();
+    expect(announcer().textContent).toContain('Stopped.');
+    await user.type(field(), 'Just the header');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
+  });
+
+  it('shows a failed turn with its cause and tries the same prompt again', async () => {
+    const { ask, push, user, sent } = setup();
+    await ask('Read the tokens');
+    push(RECORDINGS.errored);
+    expect(screen.getByText('Failed')).toBeTruthy();
+    expect(screen.getByText('the claude CLI exited with code 1')).toBeTruthy();
+    expect(announcer().textContent).toContain(
+      'The agent hit a problem: the claude CLI exited with code 1',
+    );
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(2);
+    });
+    expect(sent('session.send')[1]).toEqual([
+      'session.send',
+      { sessionId: RECORDED_SESSION, text: 'Read the tokens' },
+    ]);
+  });
+
+  it('offers the next prompts from the reply and puts a chosen one in the composer', async () => {
+    const { ask, push, user, field, conversation } = setup();
+    await ask('Tighten the hero');
+    const base = { sessionId: RECORDED_SESSION, turnId: 1 };
+    push([
+      { ...base, type: 'started', providerId: 'claude' },
+      { ...base, type: 'text', text: 'Set a 600 px measure on the heading.\n\n```frisket-' },
+      {
+        ...base,
+        type: 'text',
+        text: 'next\nRun the gate on Home\n- Check the tablet menu next\n```',
+      },
+      { ...base, type: 'done', reason: 'completed', durationMs: 10 },
+    ]);
+    expect(within(conversation()).queryByText(/frisket-next/)).toBeNull();
+    const next = screen.getByRole('navigation', { name: 'Next prompts' });
+    const prompts = within(next).getAllByRole('button');
+    expect(prompts.map((button) => button.textContent)).toEqual([
+      'Run the gate on Home',
+      'Check the tablet menu next',
+    ]);
+    const chosen = prompts[1];
+    if (chosen === undefined) throw new Error('no second prompt');
+    await user.click(chosen);
+    expect(field().value).toBe('Check the tablet menu next');
+    expect(document.activeElement).toBe(field());
+    expect(announcer().textContent).toContain(
+      'The agent replied: Set a 600 px measure on the heading.',
+    );
+  });
+
+  it('announces only the newest turn, never the earlier messages', async () => {
+    const { ask, push } = setup();
+    await ask('Make the header calmer');
+    push(turn(RECORDINGS.completed, 1));
+    await ask('Now tighten the spacing');
+    push(turn(RECORDINGS.completed, 2));
+    expect(announcer().textContent.trim()).toBe('The agent replied: Now tighten the spacing');
+  });
+
+  it('cannot send until the project folder is known', async () => {
+    const { user, field } = setup(null);
+    expect(screen.getByText('Opening the project folder.')).toBeTruthy();
+    await user.type(field(), 'Hello');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
+  });
+
+  it('says why the project folder could not be opened', () => {
+    setup(null, 'The project folder is gone.');
+    expect(
+      screen.getByText('The project folder could not be opened: The project folder is gone.'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Ways to start' })).toBeNull();
+  });
+
+  it('ends the conversation on a sidecar restart and starts it again, keeping the history', async () => {
+    const { ask, push, status, user, sent, conversation } = setup();
+    await ask('Make the header calmer');
+    push(turn(RECORDINGS.completed, 1).slice(0, 3));
+    status({ state: 'restarting', attempt: 1 });
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.getByText('Cut off when the agent restarted')).toBeTruthy();
+    expect(announcer().textContent).toContain('The agent restarted, so this conversation ended.');
+    await user.click(screen.getByRole('button', { name: 'Start again' }));
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(2);
+    });
+    expect(sent('session.start')[1]?.[1]).toEqual(sent('session.start')[0]?.[1]);
+    expect(
+      within(conversation()).getByText('Started again, without the earlier messages'),
+    ).toBeTruthy();
+    expect(within(conversation()).getByText('Make the')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull();
+  });
+
+  it('locks the model once a conversation starts and frees it on a new chat', async () => {
+    const { ask, user } = setup();
+    const model = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    await user.selectOptions(model, 'opus');
+    expect(model.value).toBe('opus');
+    await ask('Hello');
+    expect(model.disabled).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(model.disabled).toBe(false);
+    expect(screen.getByText('Ask for a change to this site.')).toBeTruthy();
+  });
+});
