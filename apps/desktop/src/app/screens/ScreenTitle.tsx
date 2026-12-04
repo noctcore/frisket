@@ -10,7 +10,9 @@ export interface ScreenTitleProps {
 export function ScreenTitle({ title, children }: ScreenTitleProps) {
   return (
     <header className="flex flex-col gap-1">
-      <h1 className="text-lg font-semibold leading-tight text-ink">{title}</h1>
+      <h1 tabIndex={-1} className="text-lg font-semibold leading-tight text-ink outline-none">
+        {title}
+      </h1>
       {children === undefined ? null : <p className="max-w-prose text-sm text-ink-2">{children}</p>}
     </header>
   );
