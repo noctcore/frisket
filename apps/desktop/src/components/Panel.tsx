@@ -10,6 +10,8 @@ export interface PanelProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   readonly as?: 'section' | 'aside' | 'div';
   /** Leave out the body padding, for content that runs to the edges (lists, tables). */
   readonly flush?: boolean;
+  /** Classes for the body wrapper, for a body that must fill the island (a scrolling list). */
+  readonly bodyClassName?: string;
 }
 
 /** A floating island: the chrome that sits above the dot table. */
@@ -18,6 +20,7 @@ export function Panel({
   actions,
   as: Tag = 'section',
   flush = false,
+  bodyClassName,
   className,
   children,
   ...rest
@@ -41,7 +44,7 @@ export function Panel({
       {...rest}
     >
       {header}
-      <div className={flush ? undefined : 'p-4'}>{children}</div>
+      <div className={cx(!flush && 'p-4', bodyClassName) || undefined}>{children}</div>
     </Tag>
   );
 }
