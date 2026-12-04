@@ -56,7 +56,17 @@ pub async fn sidecar_request(
     method: MethodName,
     params: Value,
 ) -> Result<Value, CommandError> {
-    relay(&supervisor, method, params, REQUEST_TIMEOUT).await
+    webview_request(&supervisor, method, params).await
+}
+
+/// Everything a request from the webview goes through: `sidecar_request` is this one call, so the
+/// shell-only check cannot be skipped by a change to the command.
+async fn webview_request(
+    supervisor: &Supervisor,
+    method: MethodName,
+    params: Value,
+) -> Result<Value, CommandError> {
+    relay(supervisor, method, params, REQUEST_TIMEOUT).await
 }
 
 async fn relay(
@@ -170,6 +180,26 @@ mod tests {
         .await
         .expect_err("grants.issue must be refused");
         assert_eq!(error.code, "shell-only");
+    }
+
+    /// The command's own path, with its real timeout: the refusal answers at once, before the
+    /// supervisor (which would wait the full request timeout for a sidecar that never starts).
+    #[tokio::test]
+    async fn a_webview_request_for_grants_issue_is_refused_at_once() {
+        let supervisor = idle_supervisor();
+        let params = json!({ "kind": "claude-cli", "path": "/bin/sh" });
+        let refused = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            super::webview_request(
+                &supervisor,
+                crate::contracts::MethodName::GrantsIssue,
+                params,
+            ),
+        )
+        .await
+        .expect("the refusal does not wait for the sidecar")
+        .expect_err("grants.issue must be refused");
+        assert_eq!(refused.code, "shell-only");
     }
 
     #[tokio::test]
