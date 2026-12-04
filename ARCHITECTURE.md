@@ -311,10 +311,20 @@ and the path to show. `projects.create` takes `{ kind: 'picked', grantId }`, `se
 `projectsFolder: { grantId }` and `claudePath: { grantId }` (or `null` to clear; a raw path is
 invalid params), and `providers.detect` takes `candidateGrantId`. The grant store
 (`apps/sidecar/src/grants/grant-store.ts`) keeps grants in memory only: a random UUID, bound to one
-kind (`project-location`, `projects-folder`, `claude-cli`), valid for five minutes, used up by the
-method that saves or creates with it (also when that call then fails), and burned when offered for
-another kind. `providers.detect` only looks at its grant, so the settings screen can test a pick
-and then save it. A refused grant is the `grant-invalid` wire code. `sidecar_request` refuses the
+kind (`project-location`, `projects-folder`, `claude-cli`), valid for five minutes, and burned
+when offered for another kind. A grant takes effect at most once:
+
+- `projects.create` uses its grant up when the create starts, so a create that then fails (the
+  folder is not empty, git is missing) has used it and the person picks again.
+- `settings.update` first checks every grant in the patch without using any, so a bad grant or a
+  refused projects folder leaves them all usable; it uses them up just before it saves, so two
+  concurrent saves can never both apply one grant. A save that fails after that point (the
+  settings file is blocked) has used them too.
+- `providers.detect` only looks at its grant and never uses it up: within the five minutes it can
+  run the picked file any number of times (detection runs it with fixed arguments), which is how
+  the settings screen tests a pick before saving it.
+
+A refused grant is the `grant-invalid` wire code. `sidecar_request` refuses the
 shell-only methods (`shell-only`, before the sidecar is asked), the dev bridge refuses them too,
 and the webview gets no `dialog:` or `fs:` permission, so it can open dialogs only through the pick
 commands. The checks above still run on the granted path.
