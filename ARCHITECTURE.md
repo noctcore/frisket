@@ -258,8 +258,8 @@ file over the read cap, so the index never grows into one the next load would th
 would rebuild it and lose the forgotten ids).
 
 **Where a project may be created.** The webview never sends a path for the default location: the
-folder is always a new direct child of the projects folder. A `picked` location carries an
-absolute path, and the sidecar resolves `..` and links (the real path of the nearest existing
+folder is always a new direct child of the projects folder. A `picked` location carries a grant
+id (see "Grants" below), never a path; the sidecar looks up the path the person picked, resolves `..` and links (the real path of the nearest existing
 part) before checking it. It refuses a filesystem root (`/`, `C:\`), the home folder, the projects
 folder or a folder that contains it, anything inside the projects folder other than a direct
 child, and anything at or inside a project, so a project is never nested in another project's
@@ -303,21 +303,31 @@ macOS or Linux (under `/Volumes` or `/mnt`) looks like any local folder to the s
 detected. The root of a mounted volume (such as `/Volumes/Backup`) is accepted as the projects folder in
 v0.1; only the filesystem root itself is refused.
 
-Residual risk, stated plainly: the sidecar cannot tell a folder the person picked in a dialog from
-a path the webview made up, because the webview sends both, and it cannot tell a projects folder
-the person chose from one script set. Script running in a compromised webview could therefore:
+**Grants.** The webview never names a folder or a program for the sidecar to use. It calls a
+shell command (`pick_project_location`, `pick_projects_folder` or `pick_claude_cli`,
+`apps/desktop/src-tauri/src/grants.rs`) that opens the native dialog; on a pick the shell sends the
+path to the sidecar's shell-only `grants.issue { kind, path }` and hands the webview the grant id
+and the path to show. `projects.create` takes `{ kind: 'picked', grantId }`, `settings.update` takes
+`projectsFolder: { grantId }` and `claudePath: { grantId }` (or `null` to clear; a raw path is
+invalid params), and `providers.detect` takes `candidateGrantId`. The grant store
+(`apps/sidecar/src/grants/grant-store.ts`) keeps grants in memory only: a random UUID, bound to one
+kind (`project-location`, `projects-folder`, `claude-cli`), valid for five minutes, used up by the
+method that saves or creates with it (also when that call then fails), and burned when offered for
+another kind. `providers.detect` only looks at its grant, so the settings screen can test a pick
+and then save it. A refused grant is the `grant-invalid` wire code. `sidecar_request` refuses the
+shell-only methods (`shell-only`, before the sidecar is asked), the dev bridge refuses them too,
+and the webview gets no `dialog:` or `fs:` permission, so it can open dialogs only through the pick
+commands. The checks above still run on the granted path.
 
-- create a new project (an empty or missing folder filled with the template, `.frisket/` and a git
-  repository) at any writable local path that passes the checks above, such as a new folder inside
-  Documents;
-- change the projects folder with `settings.update` to any local folder that is not a root, home,
-  or inside a project, so later default creates land there.
-
-It cannot write into a non-empty folder, take over home, a root or the projects folder, create a
-project inside another project (known or found by the walk up), or reach a network path. The fix is a shell-side folder grant: a
-Rust command opens the native dialog and hands the chosen path to the sidecar over a shell-only
-method that the shell never relays from the webview, used for picked locations and for the
-projects folder. That is tracked as a follow-up and is needed by onboarding anyway.
+Residual risk, stated plainly: a grant proves that a person picked the path in a native dialog the
+shell opened, not that they meant it for this use. Script running in a compromised webview can
+call the pick commands, which open a visible native dialog; if the person picks something there,
+the script gets the grant and can use it once, within five minutes, for the kind it was opened for
+(a project in the picked folder, the picked projects folder, or the picked executable as the
+Claude CLI). It cannot name a path without that pick, reuse a grant, turn a folder grant into an
+executable, or mint a grant over the relay. The webview also learns the picked path, to show it.
+Grants are held only by the running sidecar, so a sidecar restart drops them and the person picks
+again.
 
 ## Settings
 
@@ -535,18 +545,21 @@ override (`claudePath`) is checked before use by `checkExecutable` in `@frisket/
 (absolute, exists, a regular file after symlinks, executable on POSIX, PATHEXT resolution on
 Windows). A path that fails keeps the last working executable running and comes back as the
 detection's typed `pathOverrideIssue`; `FRISKET_CLAUDE_PATH` still wins over the setting (issue
-`env-override`). `providers.detect` with `candidatePath` tests a path without saving or
-remembering it, which is what the Test button uses. The CLI status beside the settings is the
+`env-override`). The path is chosen only in the shell's file dialog (`pick_claude_cli`), never
+typed: the settings screen's Choose button opens it, tests the pick at once with
+`providers.detect { candidateGrantId }` (which does not use the grant up) and Save stores it with
+`settings.update { claudePath: { grantId } }`. The CLI status beside the settings is the
 first boot card with Re-check, on the same detection hook. On Windows the check also refuses
 network locations before touching them (UNC and device paths, and a mapped network drive once
 resolved: issue `network-path`), a `%` in the path, and a file without a `.exe`, `.cmd`, `.bat` or
 `.com` extension (issue `not-executable`).
 
-Residual risk: script running in the webview can choose which local executable the sidecar runs,
-through `settings.update { claudePath }` or `providers.detect { candidatePath }`; detection runs it
-with fixed arguments and sessions with the SDK's arguments. Network paths are refused, and the
-check and the spawn are not atomic. The follow-up is a file picker grant from the shell, so only a
-path the person picked can be used (issue #100).
+Residual risk: the webview can no longer name an executable; it needs a `claude-cli` grant, which
+only follows a pick in the native file dialog (see Projects, "Grants"). Script in a compromised
+webview can still open that dialog and use what the person picks there. Detection runs the picked
+file with fixed arguments and sessions with the SDK's arguments. Network paths are refused, and the
+check and the spawn are not atomic. `FRISKET_CLAUDE_PATH` in the environment Frisket starts with
+still wins over the setting.
 
 ## The gate
 
