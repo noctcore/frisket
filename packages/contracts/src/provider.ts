@@ -15,7 +15,10 @@ export type AuthState = z.infer<typeof AuthStateSchema>;
  * - `not-absolute`: a relative path, which would resolve against the sidecar's directory.
  * - `not-found`: nothing at that path (on Windows, also none of the PATHEXT extensions).
  * - `not-a-file`: a directory or another non-file, after following symlinks.
- * - `not-executable`: a file without execute permission (macOS and Linux).
+ * - `not-executable`: a file without execute permission (macOS and Linux), or on Windows a file
+ *   Frisket will not run: no `.exe`, `.cmd`, `.bat` or `.com` extension, or a `%` in the path.
+ * - `network-path`: a network location (a UNC or device path, or a mapped network drive), refused
+ *   before use because reaching it makes Windows offer the person's credentials to that server.
  * - `env-override`: the provider's path environment variable is set and wins over the override.
  */
 export const PathOverrideIssueSchema = z.enum([
@@ -23,6 +26,7 @@ export const PathOverrideIssueSchema = z.enum([
   'not-found',
   'not-a-file',
   'not-executable',
+  'network-path',
   'env-override',
 ]);
 export type PathOverrideIssue = z.infer<typeof PathOverrideIssueSchema>;

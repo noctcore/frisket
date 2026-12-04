@@ -55,6 +55,8 @@ pub enum PathOverrideIssue {
     NotAFile,
     #[serde(rename = "not-executable")]
     NotExecutable,
+    #[serde(rename = "network-path")]
+    NetworkPath,
     #[serde(rename = "env-override")]
     EnvOverride,
 }

@@ -30,6 +30,8 @@ export const PATH_ISSUE_COPY: Record<PathOverrideIssue, string> = {
   'not-found': 'Nothing is at that path.',
   'not-a-file': 'That path is a folder, not the claude program.',
   'not-executable': 'That file is not allowed to run. Make it executable or pick another file.',
+  'network-path':
+    'That path is on a network location. Frisket only runs claude from a disk on this computer.',
   'env-override':
     'FRISKET_CLAUDE_PATH is set where Frisket started, so it decides which claude runs and this path is ignored.',
 };
