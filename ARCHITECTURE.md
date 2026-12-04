@@ -230,6 +230,8 @@ interleave index writes.
   id is `invalid-input`. A failed write (`folder-changed`, `source-missing` and the rest) is a
   `template-failed` error whose message names only the writer's code; the writer's own message
   names paths, so it goes to the log only.
+  A writer can also say a template is not `ready` (its files are missing); create asks before it
+  claims a folder and fails with `templates-missing`, logging the folder it looked for.
 - **git** runs without a shell, in the new folder as its working directory (the path is never part
   of a command line), with an environment reduced to what git needs (no provider keys, no
   `GIT_DIR` or other `GIT_*` overrides), `GIT_TERMINAL_PROMPT=0` and a 15 second timeout. A test
@@ -389,6 +391,18 @@ When a folder changed, nothing is removed and the result lists the files left in
 These checks narrow the race to the moment between a check and the next file system call; they
 do not make a write atomic against a process that keeps changing the folder (a swap right after
 the last check is still followed by the next `open` or `unlink`).
+
+**Packaged apps.** A sidecar compiled with `bun build --compile` cannot read `templates/` next to
+the package source (the path resolves inside the compiled binary), so the release config
+(`tauri.release.conf.json`) ships every template file as a Tauri resource under
+`<resources>/templates/<id>/`, listed one by one so nothing else (no `node_modules`, no build
+output) goes in. The shell passes `<resources>/templates` to a bundled sidecar in
+`FRISKET_TEMPLATES_DIR`, also when that folder is missing, and the sidecar gives `writeTemplate`
+`<dir>/<id>` as its `sourceRoot` (`apps/sidecar/src/projects/template-source.ts`). A missing
+folder or a relative path is logged at startup and makes `projects.create` fail with
+`templates-missing` before any folder is made. Dev mode (`bun run`) gets no variable and reads the
+repository's `templates/`. A sidecar test fails when the resource list and the manifests' file
+lists drift apart.
 
 **A generated project needs pnpm.** The template ships a pnpm lockfile and the manifest says
 `packageManager: 'pnpm'`, so the dev server (#25) installs with it and first boot should check that
