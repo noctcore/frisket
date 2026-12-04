@@ -49,7 +49,7 @@
     "@noctcore/eslint-plugin-react": "1.2.1",
     "@noctcore/eslint-plugin-security": "1.2.1",
     "@noctcore/harness": "0.10.1",
-    "@types/node": "22.20.5",
+    "@types/node": "22.20.7",
     "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",
