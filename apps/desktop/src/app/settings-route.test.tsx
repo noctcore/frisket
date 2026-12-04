@@ -107,7 +107,7 @@ describe('the settings route', () => {
     expect(router.state.location.pathname).toBe('/first-boot');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Set its path in Settings' }));
-    expect(await screen.findByRole('textbox', { name: 'Claude CLI path' })).toBeDefined();
+    expect(await screen.findByRole('button', { name: 'Choose the CLI' })).toBeDefined();
     expect(router.state.location.pathname).toBe('/settings');
     expect(router.state.location.search).toEqual({ section: 'agent' });
   });
