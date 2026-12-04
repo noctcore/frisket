@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { GrantIdSchema, GrantsIssueParamsSchema, GrantsIssueResultSchema } from './grants.ts';
 import { AbsolutePathSchema } from './paths.ts';
 import {
   ModelDescriptorSchema,
@@ -33,13 +34,13 @@ export const ProvidersListParamsSchema = EmptySchema;
 export const ProvidersListResultSchema = z.object({ providers: z.array(ProviderSummarySchema) });
 
 /**
- * `candidatePath` tests an executable without saving it: the provider validates it the same way
- * as a saved override and detects with it, and nothing is remembered. It needs `providerId`.
- * Not shape-checked here, so a relative path comes back as a typed `pathOverrideIssue`.
+ * `candidateGrantId` tests an executable without saving it: a `claude-cli` grant from the shell's
+ * file dialog, which the provider validates the same way as a saved override and detects with.
+ * Testing does not use the grant up, so the same pick can then be saved. It needs `providerId`.
  */
 export const ProvidersDetectParamsSchema = z.object({
   providerId: ProviderIdSchema.optional(),
-  candidatePath: z.string().min(1).optional(),
+  candidateGrantId: GrantIdSchema.optional(),
 });
 export const ProvidersDetectResultSchema = z.object({
   providers: z.array(ProviderDetectionSchema),
@@ -106,6 +107,7 @@ export const METHODS = {
     params: SessionPermissionReplyParamsSchema,
     result: AckResultSchema,
   },
+  'grants.issue': { params: GrantsIssueParamsSchema, result: GrantsIssueResultSchema },
 } as const;
 
 export type MethodName = keyof typeof METHODS;
@@ -117,4 +119,14 @@ export const MethodNameSchema = z.enum(METHOD_NAMES);
 
 export function isMethodName(value: string): value is MethodName {
   return Object.hasOwn(METHODS, value);
+}
+
+/**
+ * Methods only the shell may send. The shell never relays them from the webview (Tauri's
+ * `sidecar_request` and the dev bridge refuse them), so a grant always comes from a native dialog.
+ */
+export const SHELL_ONLY_METHODS: readonly MethodName[] = ['grants.issue'];
+
+export function isShellOnlyMethod(method: string): boolean {
+  return (SHELL_ONLY_METHODS as readonly string[]).includes(method);
 }

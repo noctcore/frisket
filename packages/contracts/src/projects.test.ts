@@ -10,21 +10,15 @@ import {
 const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown) =>
   schema.safeParse(value).success;
 
+const GRANT = '9a7e4c2b-1d3f-4b5a-8c6e-0f2d4b6a8c1e';
+
 describe('projects.create params', () => {
   it.each([
     ['a default location', { name: 'Ledgerly', templateId: 'landing' }],
     ['an explicit default', { name: 'A', templateId: 'landing', location: { kind: 'default' } }],
     [
-      'a picked drive path',
-      { name: 'A', templateId: 'landing', location: { kind: 'picked', path: 'D:\\Work\\a' } },
-    ],
-    [
-      'a picked UNC path',
-      { name: 'A', templateId: 'landing', location: { kind: 'picked', path: '\\\\nas\\share\\a' } },
-    ],
-    [
-      'a picked POSIX path',
-      { name: 'A', templateId: 'landing', location: { kind: 'picked', path: '/srv/a' } },
+      'a picked folder grant',
+      { name: 'A', templateId: 'landing', location: { kind: 'picked', grantId: GRANT } },
     ],
   ])('accepts %s', (_label, params) => {
     expect(accepts(ProjectsCreateParamsSchema, params)).toBe(true);
@@ -36,8 +30,20 @@ describe('projects.create params', () => {
     ['a template id with a separator', { name: 'A', templateId: 'a/b' }],
     ['an uppercase template id', { name: 'A', templateId: 'Landing' }],
     [
-      'a relative picked path',
-      { name: 'A', templateId: 'landing', location: { kind: 'picked', path: 'here' } },
+      'a picked path instead of a grant',
+      { name: 'A', templateId: 'landing', location: { kind: 'picked', path: '/srv/a' } },
+    ],
+    [
+      'a picked path next to a grant',
+      {
+        name: 'A',
+        templateId: 'landing',
+        location: { kind: 'picked', grantId: GRANT, path: '/srv/a' },
+      },
+    ],
+    [
+      'a grant id that is not a uuid',
+      { name: 'A', templateId: 'landing', location: { kind: 'picked', grantId: 'g1' } },
     ],
     [
       'a path on a default location',

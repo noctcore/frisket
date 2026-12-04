@@ -40,6 +40,10 @@ export const WireErrorCodeSchema = z.enum([
   'provider-error',
   'settings-error',
   'project-error',
+  /** A grant id that is unknown, expired, already used, or of another kind: pick again. */
+  'grant-invalid',
+  /** A shell-only method sent through the webview relay; never reaches the sidecar. */
+  'shell-only',
   'internal-error',
 ]);
 export type WireErrorCode = z.infer<typeof WireErrorCodeSchema>;

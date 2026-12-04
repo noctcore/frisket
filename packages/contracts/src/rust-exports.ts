@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 
+import { GrantKindSchema, GrantsIssueParamsSchema, GrantsIssueResultSchema } from './grants.ts';
 import {
   MethodNameSchema,
   PermissionDecisionSchema,
@@ -69,6 +70,9 @@ export const RUST_EXPORTS: readonly (readonly [string, z.ZodType])[] = [
   ['SessionRefParams', SessionRefParamsSchema],
   ['PermissionDecision', PermissionDecisionSchema],
   ['SessionPermissionReplyParams', SessionPermissionReplyParamsSchema],
+  ['GrantKind', GrantKindSchema],
+  ['GrantsIssueParams', GrantsIssueParamsSchema],
+  ['GrantsIssueResult', GrantsIssueResultSchema],
   ['WireErrorCode', WireErrorCodeSchema],
   ['WireError', WireErrorSchema],
   ['RequestEnvelope', RequestEnvelopeSchema],

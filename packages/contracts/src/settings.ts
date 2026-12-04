@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { GrantRefSchema } from './grants.ts';
 import { AbsolutePathSchema } from './paths.ts';
 import { ProviderIdSchema } from './provider.ts';
 
@@ -64,11 +65,26 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 /**
+ * A partial update of the stored values: what the sidecar's store applies once grants are
+ * resolved to paths. Never on the wire.
+ */
+export const SettingsValuesPatchSchema = SettingsSchema.omit({ version: true }).partial().strict();
+export type SettingsValuesPatch = z.infer<typeof SettingsValuesPatchSchema>;
+
+/**
  * A partial update: only the fields present change, and `null` clears a nullable field. Unknown
  * fields are refused, so a typo fails loudly instead of being dropped. The version is the
- * sidecar's to set.
+ * sidecar's to set. `projectsFolder` and `claudePath` are set only through a grant from the
+ * shell's native dialog (`projects-folder` and `claude-cli`), never as a path the webview names.
  */
-export const SettingsPatchSchema = SettingsSchema.omit({ version: true }).partial().strict();
+export const SettingsPatchSchema = SettingsSchema.omit({
+  version: true,
+  projectsFolder: true,
+  claudePath: true,
+})
+  .extend({ projectsFolder: GrantRefSchema.nullable(), claudePath: GrantRefSchema.nullable() })
+  .partial()
+  .strict();
 export type SettingsPatch = z.infer<typeof SettingsPatchSchema>;
 
 /** Why a settings method failed, carried as `settingsCode` on a `settings-error` wire error. */

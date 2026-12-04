@@ -2,6 +2,7 @@ export {
   AbsolutePathSchema,
   AckResultSchema,
   isMethodName,
+  isShellOnlyMethod,
   METHOD_NAMES,
   type MethodName,
   MethodNameSchema,
@@ -22,7 +23,18 @@ export {
   SessionSendResultSchema,
   SessionStartParamsSchema,
   SessionStartResultSchema,
+  SHELL_ONLY_METHODS,
 } from './methods.ts';
+export {
+  type GrantId,
+  GrantIdSchema,
+  type GrantKind,
+  GrantKindSchema,
+  type GrantRef,
+  GrantRefSchema,
+  GrantsIssueParamsSchema,
+  GrantsIssueResultSchema,
+} from './grants.ts';
 export {
   encodeLine,
   type ErrorEnvelope,
@@ -115,6 +127,8 @@ export {
   SettingsErrorCodeSchema,
   type SettingsPatch,
   SettingsPatchSchema,
+  type SettingsValuesPatch,
+  SettingsValuesPatchSchema,
   type SettingsRecovery,
   type SettingsRecoveryReason,
   SettingsRecoveryReasonSchema,
