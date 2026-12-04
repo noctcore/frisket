@@ -38,6 +38,9 @@ export const tauriTransport: SidecarTransport = {
     const pending = (Object.keys(CHANNELS) as SidecarSignal['channel'][]).map((channel) =>
       listen<unknown>(CHANNELS[channel], ({ payload }) => {
         listener({ channel, payload });
+      }).catch((error: unknown) => {
+        console.warn('Could not listen to the sidecar:', error);
+        return () => undefined;
       }),
     );
     return () => {
