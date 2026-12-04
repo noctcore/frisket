@@ -1,0 +1,253 @@
+import type { ModelDescriptor } from '@frisket/contracts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { canResume, type SessionView, type Turn } from '../../lib/session-state.ts';
+import type { SidecarClient } from '../../lib/sidecar-client.ts';
+import type { SidecarStatus } from '../../lib/sidecar-status.ts';
+import { useSessions } from '../../lib/use-sessions.ts';
+import { useSettings } from '../../lib/use-settings.ts';
+import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
+
+export const AGENT_PROVIDER = 'claude';
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** The turns of one session in a conversation; a resumed session starts a new segment. */
+export interface ChatSegment {
+  readonly sessionId: string;
+  readonly turns: readonly Turn[];
+  readonly resumed: boolean;
+}
+
+export interface AgentChat {
+  readonly sidecar: SidecarStatus | null;
+  readonly segments: readonly ChatSegment[];
+  readonly lastTurn: Turn | null;
+  /** A turn runs: the composer offers Stop instead of Send. */
+  readonly running: boolean;
+  /** A prompt is on its way (session starting or send pending). */
+  readonly sending: boolean;
+  /** The sidecar restarted under this conversation; it can start again. */
+  readonly lost: boolean;
+  readonly error: string | null;
+  readonly models: readonly ModelDescriptor[];
+  readonly model: string | null;
+  /** The model is fixed once a conversation starts; New chat frees it. */
+  readonly modelLocked: boolean;
+  setModel: (model: string) => void;
+  /** Resolves true when the prompt was accepted, false when it was refused. */
+  send: (text: string) => Promise<boolean>;
+  interrupt: () => void;
+  resume: () => void;
+  newChat: () => void;
+}
+
+/** The provider's models, asked once per panel. */
+function useModels(client: SidecarClient): readonly ModelDescriptor[] {
+  const [models, setModels] = useState<readonly ModelDescriptor[]>([]);
+  useEffect(() => {
+    let live = true;
+    client
+      .request('providers.models', { providerId: AGENT_PROVIDER })
+      .then(({ models: list }) => {
+        if (live) setModels(list);
+      })
+      .catch(() => {
+        // The chip then offers only the provider's default; sending still works.
+      });
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  return models;
+}
+
+/** The sessions of a conversation, oldest first, following each resume back to the start. */
+function chainOf(
+  sessions: Readonly<Record<string, SessionView>>,
+  sessionId: string | null,
+): readonly SessionView[] {
+  const chain: SessionView[] = [];
+  let id = sessionId;
+  while (id !== null) {
+    const session = sessions[id];
+    if (session === undefined) break;
+    chain.unshift(session);
+    id = session.resumedFrom;
+  }
+  return chain;
+}
+
+/**
+ * One agent conversation in a project folder: starts the session on the first prompt, sends,
+ * stops, starts again after a sidecar restart and begins a new chat. Everything goes through the
+ * session store, so the panel never talks to the shell itself.
+ */
+export function useAgentChat(client: SidecarClient, cwd: string | null): AgentChat {
+  const { state, store } = useSessions(client);
+  const { state: settings } = useSettings(client);
+  const models = useModels(client);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [chosenModel, setChosenModel] = useState<string | null>(null);
+
+  const chain = useMemo(() => chainOf(state.sessions, sessionId), [state.sessions, sessionId]);
+  const current = chain.at(-1) ?? null;
+  const segments = useMemo(
+    () =>
+      chain.map((session) => ({
+        sessionId: session.sessionId,
+        turns: session.turns,
+        resumed: session.resumedFrom !== null,
+      })),
+    [chain],
+  );
+  const lastTurn = current?.turns.at(-1) ?? chain.at(-2)?.turns.at(-1) ?? null;
+
+  const defaultModel =
+    (settings.status === 'ready' ? settings.settings.defaultModel : null) ??
+    models.find((entry) => entry.isDefault)?.id ??
+    null;
+  const model = current?.startParams.model ?? chosenModel ?? defaultModel;
+
+  const send = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (cwd === null) return false;
+      setStartError(null);
+      let id = current !== null && current.status !== 'closed' ? current.sessionId : null;
+      if (id === null) {
+        setStarting(true);
+        try {
+          // After a restart the next prompt continues the same conversation on a new session.
+          id =
+            current !== null && canResume(current)
+              ? await store.resume(current.sessionId)
+              : await store.start({
+                  providerId: AGENT_PROVIDER,
+                  cwd,
+                  systemPrompt: AGENT_SYSTEM_PROMPT,
+                  ...(model === null ? {} : { model }),
+                });
+          setSessionId(id);
+        } catch (error) {
+          setStartError(messageOf(error));
+          return false;
+        } finally {
+          setStarting(false);
+        }
+      }
+      try {
+        await store.send(id, text);
+        return true;
+      } catch {
+        // The store keeps the reason on the session as sendError.
+        return false;
+      }
+    },
+    [cwd, current, model, store],
+  );
+
+  const interrupt = useCallback(() => {
+    if (current === null) return;
+    store.interrupt(current.sessionId).catch((error: unknown) => {
+      setStartError(messageOf(error));
+    });
+  }, [current, store]);
+
+  const resume = useCallback(() => {
+    if (current === null) return;
+    setStartError(null);
+    store
+      .resume(current.sessionId)
+      .then(setSessionId)
+      .catch((error: unknown) => {
+        setStartError(messageOf(error));
+      });
+  }, [current, store]);
+
+  const newChat = useCallback(() => {
+    if (current !== null && current.status !== 'closed') {
+      store.close(current.sessionId).catch(() => {
+        // Closed in the store either way; nothing to show for a session already gone.
+      });
+    }
+    setSessionId(null);
+    setStartError(null);
+  }, [current, store]);
+
+  return {
+    sidecar: state.sidecar,
+    segments,
+    lastTurn,
+    running: current?.status === 'running',
+    sending: starting || current?.status === 'sending',
+    lost: current !== null && canResume(current),
+    error: startError ?? current?.sendError ?? null,
+    models,
+    model,
+    modelLocked: current !== null,
+    setModel: setChosenModel,
+    send,
+    interrupt,
+    resume,
+    newChat,
+  };
+}
+
+/** The composer's draft and its textarea, so a suggested prompt can fill it and take focus. */
+export function useComposerDraft(): {
+  draft: string;
+  setDraft: (text: string) => void;
+  fieldRef: React.RefObject<HTMLTextAreaElement | null>;
+  fill: (text: string) => void;
+} {
+  const [draft, setDraft] = useState('');
+  const fieldRef = useRef<HTMLTextAreaElement | null>(null);
+  const fill = useCallback((text: string) => {
+    setDraft(text);
+    fieldRef.current?.focus();
+  }, []);
+  return { draft, setDraft, fieldRef, fill };
+}
+
+/** Which collapsible groups are open, by key. */
+export function useOpenSet(): { isOpen: (key: string) => boolean; toggle: (key: string) => void } {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = useCallback((key: string) => {
+    setOpen((previous) => {
+      const next = new Set(previous);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+  const isOpen = useCallback((key: string) => open.has(key), [open]);
+  return { isOpen, toggle };
+}
+
+/**
+ * Keeps a scrolling list pinned to its end while new content arrives, unless the person
+ * scrolled up to read; then it stays where they are.
+ */
+export function useStickToBottom(content: unknown): React.RefObject<HTMLDivElement | null> {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const pinned = useRef(true);
+  useEffect(() => {
+    const element = ref.current;
+    if (element === null) return undefined;
+    const onScroll = () => {
+      pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+    };
+    element.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      element.removeEventListener('scroll', onScroll);
+    };
+  }, []);
+  useEffect(() => {
+    const element = ref.current;
+    if (element !== null && pinned.current) element.scrollTop = element.scrollHeight;
+  }, [content]);
+  return ref;
+}
