@@ -598,6 +598,30 @@ describe('grants', () => {
     );
   });
 
+  it('keeps using paths an earlier build saved as raw strings, and never takes a new one', async () => {
+    const saved = {
+      ...DEFAULT_SETTINGS,
+      projectsFolder: '/Users/me/Old projects',
+      claudePath: '/opt/old/claude',
+    };
+    const settings = memorySettings(saved);
+    const { request, grant } = harness(undefined, settings);
+    expect(await request('l1', 'settings.get')).toMatchObject({ result: { settings: saved } });
+    expect(await request('l2', 'settings.update', { theme: 'dark' })).toMatchObject({
+      result: { settings: { ...saved, theme: 'dark' } },
+    });
+    expect(await request('l3', 'settings.update', { claudePath: '/opt/new/claude' })).toMatchObject(
+      { error: { code: 'invalid-params' } },
+    );
+    expect(settings.current().claudePath).toBe('/opt/old/claude');
+    // Replacing or clearing it works the new way.
+    const cli = await grant('claude-cli', '/opt/new/claude');
+    await request('l4', 'settings.update', { claudePath: { grantId: cli } });
+    expect(settings.current().claudePath).toBe('/opt/new/claude');
+    await request('l5', 'settings.update', { projectsFolder: null });
+    expect(settings.current().projectsFolder).toBeNull();
+  });
+
   it('tests a claude-cli grant without using it up, then saves it', async () => {
     const settings = memorySettings();
     const registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' }));
