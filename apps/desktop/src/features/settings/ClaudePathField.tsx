@@ -1,5 +1,5 @@
 import type { ProviderDetection } from '@frisket/contracts';
-import { CircleAlert, FlaskConical, LoaderCircle, Undo2 } from 'lucide-react';
+import { CircleAlert, FlaskConical, LoaderCircle, Save, Undo2 } from 'lucide-react';
 import { useId } from 'react';
 
 import { cx } from '../../components/cx.ts';
@@ -18,11 +18,12 @@ export interface ClaudePathFieldProps {
   readonly onSave: (path: string | null) => Promise<boolean>;
 }
 
-function testResult(pathTest: PathTest): { text: string; ok: boolean } | null {
+/** What the last test said about `path`; nothing once the typed path is no longer the tested one. */
+function testResult(pathTest: PathTest, path: string): { text: string; ok: boolean } | null {
+  if (pathTest.status === 'idle' || pathTest.path !== path) return null;
   if (pathTest.status === 'testing') return { text: 'Testing the path', ok: true };
   if (pathTest.status === 'failed')
     return { text: `Could not test: ${pathTest.message}`, ok: false };
-  if (pathTest.status !== 'done') return null;
   const detection = pathTest.detection;
   if (detection === undefined) return { text: 'The CLI was not reported.', ok: false };
   if (detection.pathOverrideIssue !== undefined) {
@@ -36,8 +37,9 @@ function testResult(pathTest: PathTest): { text: string; ok: boolean } | null {
 
 /**
  * Where the claude program lives, for machines where it is not on PATH. Test tries the typed path
- * without saving it; the path saves on Enter or when focus leaves the field for anything but Test. A saved path that
- * fails the check is never used: the last working claude keeps running and the reason shows here.
+ * without saving it. A typed path that differs from the saved one says it is not saved and offers
+ * Save; it also saves on Enter, or when focus leaves the field for anything but Test. A saved path
+ * that fails the check is never used: the last working claude keeps running and the reason shows.
  */
 export function ClaudePathField({
   saved,
@@ -49,9 +51,10 @@ export function ClaudePathField({
   const [draft, setDraft] = usePathDraft(saved);
   const id = useId();
   const trimmed = draft.trim();
+  const next = trimmed === '' ? null : trimmed;
+  const unsaved = next !== saved;
   const commit = () => {
-    const next = trimmed === '' ? null : trimmed;
-    if (next !== saved) void onSave(next);
+    if (unsaved) void onSave(next);
   };
   const { testButton, onBlur } = useSaveOnLeave(commit);
   const savedIssue =
@@ -62,7 +65,7 @@ export function ClaudePathField({
             : ` Frisket keeps using ${detection.executablePath}.`
         }`
       : undefined;
-  const result = testResult(pathTest);
+  const result = testResult(pathTest, trimmed);
   const testing = pathTest.status === 'testing';
   return (
     <div className="flex flex-col gap-2">
@@ -100,6 +103,11 @@ export function ClaudePathField({
           >
             Test
           </Button>
+          {unsaved ? (
+            <Button variant="primary" icon={<Save />} onClick={commit}>
+              Save
+            </Button>
+          ) : null}
           {saved === null ? null : (
             <Button
               variant="ghost"
@@ -114,9 +122,13 @@ export function ClaudePathField({
           )}
         </div>
       </div>
-      <p id={`${id}-hint`} className="text-sm text-ink-2">
-        Leave empty to find claude on PATH. Saves when you press Enter or leave the field; Test does
-        not save.
+      <p
+        id={`${id}-hint`}
+        className={unsaved ? 'text-sm font-medium text-ink' : 'text-sm text-ink-2'}
+      >
+        {unsaved
+          ? 'Not saved yet. Press Save or Enter to use it; Test does not save.'
+          : 'Leave empty to find claude on PATH.'}
       </p>
       {savedIssue === undefined ? null : (
         <p id={`${id}-error`} className="flex items-start gap-1.5 text-sm font-medium text-fail">
