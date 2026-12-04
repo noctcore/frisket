@@ -7,6 +7,7 @@ import type { CommandRunner } from '@frisket/providers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHandlers } from './handlers.ts';
+import { stubProjects } from './projects/stub-projects.ts';
 import { createDefaultRegistry } from './registry.ts';
 import { memorySettings } from './settings/memory-settings.ts';
 
@@ -63,6 +64,7 @@ describe('the Claude CLI path override', () => {
     const handlers = createHandlers(
       { registry, sessions: new Map(), onSessionEvent: () => undefined },
       settings,
+      stubProjects(),
     );
     const detect = async (candidatePath?: string) => {
       const { providers } = await handlers['providers.detect']({
@@ -123,6 +125,7 @@ describe('the Claude CLI path override', () => {
     const handlers = createHandlers(
       { registry, sessions: new Map(), onSessionEvent: () => undefined },
       settings,
+      stubProjects(),
     );
     await expect(handlers['providers.detect']({ candidatePath: good })).rejects.toMatchObject({
       code: 'invalid-input',
