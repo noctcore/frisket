@@ -1,0 +1,335 @@
+import type {
+  FileEditOperation,
+  ProviderErrorCode,
+  SessionEvent,
+  SessionEventOf,
+} from '@frisket/contracts';
+
+import type { SessionStartParams } from './session-client.ts';
+import type { SidecarStatus } from './sidecar-status.ts';
+
+/** A tool call in a turn, with its result once the tool answered. */
+export interface ToolBlock {
+  readonly kind: 'tool';
+  readonly toolUseId: string;
+  readonly toolName: string;
+  readonly input: unknown;
+  readonly result: { readonly isError: boolean; readonly content: string } | null;
+}
+
+/** Consecutive text chunks of a turn, joined. */
+export interface TextBlock {
+  readonly kind: 'text';
+  readonly text: string;
+}
+
+export type TurnBlock = TextBlock | ToolBlock;
+
+export interface FileEdit {
+  readonly toolUseId: string;
+  readonly path: string;
+  readonly operation: FileEditOperation;
+}
+
+export type TurnUsage = Omit<SessionEventOf<'usage'>, 'type' | 'sessionId' | 'turnId'>;
+
+/**
+ * Where a turn is. `running` is the only state that shows progress; `cut-off` is a turn that
+ * was running when its session ended (closed, or lost in a sidecar restart) without a done or
+ * error, so nothing keeps spinning.
+ */
+export type TurnStatus =
+  'running' | 'completed' | 'interrupted' | 'max-turns' | 'failed' | 'cut-off';
+
+export interface Turn {
+  readonly turnId: number;
+  /** What the user sent, when this store sent it. */
+  readonly prompt: string | null;
+  readonly model: string | null;
+  readonly status: TurnStatus;
+  /** Text and tool calls in the order they happened. */
+  readonly blocks: readonly TurnBlock[];
+  readonly fileEdits: readonly FileEdit[];
+  readonly usage: TurnUsage | null;
+  readonly error: {
+    readonly code: ProviderErrorCode;
+    readonly message: string;
+    readonly retryable: boolean;
+  } | null;
+  /** The provider's final text for a finished turn. */
+  readonly result: string | null;
+  readonly durationMs: number | null;
+}
+
+/**
+ * `sending` is a prompt sent but not yet accepted; `running` has a turn in progress. A closed
+ * session says who closed it: the user, or a sidecar restart that took its process away.
+ */
+export type SessionStatus = 'idle' | 'sending' | 'running' | 'closed';
+
+export interface SessionView {
+  readonly sessionId: string;
+  readonly providerId: string;
+  readonly startParams: SessionStartParams;
+  readonly status: SessionStatus;
+  readonly closedBy: 'user' | 'sidecar-restart' | null;
+  readonly turns: readonly Turn[];
+  /** Why the last prompt was refused, until the next one is sent. */
+  readonly sendError: string | null;
+  /** The session this one continues after a sidecar restart. */
+  readonly resumedFrom: string | null;
+  /** The session that continues this one. */
+  readonly resumedBy: string | null;
+}
+
+export interface SessionsState {
+  /** The sidecar process as the shell last reported it; null before the first report. */
+  readonly sidecar: SidecarStatus | null;
+  readonly sessions: Readonly<Record<string, SessionView>>;
+  /** Session ids, oldest first. */
+  readonly order: readonly string[];
+}
+
+export type SessionAction =
+  | {
+      readonly type: 'session-opened';
+      readonly sessionId: string;
+      readonly startParams: SessionStartParams;
+      readonly resumedFrom?: string;
+    }
+  | { readonly type: 'send-requested'; readonly sessionId: string }
+  | {
+      readonly type: 'send-accepted';
+      readonly sessionId: string;
+      readonly turnId: number;
+      readonly text: string;
+    }
+  | { readonly type: 'send-failed'; readonly sessionId: string; readonly message: string }
+  | { readonly type: 'session-event'; readonly event: SessionEvent }
+  | { readonly type: 'session-closed'; readonly sessionId: string }
+  | { readonly type: 'sidecar-status'; readonly status: SidecarStatus };
+
+export const INITIAL_SESSIONS_STATE: SessionsState = { sidecar: null, sessions: {}, order: [] };
+
+/** True when a closed session can be started again with the same settings. */
+export function canResume(session: SessionView): boolean {
+  return (
+    session.status === 'closed' &&
+    session.closedBy === 'sidecar-restart' &&
+    session.resumedBy === null
+  );
+}
+
+function newTurn(turnId: number): Turn {
+  return {
+    turnId,
+    prompt: null,
+    model: null,
+    status: 'running',
+    blocks: [],
+    fileEdits: [],
+    usage: null,
+    error: null,
+    result: null,
+    durationMs: null,
+  };
+}
+
+function appendText(blocks: readonly TurnBlock[], text: string): readonly TurnBlock[] {
+  const last = blocks.at(-1);
+  if (last?.kind === 'text')
+    return [...blocks.slice(0, -1), { kind: 'text', text: last.text + text }];
+  return [...blocks, { kind: 'text', text }];
+}
+
+function withToolResult(
+  blocks: readonly TurnBlock[],
+  event: SessionEventOf<'tool-result'>,
+): readonly TurnBlock[] {
+  return blocks.map((block) =>
+    block.kind === 'tool' && block.toolUseId === event.toolUseId
+      ? { ...block, result: { isError: event.isError, content: event.content } }
+      : block,
+  );
+}
+
+/** Fold one event into its turn. Permission requests join this switch once the contract has them. */
+function foldTurn(turn: Turn, event: SessionEvent): Turn {
+  switch (event.type) {
+    case 'started':
+      return { ...turn, model: event.model ?? turn.model };
+    case 'text':
+      return { ...turn, blocks: appendText(turn.blocks, event.text) };
+    case 'tool-use':
+      return {
+        ...turn,
+        blocks: [
+          ...turn.blocks,
+          {
+            kind: 'tool',
+            toolUseId: event.toolUseId,
+            toolName: event.toolName,
+            input: event.input,
+            result: null,
+          },
+        ],
+      };
+    case 'tool-result':
+      return { ...turn, blocks: withToolResult(turn.blocks, event) };
+    case 'file-edit':
+      return {
+        ...turn,
+        fileEdits: [
+          ...turn.fileEdits,
+          { toolUseId: event.toolUseId, path: event.path, operation: event.operation },
+        ],
+      };
+    case 'usage':
+      return {
+        ...turn,
+        usage: {
+          inputTokens: event.inputTokens,
+          outputTokens: event.outputTokens,
+          cacheReadTokens: event.cacheReadTokens,
+          cacheWriteTokens: event.cacheWriteTokens,
+          ...(event.costUsd === undefined ? {} : { costUsd: event.costUsd }),
+        },
+      };
+    case 'done':
+      return {
+        ...turn,
+        status: event.reason,
+        result: event.result ?? null,
+        durationMs: event.durationMs,
+      };
+    case 'error':
+      return {
+        ...turn,
+        status: 'failed',
+        error: { code: event.code, message: event.message, retryable: event.retryable },
+      };
+  }
+}
+
+/** Apply `change` to the turn `turnId`, creating it when this is the first word of it. */
+function updateTurn(
+  turns: readonly Turn[],
+  turnId: number,
+  change: (turn: Turn) => Turn,
+): readonly Turn[] {
+  const index = turns.findIndex((turn) => turn.turnId === turnId);
+  if (index === -1) return [...turns, change(newTurn(turnId))].sort((a, b) => a.turnId - b.turnId);
+  return turns.map((turn, at) => (at === index ? change(turn) : turn));
+}
+
+/** The status a live session shows for its turns. */
+function liveStatus(turns: readonly Turn[]): SessionStatus {
+  return turns.some((turn) => turn.status === 'running') ? 'running' : 'idle';
+}
+
+function cutOff(turns: readonly Turn[]): readonly Turn[] {
+  return turns.map((turn) => (turn.status === 'running' ? { ...turn, status: 'cut-off' } : turn));
+}
+
+function closeSession(session: SessionView, closedBy: 'user' | 'sidecar-restart'): SessionView {
+  if (session.status === 'closed') return session;
+  return { ...session, status: 'closed', closedBy, turns: cutOff(session.turns) };
+}
+
+function updateSession(
+  state: SessionsState,
+  sessionId: string,
+  change: (session: SessionView) => SessionView,
+): SessionsState {
+  const session = state.sessions[sessionId];
+  if (session === undefined) return state;
+  const next = change(session);
+  return next === session
+    ? state
+    : { ...state, sessions: { ...state.sessions, [sessionId]: next } };
+}
+
+function openSession(
+  state: SessionsState,
+  action: SessionActionOf<'session-opened'>,
+): SessionsState {
+  const resumedFrom = action.resumedFrom ?? null;
+  const session: SessionView = {
+    sessionId: action.sessionId,
+    providerId: action.startParams.providerId,
+    startParams: action.startParams,
+    status: 'idle',
+    closedBy: null,
+    turns: [],
+    sendError: null,
+    resumedFrom,
+    resumedBy: null,
+  };
+  const opened: SessionsState = {
+    ...state,
+    sessions: { ...state.sessions, [action.sessionId]: session },
+    order: [...state.order, action.sessionId],
+  };
+  if (resumedFrom === null) return opened;
+  return updateSession(opened, resumedFrom, (from) => ({ ...from, resumedBy: action.sessionId }));
+}
+
+/** A new sidecar process has none of the old sessions, so every live one is closed. */
+function loseLiveSessions(state: SessionsState): SessionsState {
+  let next = state;
+  for (const sessionId of state.order) {
+    next = updateSession(next, sessionId, (session) => closeSession(session, 'sidecar-restart'));
+  }
+  return next;
+}
+
+type SessionActionOf<T extends SessionAction['type']> = Extract<SessionAction, { type: T }>;
+
+/** Folds session requests, session events and sidecar status changes into the UI's sessions. */
+export function sessionsReducer(state: SessionsState, action: SessionAction): SessionsState {
+  switch (action.type) {
+    case 'session-opened':
+      return openSession(state, action);
+    case 'send-requested':
+      return updateSession(state, action.sessionId, (session) =>
+        session.status === 'closed' ? session : { ...session, status: 'sending', sendError: null },
+      );
+    case 'send-accepted':
+      return updateSession(state, action.sessionId, (session) => {
+        const turns = updateTurn(session.turns, action.turnId, (turn) => ({
+          ...turn,
+          prompt: action.text,
+        }));
+        return {
+          ...session,
+          turns,
+          status: session.status === 'closed' ? 'closed' : liveStatus(turns),
+        };
+      });
+    case 'send-failed':
+      return updateSession(state, action.sessionId, (session) =>
+        session.status === 'closed'
+          ? session
+          : { ...session, status: liveStatus(session.turns), sendError: action.message },
+      );
+    case 'session-event':
+      return updateSession(state, action.event.sessionId, (session) => {
+        // A restarted sidecar's old sessions are gone; nothing more can arrive for them.
+        if (session.closedBy === 'sidecar-restart') return session;
+        const turns = updateTurn(session.turns, action.event.turnId, (turn) =>
+          foldTurn(turn, action.event),
+        );
+        const status =
+          session.status === 'closed' || session.status === 'sending'
+            ? session.status
+            : liveStatus(turns);
+        return { ...session, turns, status };
+      });
+    case 'session-closed':
+      return updateSession(state, action.sessionId, (session) => closeSession(session, 'user'));
+    case 'sidecar-status': {
+      const next = { ...state, sidecar: action.status };
+      return action.status.state === 'ready' ? next : loseLiveSessions(next);
+    }
+  }
+}

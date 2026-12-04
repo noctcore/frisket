@@ -1,0 +1,223 @@
+import type { SessionEvent } from '@frisket/contracts';
+import { describe, expect, it } from 'vitest';
+
+import { RECORDED_SESSION, RECORDINGS } from './fixtures/session-recordings.ts';
+import {
+  canResume,
+  INITIAL_SESSIONS_STATE,
+  type SessionAction,
+  sessionsReducer,
+  type SessionsState,
+} from './session-state.ts';
+
+const START = { providerId: 'claude', cwd: '/Users/ada/ledgerly', model: 'sonnet' };
+
+function run(actions: readonly SessionAction[], from = INITIAL_SESSIONS_STATE): SessionsState {
+  return actions.reduce(sessionsReducer, from);
+}
+
+const opened: SessionAction = {
+  type: 'session-opened',
+  sessionId: RECORDED_SESSION,
+  startParams: START,
+};
+
+const events = (list: readonly SessionEvent[]): SessionAction[] =>
+  list.map((event) => ({ type: 'session-event', event }));
+
+function replay(list: readonly SessionEvent[]): SessionsState {
+  return run([opened, ...events(list)]);
+}
+
+function session(state: SessionsState, id = RECORDED_SESSION) {
+  const found = state.sessions[id];
+  if (found === undefined) throw new Error(`no session ${id}`);
+  return found;
+}
+
+describe('replaying recorded sessions', () => {
+  it('folds two finished turns into text, a tool call with its result, a file edit and usage', () => {
+    const view = session(replay(RECORDINGS.completed));
+    expect(view.status).toBe('idle');
+    expect(view.turns.map((turn) => [turn.turnId, turn.status])).toEqual([
+      [1, 'completed'],
+      [2, 'completed'],
+    ]);
+    const [first] = view.turns;
+    expect(first?.blocks).toEqual([
+      { kind: 'text', text: 'Make the header calmer' },
+      {
+        kind: 'tool',
+        toolUseId: 'fake-tool-1',
+        toolName: 'Write',
+        input: { file_path: 'a.txt' },
+        result: { isError: false, content: 'written' },
+      },
+    ]);
+    expect(first?.fileEdits).toEqual([
+      { toolUseId: 'fake-tool-1', path: 'a.txt', operation: 'create' },
+    ]);
+    expect(first?.usage).toMatchObject({ inputTokens: 22, outputTokens: 22, costUsd: 0 });
+    expect(first?.result).toBe('Make the header calmer');
+    expect(first?.error).toBeNull();
+  });
+
+  it('ends an interrupted turn as interrupted with the text it had so far', () => {
+    const view = session(replay(RECORDINGS.interrupted));
+    expect(view.status).toBe('idle');
+    expect(view.turns).toHaveLength(1);
+    expect(view.turns[0]).toMatchObject({
+      status: 'interrupted',
+      blocks: [{ kind: 'text', text: 'Redesign ' }],
+      result: null,
+    });
+  });
+
+  it('ends an errored turn as failed, keeping the unanswered tool call', () => {
+    const view = session(replay(RECORDINGS.errored));
+    expect(view.status).toBe('idle');
+    expect(view.turns[0]).toMatchObject({
+      status: 'failed',
+      error: {
+        code: 'provider-failure',
+        message: 'the claude CLI exited with code 1',
+        retryable: false,
+      },
+      blocks: [
+        { kind: 'text', text: 'Reading the tokens' },
+        { kind: 'tool', toolName: 'Read', result: null },
+      ],
+    });
+  });
+
+  it('shows a session as running from the started event until the turn ends', () => {
+    const list = RECORDINGS.completed;
+    const terminal = list.findIndex((event) => event.type === 'done');
+    for (let at = 1; at <= terminal; at += 1) {
+      expect(session(replay(list.slice(0, at))).status).toBe('running');
+    }
+    expect(session(replay(list.slice(0, terminal + 1))).status).toBe('idle');
+  });
+
+  it('ignores events for a session it does not know', () => {
+    const state = run(events(RECORDINGS.completed));
+    expect(state).toBe(INITIAL_SESSIONS_STATE);
+  });
+});
+
+describe('sending a prompt', () => {
+  it('goes from sending to running to idle, and keeps the prompt on the turn', () => {
+    const sending = run([opened, { type: 'send-requested', sessionId: RECORDED_SESSION }]);
+    expect(session(sending).status).toBe('sending');
+    const [started, ...rest] = RECORDINGS.interrupted;
+    if (started === undefined) throw new Error('empty recording');
+    // The started event can arrive before the send answer; the session stays sending until then.
+    const early = run(events([started]), sending);
+    expect(session(early).status).toBe('sending');
+    const accepted = run(
+      [{ type: 'send-accepted', sessionId: RECORDED_SESSION, turnId: 1, text: 'Redesign it' }],
+      early,
+    );
+    expect(session(accepted).status).toBe('running');
+    expect(session(accepted).turns[0]?.prompt).toBe('Redesign it');
+    expect(session(run(events(rest), accepted)).status).toBe('idle');
+  });
+
+  it('keeps the prompt when the turn ended before the send answer came back', () => {
+    const state = run([
+      opened,
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      ...events(RECORDINGS.errored),
+      { type: 'send-accepted', sessionId: RECORDED_SESSION, turnId: 1, text: 'Read the tokens' },
+    ]);
+    expect(session(state).status).toBe('idle');
+    expect(session(state).turns[0]).toMatchObject({ status: 'failed', prompt: 'Read the tokens' });
+  });
+
+  it('shows a refused prompt and clears it on the next send', () => {
+    const refused = run([
+      opened,
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      { type: 'send-failed', sessionId: RECORDED_SESSION, message: 'session-busy' },
+    ]);
+    expect(session(refused)).toMatchObject({ status: 'idle', sendError: 'session-busy' });
+    const again = run([{ type: 'send-requested', sessionId: RECORDED_SESSION }], refused);
+    expect(session(again).sendError).toBeNull();
+  });
+});
+
+describe('closing and losing sessions', () => {
+  const midTurn = RECORDINGS.completed.slice(0, 3);
+
+  it('closes every live session on a sidecar restart and leaves no turn running', () => {
+    const state = run([
+      opened,
+      ...events(midTurn),
+      { type: 'sidecar-status', status: { state: 'restarting', attempt: 1 } },
+    ]);
+    const view = session(state);
+    expect(view).toMatchObject({ status: 'closed', closedBy: 'sidecar-restart' });
+    expect(view.turns.map((turn) => turn.status)).toEqual(['cut-off']);
+    expect(view.turns[0]?.blocks).toEqual([{ kind: 'text', text: 'Make the ' }]);
+    expect(canResume(view)).toBe(true);
+    expect(state.sidecar).toEqual({ state: 'restarting', attempt: 1 });
+  });
+
+  it.each([
+    [{ state: 'stopped' } as const],
+    [{ state: 'failed', message: 'gave up' } as const],
+    [{ state: 'starting' } as const],
+  ])('treats %o as losing the sessions too', (status) => {
+    const state = run([opened, ...events(midTurn), { type: 'sidecar-status', status }]);
+    expect(session(state).closedBy).toBe('sidecar-restart');
+  });
+
+  it('keeps sessions open when the sidecar reports ready', () => {
+    const ready = { state: 'ready', protocolVersion: 1, sidecarVersion: '0.1.0' } as const;
+    const state = run([opened, ...events(midTurn), { type: 'sidecar-status', status: ready }]);
+    expect(session(state).status).toBe('running');
+  });
+
+  it('drops late events for a session lost in a restart', () => {
+    const lost = run([
+      opened,
+      ...events(midTurn),
+      { type: 'sidecar-status', status: { state: 'stopped' } },
+    ]);
+    const after = run(events(RECORDINGS.completed.slice(3)), lost);
+    expect(after).toBe(lost);
+  });
+
+  it('cuts off a running turn when the user closes the session, and cannot resume it', () => {
+    const state = run([
+      opened,
+      ...events(midTurn),
+      { type: 'session-closed', sessionId: RECORDED_SESSION },
+    ]);
+    const view = session(state);
+    expect(view).toMatchObject({ status: 'closed', closedBy: 'user' });
+    expect(view.turns[0]?.status).toBe('cut-off');
+    expect(canResume(view)).toBe(false);
+  });
+
+  it('links a resumed session to the one it continues, which can then not resume again', () => {
+    const state = run([
+      opened,
+      { type: 'sidecar-status', status: { state: 'restarting', attempt: 1 } },
+      {
+        type: 'session-opened',
+        sessionId: 'next',
+        startParams: START,
+        resumedFrom: RECORDED_SESSION,
+      },
+    ]);
+    expect(session(state, 'next')).toMatchObject({
+      status: 'idle',
+      resumedFrom: RECORDED_SESSION,
+      startParams: START,
+    });
+    expect(session(state).resumedBy).toBe('next');
+    expect(canResume(session(state))).toBe(false);
+    expect(state.order).toEqual([RECORDED_SESSION, 'next']);
+  });
+});
