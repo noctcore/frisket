@@ -20,6 +20,7 @@ import {
 import { createDefaultRegistry } from './registry.ts';
 import { currentAppConfigDir } from './settings/config-dir.ts';
 import { createSettingsStore } from './settings/settings-store.ts';
+import { createGrantStore } from './grants/grant-store.ts';
 import { createSidecar } from './sidecar.ts';
 import { createLineWriter, pumpStdin } from './stdio.ts';
 
@@ -64,6 +65,7 @@ const sidecar = createSidecar(
   },
   settings,
   projects,
+  createGrantStore({ now }),
 );
 
 // The shell closes stdin to stop the sidecar; signals cover a shell that died or a terminal.

@@ -6,6 +6,8 @@ import { DEFAULT_SETTINGS } from '@frisket/contracts';
 import type { CommandRunner } from '@frisket/providers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { now } from './clock.ts';
+import { createGrantStore } from './grants/grant-store.ts';
 import { createHandlers } from './handlers.ts';
 import { stubProjects } from './projects/stub-projects.ts';
 import { createDefaultRegistry } from './registry.ts';
@@ -61,15 +63,20 @@ describe('the Claude CLI path override', () => {
       env: { PATH: '/nowhere' },
       locate: () => '/usr/local/bin/claude',
     });
+    const grants = createGrantStore({ now });
     const handlers = createHandlers(
       { registry, sessions: new Map(), onSessionEvent: () => undefined },
       settings,
       stubProjects(),
+      grants,
     );
+    // A candidate is tested through a grant, as the shell's file dialog would issue it.
     const detect = async (candidatePath?: string) => {
       const { providers } = await handlers['providers.detect']({
         providerId: 'claude',
-        ...(candidatePath === undefined ? {} : { candidatePath }),
+        ...(candidatePath === undefined
+          ? {}
+          : { candidateGrantId: grants.issue('claude-cli', candidatePath).grantId }),
       });
       const [claude] = providers;
       if (claude === undefined) throw new Error('no detection');
@@ -122,13 +129,16 @@ describe('the Claude CLI path override', () => {
   it('refuses a candidate without a provider', async () => {
     const settings = memorySettings(DEFAULT_SETTINGS);
     const registry = createDefaultRegistry(settings, { runner, locate: () => null });
+    const grants = createGrantStore({ now });
     const handlers = createHandlers(
       { registry, sessions: new Map(), onSessionEvent: () => undefined },
       settings,
       stubProjects(),
+      grants,
     );
-    await expect(handlers['providers.detect']({ candidatePath: good })).rejects.toMatchObject({
-      code: 'invalid-input',
-    });
+    const { grantId } = grants.issue('claude-cli', good);
+    await expect(handlers['providers.detect']({ candidateGrantId: grantId })).rejects.toMatchObject(
+      { code: 'invalid-input' },
+    );
   });
 });

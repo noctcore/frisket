@@ -3,6 +3,8 @@ import { ProviderRegistry } from '@frisket/providers';
 import { FakeProvider } from '@frisket/providers/testing';
 import { describe, expect, it } from 'vitest';
 
+import { now } from './clock.ts';
+import { createGrantStore, GRANT_TTL_MS, type GrantStore } from './grants/grant-store.ts';
 import type { SettingsHost } from './handlers.ts';
 import { ProjectOperationError } from './projects/errors.ts';
 import type { ProjectsHost } from './projects/projects-host.ts';
@@ -15,6 +17,7 @@ function harness(
   registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' })),
   settings: SettingsHost = memorySettings(),
   projects: ProjectsHost = stubProjects(),
+  grants: GrantStore = createGrantStore({ now }),
 ) {
   const out: SidecarOutbound[] = [];
   const logs: string[] = [];
@@ -29,12 +32,20 @@ function harness(
     },
     settings,
     projects,
+    grants,
   );
   const request = async (id: string, method: string, params: unknown = {}) => {
     await sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
     return out.find((message) => message.kind !== 'event' && message.id === id);
   };
-  return { sidecar, out, logs, request };
+  /** A grant as the shell would get it after a native dialog: `grants.issue` on the wire. */
+  const grant = async (kind: string, path: string): Promise<string> => {
+    const reply = await request(`grant-${kind}-${path}`, 'grants.issue', { kind, path });
+    if (reply?.kind !== 'response')
+      throw new Error(`grants.issue failed: ${JSON.stringify(reply)}`);
+    return (reply.result as { grantId: string }).grantId;
+  };
+  return { sidecar, out, logs, request, grant };
 }
 
 describe('sidecar protocol', () => {
@@ -368,11 +379,12 @@ describe('project methods on the wire', () => {
         return Promise.resolve();
       },
     });
-    const { request } = harness(undefined, undefined, projects);
+    const { request, grant } = harness(undefined, undefined, projects);
+    const grantId = await grant('project-location', 'D:\\Sites\\ledgerly');
     const created = await request('c1', 'projects.create', {
       name: 'Ledgerly',
       templateId: 'landing',
-      location: { kind: 'picked', path: '\\\\nas\\share\\ledgerly' },
+      location: { kind: 'picked', grantId },
     });
     expect(created).toMatchObject({ kind: 'response', result: { project, manifest } });
     expect(await request('c2', 'projects.list')).toMatchObject({
@@ -395,7 +407,7 @@ describe('project methods on the wire', () => {
         {
           name: 'Ledgerly',
           templateId: 'landing',
-          location: { kind: 'picked', path: '\\\\nas\\share\\ledgerly' },
+          location: { kind: 'picked', path: 'D:\\Sites\\ledgerly' },
         },
       ],
       ['open', 'p1'],
@@ -422,8 +434,8 @@ describe('project methods on the wire', () => {
 
   it.each([
     [
-      'a relative picked path',
-      { name: 'x', templateId: 'landing', location: { kind: 'picked', path: 'here' } },
+      'a picked path instead of a grant',
+      { name: 'x', templateId: 'landing', location: { kind: 'picked', path: '/tmp/x' } },
     ],
     [
       'a path on a default location',
@@ -451,10 +463,9 @@ describe('settings.update and the projects folder', () => {
           ),
         ),
     });
-    const { request } = harness(undefined, settings, projects);
-    expect(
-      await request('s1', 'settings.update', { projectsFolder: '/home/me/Frisket/alpha/app' }),
-    ).toMatchObject({
+    const { request, grant } = harness(undefined, settings, projects);
+    const grantId = await grant('projects-folder', '/home/me/Frisket/alpha/app');
+    expect(await request('s1', 'settings.update', { projectsFolder: { grantId } })).toMatchObject({
       kind: 'error',
       error: { code: 'project-error', projectCode: 'unsafe-location' },
     });
@@ -469,10 +480,135 @@ describe('settings.update and the projects folder', () => {
         return Promise.resolve();
       },
     });
-    const { request } = harness(undefined, undefined, projects);
+    const { request, grant } = harness(undefined, undefined, projects);
     await request('s2', 'settings.update', { theme: 'dark' });
     await request('s3', 'settings.update', { projectsFolder: null });
-    await request('s4', 'settings.update', { projectsFolder: '/home/me/Frisket' });
+    const grantId = await grant('projects-folder', '/home/me/Frisket');
+    await request('s4', 'settings.update', { projectsFolder: { grantId } });
     expect(checked).toEqual(['/home/me/Frisket']);
+  });
+});
+
+describe('grants', () => {
+  function createRecorder() {
+    const created: unknown[] = [];
+    const projects = stubProjects({
+      create: (input) => {
+        created.push(input.location);
+        return Promise.reject(new ProjectOperationError('not-empty', 'Pick an empty folder.'));
+      },
+    });
+    return { created, projects };
+  }
+  const pickedCreate = (grantId: string) => ({
+    name: 'A',
+    templateId: 'landing',
+    location: { kind: 'picked', grantId },
+  });
+  const grantInvalid = { kind: 'error', error: { code: 'grant-invalid' } };
+
+  it('refuses a grant id the sidecar never issued', async () => {
+    const { created, projects } = createRecorder();
+    const { request } = harness(undefined, undefined, projects);
+    expect(
+      await request('g1', 'projects.create', pickedCreate('0b9d3a52-6a3e-4f43-9a51-3f8e2b7c1d10')),
+    ).toMatchObject(grantInvalid);
+    expect(created).toEqual([]);
+  });
+
+  it('uses a grant once, even when the create it was used for fails', async () => {
+    const { created, projects } = createRecorder();
+    const { request, grant } = harness(undefined, undefined, projects);
+    const grantId = await grant('project-location', '/Users/me/Sites/a');
+    expect(await request('g2', 'projects.create', pickedCreate(grantId))).toMatchObject({
+      error: { code: 'project-error', projectCode: 'not-empty' },
+    });
+    expect(await request('g3', 'projects.create', pickedCreate(grantId))).toMatchObject(
+      grantInvalid,
+    );
+    expect(created).toEqual([{ kind: 'picked', path: '/Users/me/Sites/a' }]);
+  });
+
+  it('refuses an expired grant', async () => {
+    let clock = Date.parse('2026-12-04T10:00:00.000Z');
+    const grants = createGrantStore({ now: () => new Date(clock) });
+    const { created, projects } = createRecorder();
+    const { request, grant } = harness(undefined, undefined, projects, grants);
+    const grantId = await grant('project-location', '/Users/me/Sites/a');
+    clock += GRANT_TTL_MS;
+    expect(await request('g4', 'projects.create', pickedCreate(grantId))).toMatchObject(
+      grantInvalid,
+    );
+    expect(created).toEqual([]);
+  });
+
+  it('refuses a grant of another kind and uses it up', async () => {
+    const settings = memorySettings();
+    const { created, projects } = createRecorder();
+    const { request, grant } = harness(undefined, settings, projects);
+    const folder = await grant('project-location', '/bin');
+    expect(
+      await request('g5', 'settings.update', { claudePath: { grantId: folder } }),
+    ).toMatchObject(grantInvalid);
+    expect(await request('g6', 'projects.create', pickedCreate(folder))).toMatchObject(
+      grantInvalid,
+    );
+    const cli = await grant('claude-cli', '/usr/local/bin/claude');
+    expect(await request('g7', 'projects.create', pickedCreate(cli))).toMatchObject(grantInvalid);
+    expect(created).toEqual([]);
+    expect(settings.current().claudePath).toBeNull();
+  });
+
+  it('refuses a raw path for the projects folder and the claude path', async () => {
+    const settings = memorySettings();
+    const { request } = harness(undefined, settings);
+    for (const patch of [{ projectsFolder: '/Users/me/Frisket' }, { claudePath: '/bin/sh' }]) {
+      expect(await request('g8', 'settings.update', patch)).toMatchObject({
+        kind: 'error',
+        error: { code: 'invalid-params' },
+      });
+    }
+    expect(settings.current()).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('saves granted paths, and a bad grant in the same patch leaves the good one usable', async () => {
+    const settings = memorySettings();
+    const { request, grant } = harness(undefined, settings);
+    const folder = await grant('projects-folder', '/Users/me/Frisket');
+    expect(
+      await request('g9', 'settings.update', {
+        projectsFolder: { grantId: folder },
+        claudePath: { grantId: '0b9d3a52-6a3e-4f43-9a51-3f8e2b7c1d10' },
+      }),
+    ).toMatchObject(grantInvalid);
+    expect(settings.current().projectsFolder).toBeNull();
+    const cli = await grant('claude-cli', '/opt/claude/bin/claude');
+    expect(
+      await request('g10', 'settings.update', {
+        projectsFolder: { grantId: folder },
+        claudePath: { grantId: cli },
+      }),
+    ).toMatchObject({ kind: 'response' });
+    expect(settings.current()).toMatchObject({
+      projectsFolder: '/Users/me/Frisket',
+      claudePath: '/opt/claude/bin/claude',
+    });
+    expect(await request('g11', 'settings.update', { claudePath: { grantId: cli } })).toMatchObject(
+      grantInvalid,
+    );
+  });
+
+  it('tests a claude-cli grant without using it up, then saves it', async () => {
+    const settings = memorySettings();
+    const registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' }));
+    const { request, grant } = harness(registry, settings);
+    const cli = await grant('claude-cli', '/opt/claude/bin/claude');
+    const params = { providerId: 'fake', candidateGrantId: cli };
+    expect(await request('g12', 'providers.detect', params)).toMatchObject({ kind: 'response' });
+    expect(await request('g13', 'providers.detect', params)).toMatchObject({ kind: 'response' });
+    expect(await request('g14', 'settings.update', { claudePath: { grantId: cli } })).toMatchObject(
+      { kind: 'response' },
+    );
+    expect(await request('g15', 'providers.detect', params)).toMatchObject(grantInvalid);
   });
 });

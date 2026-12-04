@@ -5,12 +5,13 @@ import {
   ProjectManifestSchema,
   type SessionEvent,
   type Settings,
-  type SettingsPatch,
   type SettingsRecovery,
+  type SettingsValuesPatch,
 } from '@frisket/contracts';
 import { type ProviderRegistry, type ProviderSession, ProviderError } from '@frisket/providers';
 import type { z } from 'zod';
 
+import type { GrantStore } from './grants/grant-store.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 
 type ParsedParams<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
@@ -35,7 +36,7 @@ function sessionOf(host: SessionHost, sessionId: string): ProviderSession {
 export interface SettingsHost {
   current(): Settings;
   recovery(): SettingsRecovery | null;
-  update(patch: SettingsPatch): Promise<Settings>;
+  update(patch: SettingsValuesPatch): Promise<Settings>;
 }
 
 /** A project as the wire carries it; parsing also holds core's manifest to the contract. */
@@ -49,18 +50,22 @@ export function createHandlers(
   host: SessionHost,
   settings: SettingsHost,
   projects: ProjectsHost,
+  grants: GrantStore,
 ): Handlers {
   return {
     'providers.list': () => Promise.resolve({ providers: host.registry.summaries() }),
 
-    'providers.detect': async ({ providerId, candidatePath }) => {
+    'providers.detect': async ({ providerId, candidateGrantId }) => {
       if (providerId === undefined) {
-        if (candidatePath !== undefined) {
-          throw new ProviderError('invalid-input', 'candidatePath needs a providerId');
+        if (candidateGrantId !== undefined) {
+          throw new ProviderError('invalid-input', 'candidateGrantId needs a providerId');
         }
         return { providers: await host.registry.detectAll() };
       }
       const provider = host.registry.get(providerId);
+      // Testing a pick leaves the grant usable, so the same pick can be saved afterwards.
+      const candidatePath =
+        candidateGrantId === undefined ? undefined : grants.peek(candidateGrantId, 'claude-cli');
       return {
         providers: [await provider.detect(candidatePath === undefined ? {} : { candidatePath })],
       };
@@ -104,15 +109,43 @@ export function createHandlers(
     'settings.get': () =>
       Promise.resolve({ settings: settings.current(), recovery: settings.recovery() }),
 
-    'settings.update': async (patch) => {
+    'settings.update': async ({ projectsFolder, claudePath, ...rest }) => {
+      // Paths come only from grants. Every grant is checked before any is used up, so a bad one
+      // leaves the others usable.
+      const folder = projectsFolder ? grants.peek(projectsFolder.grantId, 'projects-folder') : null;
+      if (claudePath) grants.peek(claudePath.grantId, 'claude-cli');
       // A projects folder inside a project, or on a network share, is refused before it is saved.
-      if (typeof patch.projectsFolder === 'string') {
-        await projects.checkProjectsFolder(patch.projectsFolder);
-      }
-      return { settings: await settings.update(patch) };
+      if (folder !== null) await projects.checkProjectsFolder(folder);
+      const values: SettingsValuesPatch = {
+        ...rest,
+        ...(projectsFolder === undefined
+          ? {}
+          : {
+              projectsFolder:
+                projectsFolder === null
+                  ? null
+                  : grants.consume(projectsFolder.grantId, 'projects-folder'),
+            }),
+        ...(claudePath === undefined
+          ? {}
+          : {
+              claudePath:
+                claudePath === null ? null : grants.consume(claudePath.grantId, 'claude-cli'),
+            }),
+      };
+      return { settings: await settings.update(values) };
     },
 
-    'projects.create': async (params) => wireProject(await projects.create(params)),
+    'projects.create': async ({ location, ...rest }) =>
+      wireProject(
+        await projects.create({
+          ...rest,
+          location:
+            location?.kind === 'picked'
+              ? { kind: 'picked', path: grants.consume(location.grantId, 'project-location') }
+              : location,
+        }),
+      ),
 
     'projects.list': async () => ({ projects: await projects.list() }),
 
@@ -125,6 +158,10 @@ export function createHandlers(
       await projects.remove(projectId);
       return {};
     },
+
+    // Shell only: the shell's relay refuses it from the webview, so every grant follows a pick in
+    // a native dialog.
+    'grants.issue': ({ kind, path }) => Promise.resolve(grants.issue(kind, path)),
   };
 }
 
