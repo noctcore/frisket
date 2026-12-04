@@ -404,7 +404,16 @@ Windows). A path that fails keeps the last working executable running and comes 
 detection's typed `pathOverrideIssue`; `FRISKET_CLAUDE_PATH` still wins over the setting (issue
 `env-override`). `providers.detect` with `candidatePath` tests a path without saving or
 remembering it, which is what the Test button uses. The CLI status beside the settings is the
-first boot card with Re-check, on the same detection hook.
+first boot card with Re-check, on the same detection hook. On Windows the check also refuses
+network locations before touching them (UNC and device paths, and a mapped network drive once
+resolved: issue `network-path`), a `%` in the path, and a file without a `.exe`, `.cmd`, `.bat` or
+`.com` extension (issue `not-executable`).
+
+Residual risk: script running in the webview can choose which local executable the sidecar runs,
+through `settings.update { claudePath }` or `providers.detect { candidatePath }`; detection runs it
+with fixed arguments and sessions with the SDK's arguments. Network paths are refused, and the
+check and the spawn are not atomic. The follow-up is a file picker grant from the shell, so only a
+path the person picked can be used (issue #100).
 
 ## The gate
 
