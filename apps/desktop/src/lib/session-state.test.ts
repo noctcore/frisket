@@ -101,7 +101,7 @@ describe('replaying recorded sessions', () => {
 
   it('takes the model from the started event', () => {
     const [started, ...rest] = RECORDINGS.completed;
-    if (started === undefined) throw new Error('empty recording');
+    if (started?.type !== 'started') throw new Error('the recording opens with started');
     const state = run([
       opened,
       { type: 'send-requested', sessionId: RECORDED_SESSION },
