@@ -198,8 +198,9 @@ panel, then the remaining sections.
 - **First boot accent.** The amber card sits next to the magenta Continue button and the two compete.
 - **Home is a flow.** The static design uses absolute positions that overlap under the WCAG text
   spacing override; build it as a flow and test it with that override.
-- **Live regions.** Decide whether `role="status"` on static chips is right when building the real
-  app.
+- **Live regions.** Decided in the agent panel: static chips and counts carry no `role="status"`.
+  One polite live region per surface reads each outcome once (the agent panel reads a turn's whole
+  reply when it ends), so streamed chunks and old messages are never read out.
 - **Scaled proofs** trigger false positives (nested cards, cramped padding) in automated design
   linting; they are not real problems.
 
