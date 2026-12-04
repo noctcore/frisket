@@ -138,6 +138,30 @@ describe('ClaudeProvider path override from settings', () => {
     expect(bad.executablePath).toBe('/usr/local/bin/claude');
   });
 
+  it('never falls back to a candidate that was only tested, when the saved path turns bad', async () => {
+    const override = { current: '/opt/claude/bin/claude' as string | null };
+    const claude = new ClaudeProvider({
+      env: {},
+      runner: run,
+      locate: () => '/usr/local/bin/claude',
+      claudePath: () => override.current,
+      checkExecutable: checkWith(
+        {
+          '/opt/claude/bin/claude': '/opt/claude/bin/claude',
+          '/tmp/try/claude': '/tmp/try/claude',
+        },
+        { '/opt/claude/bin': 'not-a-file' },
+      ),
+    });
+    await claude.detect();
+    const tested = await claude.detect({ candidatePath: '/tmp/try/claude' });
+    expect(tested.executablePath).toBe('/tmp/try/claude');
+    override.current = '/opt/claude/bin';
+    const detection = await claude.detect();
+    expect(detection.executablePath).toBe('/opt/claude/bin/claude');
+    expect(detection.pathOverrideIssue).toBe('not-a-file');
+  });
+
   it('lets FRISKET_CLAUDE_PATH win over the override and says so', async () => {
     const detection = await provider(
       { current: '/opt/claude/bin/claude' },
