@@ -12,6 +12,11 @@ import { createGitRunner } from './projects/git.ts';
 import { pathRulesFor } from './projects/path-safety.ts';
 import { createProjectsHost } from './projects/projects-host.ts';
 import { createRecentsStore } from './projects/recents.ts';
+import {
+  createTemplateWriter,
+  describeTemplateSource,
+  templateSourceFrom,
+} from './projects/template-source.ts';
 import { createDefaultRegistry } from './registry.ts';
 import { currentAppConfigDir } from './settings/config-dir.ts';
 import { createSettingsStore } from './settings/settings-store.ts';
@@ -32,10 +37,14 @@ const configDir = currentAppConfigDir();
 const settings = createSettingsStore(configDir, log);
 await settings.load();
 
+// A packaged app reads templates from its bundled resources; the shell passes that folder.
+const templateSource = templateSourceFrom(process.env);
+log(await describeTemplateSource(templateSource));
+
 const projects = createProjectsHost({
   settings: () => settings.current(),
   recents: createRecentsStore(configDir),
-  templates: { find: findTemplate, write: writeTemplate },
+  templates: createTemplateWriter({ find: findTemplate, write: writeTemplate }, templateSource),
   git: createGitRunner(),
   rules: pathRulesFor(process.platform),
   home: homedir(),

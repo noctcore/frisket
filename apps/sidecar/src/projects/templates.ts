@@ -33,5 +33,10 @@ export type WriteTemplateOutcome =
 export interface TemplateWriter<T extends TemplateRef = TemplateRef> {
   /** The template with this id, or `null` when this build has none. */
   find(templateId: string): T | null;
+  /**
+   * `null` when the template's files can be read, or why not (for the log; it may name paths).
+   * Create asks before it claims a folder. A writer without it is always ready.
+   */
+  ready?(template: T): Promise<string | null>;
   write(request: WriteTemplateRequest<T>): Promise<WriteTemplateOutcome>;
 }

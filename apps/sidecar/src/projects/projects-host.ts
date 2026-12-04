@@ -645,6 +645,14 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
             `There is no template "${input.templateId}".`,
           );
         }
+        const missing = (await deps.templates.ready?.(template)) ?? null;
+        if (missing !== null) {
+          log(`projects: template ${template.id} is not available: ${missing}`);
+          throw new ProjectOperationError(
+            'templates-missing',
+            'The template files are missing from this install of Frisket. Reinstall the app.',
+          );
+        }
         const now = nowIso();
         const built = createProjectManifest({
           id: newId(),
