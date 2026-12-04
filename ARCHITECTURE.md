@@ -279,11 +279,13 @@ runtime (Node's JavaScript `fs.realpath` keeps the spelling it was given; the na
 Bun's do not). So the checks against home, the filesystem root, the projects folder and its
 parents, and the known project roots compare identities: device and inode from
 `stat(path, { bigint: true })` (volume serial and file index on Windows). An existing target is
-compared itself; a missing target is compared through its nearest existing ancestor and the
+compared itself (the root check also compares it with the identity of the last folder on its
+chain, so a link to `/` is the root); a missing target is compared through its nearest existing ancestor and the
 folders above it. A missing target cannot be home, a root or the projects folder, because those
 exist and the file system would have found them under that spelling. The string comparisons
 (case-insensitive on Windows and macOS) stay as a fast path and cover known projects whose
-folder is gone. A test runs these guards under Bun as well as under Node.
+folder is gone. A test runs these guards under Bun as well as under Node. A picked location that is a link to a missing folder is refused (`not-empty`, errno only),
+never written through.
 
 **Network paths.** On Windows the sidecar refuses UNC and device paths (`\\server\share`,
 `\\?\...`, `\??\...`) as a picked location and as the projects folder, before any disk access: resolving or
@@ -296,7 +298,8 @@ like a typed one. That includes mapped network drives on Windows: the native rea
 into its UNC path, so a picked folder or projects folder on a mapped drive is refused. v0.1 does
 not support projects on network or mapped network drives. A share mounted into the file system on
 macOS or Linux (under `/Volumes` or `/mnt`) looks like any local folder to the sidecar and is not
-detected.
+detected. The root of a mounted volume (such as `/Volumes/Backup`) is accepted as the projects folder in
+v0.1; only the filesystem root itself is refused.
 
 Residual risk, stated plainly: the sidecar cannot tell a folder the person picked in a dialog from
 a path the webview made up, because the webview sends both, and it cannot tell a projects folder
