@@ -62,8 +62,14 @@ export const SessionUsageEventSchema = z.object({
 /**
  * The agent wants to use a tool that needs approval. The turn waits until the shell answers with
  * `session.permission-reply`; an unanswered request is denied after the session's timeout and the
- * turn ends with a `permission-timeout` error. Requests for paths outside the project are denied
- * without asking, so they never appear here.
+ * turn ends with a `permission-timeout` error.
+ *
+ * Paths the call names in `file_path`, `path` or `notebook_path` (and the CLI's blocked path) that
+ * lie outside the project, or start with `~`, are denied without asking and never appear here.
+ * That check has limits: it is lexical, so a symlink inside the project that points outside it is
+ * not detected; Glob patterns and MCP tool inputs are not checked; and Bash commands are never
+ * path-checked, so `allow-session` on Bash grants an unrestricted shell for the rest of the
+ * session.
  */
 export const SessionPermissionRequestEventSchema = z.object({
   type: z.literal('permission-request'),
@@ -71,9 +77,12 @@ export const SessionPermissionRequestEventSchema = z.object({
   /** Unique within the session. The reply names it. */
   requestId: z.string().min(1),
   toolName: z.string(),
-  /** A short, bounded rendering of the tool input for people to read. Not the full input. */
-  inputSummary: z.string(),
-  /** The project folder the session runs in. Approvals never reach outside it. */
+  /** A short rendering of the tool input for people to read, at most 500 characters. */
+  inputSummary: z.string().max(500),
+  /**
+   * The project folder the session runs in. Approvals are scoped to it, within the limits above
+   * (a Bash approval is not confined to it).
+   */
   projectPath: z.string(),
 });
 
