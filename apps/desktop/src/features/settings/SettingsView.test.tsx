@@ -69,6 +69,7 @@ function fakeSidecar({
                   fileEdits: true,
                   costReporting: true,
                   images: false,
+                  permissions: true,
                 },
               },
             ],

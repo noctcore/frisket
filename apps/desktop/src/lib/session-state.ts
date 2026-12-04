@@ -157,8 +157,8 @@ function withToolResult(
 
 /**
  * Fold one event into its turn. A turn that has ended takes nothing more: an error after done
- * does not flip it, late text does not append. Permission requests join this switch once the
- * contract has them.
+ * does not flip it, late text does not append. A permission request does not change the turn
+ * yet: the prompt that answers it is a separate UI piece.
  */
 function foldTurn(turn: Turn, event: SessionEvent): Turn {
   if (turn.status !== 'running') return turn;
@@ -202,6 +202,8 @@ function foldTurn(turn: Turn, event: SessionEvent): Turn {
           ...(event.costUsd === undefined ? {} : { costUsd: event.costUsd }),
         },
       };
+    case 'permission-request':
+      return turn;
     case 'done':
       return {
         ...turn,
