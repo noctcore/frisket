@@ -281,6 +281,8 @@ pub enum MethodName {
     ProjectsRemove,
     #[serde(rename = "session.permission-reply")]
     SessionPermissionReply,
+    #[serde(rename = "grants.issue")]
+    GrantsIssue,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -295,7 +297,7 @@ pub struct ProvidersDetectParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidate_path: Option<String>,
+    pub candidate_grant_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -373,6 +375,30 @@ pub struct SessionPermissionReplyParams {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GrantKind {
+    #[serde(rename = "project-location")]
+    ProjectLocation,
+    #[serde(rename = "projects-folder")]
+    ProjectsFolder,
+    #[serde(rename = "claude-cli")]
+    ClaudeCli,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantsIssueParams {
+    pub kind: GrantKind,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantsIssueResult {
+    pub grant_id: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WireErrorCode {
     #[serde(rename = "parse-error")]
     ParseError,
@@ -388,6 +414,10 @@ pub enum WireErrorCode {
     SettingsError,
     #[serde(rename = "project-error")]
     ProjectError,
+    #[serde(rename = "grant-invalid")]
+    GrantInvalid,
+    #[serde(rename = "shell-only")]
+    ShellOnly,
     #[serde(rename = "internal-error")]
     InternalError,
 }

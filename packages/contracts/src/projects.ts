@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { GrantIdSchema } from './grants.ts';
 import { AbsolutePathSchema } from './paths.ts';
 import {
   ProjectIdSchema,
@@ -93,7 +94,8 @@ export type ProjectEntry = z.infer<typeof ProjectEntrySchema>;
  */
 export const ProjectLocationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('default') }),
-  z.strictObject({ kind: z.literal('picked'), path: AbsolutePathSchema }),
+  /** A folder the person picked in the shell's folder dialog, named by its `project-location` grant. */
+  z.strictObject({ kind: z.literal('picked'), grantId: GrantIdSchema }),
 ]);
 export type ProjectLocation = z.infer<typeof ProjectLocationSchema>;
 

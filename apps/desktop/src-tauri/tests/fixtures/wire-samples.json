@@ -14,7 +14,7 @@
       "method": "providers.detect",
       "params": {
         "providerId": "claude",
-        "candidatePath": "/opt/claude/bin/claude"
+        "candidateGrantId": "0b9d3a52-6a3e-4f43-9a51-3f8e2b7c1d10"
       }
     },
     {
@@ -40,6 +40,27 @@
     {
       "v": 1,
       "kind": "request",
+      "id": "r4b",
+      "method": "settings.update",
+      "params": {
+        "projectsFolder": {
+          "grantId": "5f1c2e9a-8b47-4d6e-a3f0-2c9b8d7e6a51"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
+      "id": "g1",
+      "method": "grants.issue",
+      "params": {
+        "kind": "project-location",
+        "path": "C:\\Users\\me\\Sites\\Ledgerly"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
       "id": "r6",
       "method": "projects.create",
       "params": {
@@ -60,6 +81,20 @@
         "requestId": "p1",
         "decision": "deny",
         "reason": "not now"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
+      "id": "r7",
+      "method": "projects.create",
+      "params": {
+        "name": "Ledgerly",
+        "templateId": "landing",
+        "location": {
+          "kind": "picked",
+          "grantId": "9a7e4c2b-1d3f-4b5a-8c6e-0f2d4b6a8c1e"
+        }
       }
     }
   ],
@@ -157,6 +192,24 @@
         "code": "settings-error",
         "message": "the settings file could not be backed up",
         "settingsCode": "settings-file-blocked"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "response",
+      "id": "g1",
+      "result": {
+        "grantId": "9a7e4c2b-1d3f-4b5a-8c6e-0f2d4b6a8c1e",
+        "expiresAt": "2026-12-04T10:05:00.000Z"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "error",
+      "id": "r7",
+      "error": {
+        "code": "grant-invalid",
+        "message": "The folder choice expired. Pick the folder again."
       }
     },
     {

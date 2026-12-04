@@ -9,6 +9,8 @@ import {
 } from './index.ts';
 import { WIRE_SAMPLES } from './samples.ts';
 
+const GRANT = '9a7e4c2b-1d3f-4b5a-8c6e-0f2d4b6a8c1e';
+
 describe('SettingsSchema', () => {
   it('accepts the defaults, which keep the API key off and follow the system theme', () => {
     expect(SettingsSchema.parse(DEFAULT_SETTINGS)).toEqual(DEFAULT_SETTINGS);
@@ -49,10 +51,18 @@ describe('SettingsPatchSchema', () => {
     expect(SettingsPatchSchema.parse({})).toEqual({});
   });
 
+  it('takes grants for the projects folder and the claude path', () => {
+    const patch = { projectsFolder: { grantId: GRANT }, claudePath: { grantId: GRANT } };
+    expect(SettingsPatchSchema.parse(patch)).toEqual(patch);
+  });
+
   it.each([
     ['an unknown field', { colour: 'pink' }],
     ['the version', { version: 1 }],
     ['a bad value', { allowApiKey: 'yes' }],
+    ['a projects folder path instead of a grant', { projectsFolder: '/Users/me/Frisket' }],
+    ['a claude path instead of a grant', { claudePath: '/usr/local/bin/claude' }],
+    ['a grant with a path', { claudePath: { grantId: GRANT, path: '/bin/sh' } }],
   ])('refuses %s', (_label, patch) => {
     expect(SettingsPatchSchema.safeParse(patch).success).toBe(false);
   });
