@@ -3,12 +3,12 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
-  Outlet,
   redirect,
   type RouterHistory,
 } from '@tanstack/react-router';
 
 import type { SidecarClient } from '../lib/sidecar-client.ts';
+import { AppRoot } from './AppRoot.tsx';
 import { BootGate, safeNext } from './boot-gate.ts';
 import { kitRoute } from './kit-route.ts';
 import { readLastRoute } from './last-route.ts';
@@ -35,7 +35,7 @@ declare module '@tanstack/react-router' {
   }
 }
 
-const rootRoute = createRootRouteWithContext<RouterContext>()({ component: Outlet });
+const rootRoute = createRootRouteWithContext<RouterContext>()({ component: AppRoot });
 
 /**
  * Sends any screen opened before the boot check (a reload, a deep link) through the start route,

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { DEFAULT_SETTINGS, type ProviderDetection, type Settings } from '@frisket/contracts';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -290,5 +290,48 @@ describe('the project shell', () => {
     await user.keyboard('{Enter}');
     expect(document.activeElement).toBe(screen.getByRole('main'));
     expect(router.state.location.pathname).toBe('/home');
+  });
+});
+
+describe('moving between screens', () => {
+  const announcer = () => screen.getByTestId('route-announcer');
+
+  it('moves focus to the new screen heading and announces it, from the rail', async () => {
+    const user = userEvent.setup();
+    await open('/home');
+    const rail = screen.getByRole('navigation', { name: 'App' });
+    within(rail).getByRole('button', { name: 'Settings' }).focus();
+    await user.keyboard('{Enter}');
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Settings' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(announcer().textContent).toBe('Settings');
+    expect(announcer().getAttribute('aria-live')).toBe('polite');
+    await user.click(within(rail).getByRole('button', { name: 'Home' }));
+    await waitFor(() => {
+      expect(announcer().textContent).toBe('Home');
+    });
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Home' }));
+  });
+
+  it('a reload that boot hands back to its screen neither moves focus nor announces', async () => {
+    await open('/settings');
+    await screen.findByRole('heading', { level: 1, name: 'Settings' });
+    expect(document.activeElement).toBe(document.body);
+    expect(announcer().textContent).toBe('');
+  });
+
+  it('a new panel on the same screen keeps focus on the rail', async () => {
+    const user = userEvent.setup();
+    const router = await open('/projects/ledgerly/design?panel=checks');
+    const tokens = screen.getByRole('button', { name: 'Tokens' });
+    tokens.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ panel: 'tokens' });
+    });
+    expect(document.activeElement).toBe(tokens);
+    expect(announcer().textContent).toBe('');
   });
 });

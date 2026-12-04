@@ -84,7 +84,9 @@ export function FirstBoot({ client, onContinue, providerId = 'claude' }: FirstBo
   return (
     <div className="mx-auto flex w-full max-w-[45rem] flex-col gap-6 pt-8 sm:pt-12">
       <header className="flex flex-col gap-1.5">
-        <h1 className="text-lg font-semibold leading-tight text-ink">Setting up your table</h1>
+        <h1 tabIndex={-1} className="text-lg font-semibold leading-tight text-ink outline-none">
+          Setting up your table
+        </h1>
         <p className="max-w-prose text-sm text-ink-2">
           I design through the Claude CLI on this computer. Everything stays on your machine, and
           there is no Frisket account to create.
