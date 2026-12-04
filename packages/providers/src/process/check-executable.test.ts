@@ -93,4 +93,64 @@ describe('checkExecutable on Windows', () => {
     expect(checkExecutable('D:\\claude', options)).toEqual({ ok: false, issue: 'not-found' });
     expect(checkExecutable('C:\\Tools', options)).toEqual({ ok: false, issue: 'not-a-file' });
   });
+
+  it.each([
+    '\\\\nas\\share\\claude.exe',
+    '//nas/share/claude.exe',
+    '\\\\?\\UNC\\nas\\share\\claude.exe',
+    '\\\\?\\C:\\Tools\\claude.exe',
+    '\\\\.\\pipe\\claude',
+    '\\??\\C:\\Tools\\claude.exe',
+  ])('refuses the network or device path %s before touching it', (path) => {
+    const touched: string[] = [];
+    const watching = {
+      ...options,
+      stat: (candidate: string) => {
+        touched.push(candidate);
+        return options.stat(candidate);
+      },
+      realpath: (candidate: string) => {
+        touched.push(candidate);
+        return candidate;
+      },
+    };
+    expect(checkExecutable(path, watching)).toEqual({ ok: false, issue: 'network-path' });
+    expect(touched).toEqual([]);
+  });
+
+  it('refuses a mapped network drive, which resolves to a UNC path', () => {
+    const mapped = {
+      ...options,
+      stat: () => ({ isFile: () => true }),
+      realpath: () => '\\\\nas\\share\\claude.exe',
+    };
+    expect(checkExecutable('Z:\\claude.exe', mapped)).toEqual({
+      ok: false,
+      issue: 'network-path',
+    });
+  });
+
+  it('refuses a % in the path, which cmd.exe would expand, as not runnable', () => {
+    const anything = { ...options, stat: () => ({ isFile: () => true }) };
+    expect(checkExecutable('C:\\Tools\\%USERNAME%\\claude.cmd', anything)).toEqual({
+      ok: false,
+      issue: 'not-executable',
+    });
+  });
+
+  it('refuses a file Windows cannot start: another extension, or none with no runnable twin', () => {
+    const notes = { ...options, stat: () => ({ isFile: () => true }) };
+    expect(checkExecutable('C:\\Tools\\claude.txt', notes)).toEqual({
+      ok: false,
+      issue: 'not-executable',
+    });
+    const scriptOnly = {
+      ...options,
+      stat: (path: string) => (path === 'C:\\npm\\claude' ? { isFile: () => true } : null),
+    };
+    expect(checkExecutable('C:\\npm\\claude', scriptOnly)).toEqual({
+      ok: false,
+      issue: 'not-executable',
+    });
+  });
 });
