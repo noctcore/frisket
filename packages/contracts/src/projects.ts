@@ -37,6 +37,8 @@ export const ProjectErrorCodeSchema = z.enum([
   'git-failed',
   /** The template could not be written into the project. */
   'template-failed',
+  /** This install's template files are missing (a packaged app without its bundled templates). */
+  'templates-missing',
 ]);
 export type ProjectErrorCode = z.infer<typeof ProjectErrorCodeSchema>;
 
