@@ -265,24 +265,38 @@ child, and anything at or inside a project, so a project is never nested in anot
 recents index plus the scan of the projects folder), and any folder on the way from the target up
 to the filesystem root that holds a project (a `.frisket` folder, or a `project.json` this build
 reads or a newer build wrote). The walk catches the projects the index does not know: removed
-ones, ones past the index cap, an index that was deleted, a project folder copied in. An existing
-folder must be empty. `settings.update` refuses a projects folder that is a filesystem root, the
-home folder, at or inside a known project, or under any folder that holds a project, and a default
-create checks the configured folder again (a hand edited settings file). Paths compare
-case-insensitively on Windows and macOS.
+ones, ones past the index cap, an index that was deleted, a project folder copied in. A stray
+`.frisket` folder in an ancestor is enough to refuse, on purpose; a `project.json` that cannot be
+read, with no `.frisket` next to it, is not treated as a project. An existing folder must be
+empty. `settings.update` refuses a projects folder that is a filesystem root, the home folder, at
+or inside a known project, or under any folder that holds a project, and a default create checks
+the configured folder again (a hand edited settings file).
+
+**Folders are compared by identity.** A path string is a poor name for a folder: a link, another
+case or Unicode normalization on macOS, an 8.3 short name or a `subst` drive on Windows all reach
+the same folder under a different spelling, and how far `realpath` canonicalizes differs by
+runtime (Node's JavaScript `fs.realpath` keeps the spelling it was given; the native one and
+Bun's do not). So the checks against home, the filesystem root, the projects folder and its
+parents, and the known project roots compare identities: device and inode from
+`stat(path, { bigint: true })` (volume serial and file index on Windows). An existing target is
+compared itself; a missing target is compared through its nearest existing ancestor and the
+folders above it. A missing target cannot be home, a root or the projects folder, because those
+exist and the file system would have found them under that spelling. The string comparisons
+(case-insensitive on Windows and macOS) stay as a fast path and cover known projects whose
+folder is gone. A test runs these guards under Bun as well as under Node.
 
 **Network paths.** On Windows the sidecar refuses UNC and device paths (`\\server\share`,
 `\\?\...`, `\??\...`) as a picked location and as the projects folder, before any disk access: resolving or
 reading one makes Windows connect to that server over SMB and offer the user's credentials (an
 NTLM hash) to whoever runs it. A recents entry on such a path is listed as unavailable without
 being touched. On macOS and Linux a Windows drive or UNC path is refused too, since it would
-otherwise resolve as a relative name inside the sidecar's working directory. A drive letter mapped
-to a share, or a share mounted under `/Volumes`, is a local path to the sidecar and is allowed: the
-OS connected it on the person's behalf. To keep the drive letter, the sidecar resolves links with
-Node's JavaScript `fs.realpath`, not `fs.promises.realpath`: on Windows the promise version is the
-native one, which turns a mapped drive into its UNC path, so a project there would be stored under
-a path the sidecar refuses and drop out of the nesting checks. A real path that still comes out as
-a network path (a link that points at a share) is refused like a typed one.
+otherwise resolve as a relative name inside the sidecar's working directory. Links are resolved
+with the native `fs.promises.realpath`, and a real path that comes out as a network path is refused
+like a typed one. That includes mapped network drives on Windows: the native realpath turns `Z:\`
+into its UNC path, so a picked folder or projects folder on a mapped drive is refused. v0.1 does
+not support projects on network or mapped network drives. A share mounted into the file system on
+macOS or Linux (under `/Volumes` or `/mnt`) looks like any local folder to the sidecar and is not
+detected.
 
 Residual risk, stated plainly: the sidecar cannot tell a folder the person picked in a dialog from
 a path the webview made up, because the webview sends both, and it cannot tell a projects folder
