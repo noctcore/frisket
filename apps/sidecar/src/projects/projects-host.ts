@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { realpath as realpathCallback } from 'node:fs';
-import { mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { mkdir, readdir, realpath as nativeRealpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type {
@@ -19,6 +17,7 @@ import {
 
 import { writeFileAtomic } from '../fs/atomic-write.ts';
 import { ProjectOperationError } from './errors.ts';
+import { type Identity, identityChain, identityOf } from './identity.ts';
 import { GitError, type GitRunner } from './git.ts';
 import { manifestPath, type ReadManifestResult, readProjectManifest } from './manifest.ts';
 import {
@@ -55,19 +54,14 @@ export interface ProjectsHostDeps {
   readonly now: () => Date;
   readonly newId?: () => string;
   readonly log?: (message: string) => void;
-  /** Resolves links to a real path; `realpathKeepingDrives` unless a test swaps it. */
+  /**
+   * Resolves links to a real path; the native `fs.promises.realpath` unless a test swaps in one
+   * that misses an alias. The guards never trust its spelling: they compare folder identities.
+   */
   readonly realpath?: (path: string) => Promise<string>;
   /** Reads a folder's manifest; injected so a test can see which folders are read. */
   readonly readManifest?: (root: string) => Promise<ReadManifestResult>;
 }
-
-/**
- * Node's JavaScript `fs.realpath`, not `fs.promises.realpath`. On Windows the promise version is
- * the native one, which turns a mapped network drive (`Z:\...`) into its UNC path, so a project on
- * a mapped drive would be stored and compared under a path the sidecar refuses. The JavaScript
- * version resolves links segment by segment and keeps the drive letter.
- */
-export const realpathKeepingDrives: (path: string) => Promise<string> = promisify(realpathCallback);
 
 export interface CreateProjectInput {
   readonly name: string;
@@ -114,6 +108,16 @@ const isMissing = (error: unknown): boolean => {
   const errno = errnoOf(error);
   return errno === 'ENOENT' || errno === 'ENOTDIR';
 };
+
+/** A path resolved to real form: the nearest existing folder and the missing segments below it. */
+interface ResolvedTarget {
+  readonly real: string;
+  readonly existing: string;
+  readonly rest: readonly string[];
+}
+
+const intersects = (chain: readonly (Identity | null)[], ids: ReadonlySet<Identity>): boolean =>
+  chain.some((id) => id !== null && ids.has(id));
 
 /** A folder created for a new project, and what to remove if the rest of create fails. */
 interface ClaimedFolder {
@@ -176,7 +180,8 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
   const newId = deps.newId ?? randomUUID;
   const log = deps.log ?? (() => undefined);
   const nowIso = (): string => deps.now().toISOString();
-  const realpath = deps.realpath ?? realpathKeepingDrives;
+  const realpath = deps.realpath ?? nativeRealpath;
+  const dirnameOf = (path: string): string => rules.path.dirname(path);
   const readManifest = deps.readManifest ?? readProjectManifest;
 
   /** The real path of `path`, refused when it resolves to a network path (a link to a share). */
@@ -262,20 +267,91 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
    * Throw when `folder` (a real path) cannot be the projects folder: a filesystem root, home, at
    * or inside a known project, or under any folder that holds a project.
    */
-  async function refuseInsideProject(folder: string): Promise<void> {
-    const problem = checkProjectsFolder(rules, {
-      folder,
-      home: await realpath(deps.home).catch(() => deps.home),
-      projectRoots: await knownRoots(),
-    });
+  async function refuseInsideProject(folder: ResolvedTarget): Promise<void> {
+    const home = await realpath(deps.home).catch(() => deps.home);
+    const projectRoots = await knownRoots();
+    // The string rules are the fast path and cover known projects whose folder is gone.
+    const problem = checkProjectsFolder(rules, { folder: folder.real, home, projectRoots });
     if (problem !== null) throw new ProjectOperationError(problem.code, problem.message);
-    await refuseUnderAnyProject(folder);
+    const chain = await identityChain(folder.existing, dirnameOf);
+    if (folder.rest.length === 0) {
+      const self = chain[0] ?? null;
+      if (chain.length === 1 || (self !== null && self === (await identityOf(home)))) {
+        throw new ProjectOperationError(
+          'unsafe-location',
+          'The projects folder cannot be a drive or the home folder; pick a folder in it.',
+        );
+      }
+    }
+    if (intersects(chain, await rootIdentities(projectRoots))) {
+      throw new ProjectOperationError(
+        'unsafe-location',
+        'The projects folder cannot be inside a project.',
+      );
+    }
+    await refuseUnderAnyProject(folder.real);
+  }
+
+  /** The identities of the known project roots that still exist. */
+  async function rootIdentities(roots: readonly string[]): Promise<Set<Identity>> {
+    const ids = await Promise.all(
+      roots.filter((root) => checkPathShape(rules, root) === null).map(identityOf),
+    );
+    return new Set(ids.filter((id) => id !== null));
+  }
+
+  /**
+   * The identity rules for a picked location, after the string rules. For an existing target the
+   * target itself is compared; a missing target cannot be home, a root or the projects folder
+   * (those exist, and the file system would have found them under this spelling), so only its
+   * existing ancestors are compared.
+   */
+  async function refusePickedByIdentity(
+    target: ResolvedTarget,
+    projectsFolder: string | null,
+    home: string,
+    projectRoots: readonly string[],
+  ): Promise<void> {
+    const takeOver = 'A project cannot take over a drive, the home folder or the projects folder.';
+    const chain = await identityChain(target.existing, dirnameOf);
+    const exists = target.rest.length === 0;
+    const self = exists ? (chain[0] ?? null) : null;
+    const parents = exists ? chain.slice(1) : chain;
+    // The folder directly above the target, when it exists.
+    const parent = exists
+      ? (chain[1] ?? null)
+      : target.rest.length === 1
+        ? (chain[0] ?? null)
+        : null;
+    if (exists && chain.length === 1) throw new ProjectOperationError('unsafe-location', takeOver);
+    if (self !== null && self === (await identityOf(home))) {
+      throw new ProjectOperationError('unsafe-location', takeOver);
+    }
+    if (projectsFolder !== null) {
+      const folderChain = await identityChain(projectsFolder, dirnameOf);
+      const folderId = folderChain[0] ?? null;
+      if (self !== null && folderChain.includes(self)) {
+        throw new ProjectOperationError('unsafe-location', takeOver);
+      }
+      if (folderId !== null && parents.includes(folderId) && parent !== folderId) {
+        throw new ProjectOperationError(
+          'unsafe-location',
+          'Inside the projects folder, a project goes directly in it.',
+        );
+      }
+    }
+    if (intersects(chain, await rootIdentities(projectRoots))) {
+      throw new ProjectOperationError(
+        'unsafe-location',
+        'A project cannot be created inside another project.',
+      );
+    }
   }
 
   async function claimDefaultFolder(name: string): Promise<ClaimedFolder> {
     const folder = await projectsFolderReal();
     // The setting is checked when it is saved; a settings file edited by hand is checked here.
-    await refuseInsideProject(folder);
+    await refuseInsideProject({ real: folder, existing: folder, rest: [] });
     const base = folderNameFor(name);
     for (let attempt = 1; attempt <= FOLDER_SUFFIX_MAX; attempt += 1) {
       const candidate = join(folder, attempt === 1 ? base : `${base}-${String(attempt)}`);
@@ -304,14 +380,15 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
    * The real path a picked location points at: `..` is resolved by `resolve`, symlinks by
    * `realpath` on the nearest part that exists, so the safety check sees where files would land.
    */
-  async function realTarget(picked: string): Promise<{ real: string; exists: boolean }> {
+  async function realTarget(picked: string): Promise<ResolvedTarget> {
     const resolved = rules.path.resolve(picked);
     const rest: string[] = [];
     let current = resolved;
     for (;;) {
       try {
-        const real = await resolveLocal(current);
-        return { real: rules.path.join(real, ...rest.reverse()), exists: rest.length === 0 };
+        const existing = await resolveLocal(current);
+        rest.reverse();
+        return { real: rules.path.join(existing, ...rest), existing, rest };
       } catch (error) {
         if (!isMissing(error)) throw error;
         const parent = rules.path.dirname(current);
@@ -325,15 +402,20 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
   async function claimPickedFolder(picked: string): Promise<ClaimedFolder> {
     const shape = checkPathShape(rules, picked);
     if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
-    const { real } = await realTarget(picked);
+    const target = await realTarget(picked);
+    const { real } = target;
     const home = await realpath(deps.home).catch(() => deps.home);
+    const projectsFolder = await projectsFolderIfPresent();
+    const projectRoots = await knownRoots();
+    // The string rules are the fast path and cover known projects whose folder is gone.
     const problem = checkPickedLocation(rules, {
       target: real,
       home,
-      projectsFolder: await projectsFolderIfPresent(),
-      projectRoots: await knownRoots(),
+      projectsFolder,
+      projectRoots,
     });
     if (problem !== null) throw new ProjectOperationError(problem.code, problem.message);
+    await refusePickedByIdentity(target, projectsFolder, home, projectRoots);
     await refuseUnderAnyProject(real);
     // One mkdir decides who owns the folder: it returns the first folder it made, or undefined
     // when the target was already there. Only a folder this call made is ever removed whole.
@@ -383,7 +465,12 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
     });
     if (!written.ok) {
       // The writer's message names paths: the log keeps it, the UI gets a message of its own.
-      log(`projects: template ${template.id} failed (${written.code}): ${written.message}`);
+      // Files the writer left behind (unsafe for it to remove) go with the folder create made:
+      // `rm` removes links inside it as links and never follows them.
+      const left = written.leftFiles?.length ?? 0;
+      log(
+        `projects: template ${template.id} failed (${written.code}), ${String(left)} files left: ${written.message}`,
+      );
       throw new ProjectOperationError(
         'template-failed',
         `The template could not be written (${written.code}).`,
@@ -650,7 +737,7 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
       return exclusive(async () => {
         const shape = checkPathShape(rules, folder);
         if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
-        await refuseInsideProject((await realTarget(folder)).real);
+        await refuseInsideProject(await realTarget(folder));
       });
     },
   };
