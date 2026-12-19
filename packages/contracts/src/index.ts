@@ -116,7 +116,18 @@ export {
 } from './projects.ts';
 export { RUST_EXPORTS } from './rust-exports.ts';
 export {
+  type ToolDetection,
+  ToolDetectionSchema,
+  type ToolId,
+  ToolIdSchema,
+  ToolchainDetectParamsSchema,
+  ToolchainDetectResultSchema,
+} from './toolchain.ts';
+export {
   DEFAULT_SETTINGS,
+  ONBOARDING_STEPS,
+  type OnboardingStep,
+  OnboardingStepSchema,
   type PermissionMode,
   PermissionModeSchema,
   type Settings,

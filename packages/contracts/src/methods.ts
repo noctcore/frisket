@@ -19,6 +19,7 @@ import {
   ProjectsRenameParamsSchema,
   ProjectsRenameResultSchema,
 } from './projects.ts';
+import { ToolchainDetectParamsSchema, ToolchainDetectResultSchema } from './toolchain.ts';
 import {
   SettingsGetParamsSchema,
   SettingsGetResultSchema,
@@ -96,6 +97,10 @@ export const METHODS = {
   'session.send': { params: SessionSendParamsSchema, result: SessionSendResultSchema },
   'session.interrupt': { params: SessionRefParamsSchema, result: AckResultSchema },
   'session.close': { params: SessionRefParamsSchema, result: AckResultSchema },
+  'toolchain.detect': {
+    params: ToolchainDetectParamsSchema,
+    result: ToolchainDetectResultSchema,
+  },
   'settings.get': { params: SettingsGetParamsSchema, result: SettingsGetResultSchema },
   'settings.update': { params: SettingsUpdateParamsSchema, result: SettingsUpdateResultSchema },
   'projects.create': { params: ProjectsCreateParamsSchema, result: ProjectsCreateResultSchema },
