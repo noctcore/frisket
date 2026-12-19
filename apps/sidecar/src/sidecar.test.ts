@@ -1,4 +1,10 @@
-import { DEFAULT_SETTINGS, type SidecarOutbound, SidecarOutboundSchema } from '@frisket/contracts';
+import {
+  DEFAULT_SETTINGS,
+  type DevServerStatus,
+  type SidecarEvent,
+  type SidecarOutbound,
+  SidecarOutboundSchema,
+} from '@frisket/contracts';
 import { ProviderRegistry } from '@frisket/providers';
 import { FakeProvider } from '@frisket/providers/testing';
 import { describe, expect, it } from 'vitest';
@@ -634,5 +640,100 @@ describe('grants', () => {
       { kind: 'response' },
     );
     expect(await request('g15', 'providers.detect', params)).toMatchObject(grantInvalid);
+  });
+});
+
+describe('devserver methods on the wire', () => {
+  function devHarness() {
+    const calls: string[] = [];
+    const status = (projectId: string, state: DevServerStatus['state']): DevServerStatus => ({
+      projectId,
+      state,
+      url: null,
+      port: null,
+      restarts: 0,
+      packageManager: null,
+      failure: null,
+    });
+    const out: SidecarOutbound[] = [];
+    let emit: (event: SidecarEvent) => void = () => undefined;
+    const sidecar = createSidecar(
+      new ProviderRegistry(),
+      {
+        write: (line) => out.push(SidecarOutboundSchema.parse(JSON.parse(line))),
+        log: () => undefined,
+      },
+      memorySettings(),
+      stubProjects({
+        remove: (projectId) => {
+          calls.push(`remove ${projectId}`);
+          return Promise.resolve();
+        },
+      }),
+      createGrantStore({ now }),
+      (send) => {
+        emit = send;
+        return {
+          start: (projectId) => {
+            calls.push(`start ${projectId}`);
+            return Promise.resolve(status(projectId, 'installing'));
+          },
+          stop: (projectId) => {
+            calls.push(`stop ${projectId}`);
+            return Promise.resolve(status(projectId, 'stopped'));
+          },
+          status: (projectId) => status(projectId, 'running'),
+          stopAll: () => {
+            calls.push('stopAll');
+            return Promise.resolve();
+          },
+        };
+      },
+    );
+    const request = async (id: string, method: string, params: unknown) => {
+      await sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
+      return out.find((message) => message.kind !== 'event' && message.id === id);
+    };
+    return {
+      sidecar,
+      calls,
+      out,
+      request,
+      emit: (event: SidecarEvent) => {
+        emit(event);
+      },
+    };
+  }
+
+  it('relays start, status and stop, and forwards devserver events', async () => {
+    const { calls, out, request, emit } = devHarness();
+    expect(await request('d1', 'devserver.start', { projectId: 'p1' })).toMatchObject({
+      result: { status: { projectId: 'p1', state: 'installing' } },
+    });
+    expect(await request('d2', 'devserver.status', { projectId: 'p1' })).toMatchObject({
+      result: { status: { state: 'running' } },
+    });
+    expect(await request('d3', 'devserver.stop', { projectId: 'p1' })).toMatchObject({
+      result: { status: { state: 'stopped' } },
+    });
+    expect(await request('d4', 'devserver.start', { projectId: '../x' })).toMatchObject({
+      kind: 'error',
+      error: { code: 'invalid-params' },
+    });
+    emit({ type: 'devserver.log', projectId: 'p1', phase: 'server', stream: 'stdout', line: 'hi' });
+    expect(out.at(-1)).toMatchObject({ kind: 'event', event: { type: 'devserver.log' } });
+    expect(calls).toEqual(['start p1', 'stop p1']);
+  });
+
+  it('stops the dev server before removing its project', async () => {
+    const { calls, request } = devHarness();
+    await request('r1', 'projects.remove', { projectId: 'p1' });
+    expect(calls).toEqual(['stop p1', 'remove p1']);
+  });
+
+  it('stops every dev server on shutdown', async () => {
+    const { sidecar, calls } = devHarness();
+    await sidecar.shutdown();
+    expect(calls).toEqual(['stopAll']);
   });
 });

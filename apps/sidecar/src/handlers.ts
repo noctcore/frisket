@@ -12,6 +12,7 @@ import {
 import { type ProviderRegistry, type ProviderSession, ProviderError } from '@frisket/providers';
 import type { z } from 'zod';
 
+import type { DevServers } from './devserver/dev-servers.ts';
 import type { GrantStore } from './grants/grant-store.ts';
 import { createToolchainDetector } from './toolchain/detect.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
@@ -53,6 +54,7 @@ export function createHandlers(
   settings: SettingsHost,
   projects: ProjectsHost,
   grants: GrantStore,
+  devServers: DevServers,
   detectTools: () => Promise<ToolDetection[]> = createToolchainDetector(),
 ): Handlers {
   return {
@@ -165,6 +167,8 @@ export function createHandlers(
       wireProject(await projects.rename(projectId, name)),
 
     'projects.remove': async ({ projectId }) => {
+      // A running server holds files in the folder (Windows refuses to delete them).
+      await devServers.stop(projectId);
       await projects.remove(projectId);
       return {};
     },
@@ -172,6 +176,13 @@ export function createHandlers(
     // Shell only: the shell's relay refuses it from the webview, so every grant follows a pick in
     // a native dialog.
     'grants.issue': ({ kind, path }) => Promise.resolve(grants.issue(kind, path)),
+
+    'devserver.start': async ({ projectId }) => ({ status: await devServers.start(projectId) }),
+
+    'devserver.stop': async ({ projectId }) => ({ status: await devServers.stop(projectId) }),
+
+    'devserver.status': ({ projectId }) =>
+      Promise.resolve({ status: devServers.status(projectId) }),
   };
 }
 
