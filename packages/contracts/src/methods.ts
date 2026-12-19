@@ -34,6 +34,7 @@ import {
   ProposalsApplyResultSchema,
   ProposalsCompareParamsSchema,
   ProposalsCompareResultSchema,
+  ProposalsDiscardParamsSchema,
   ProposalsDiscardResultSchema,
   ProposalsListParamsSchema,
   ProposalsListResultSchema,
@@ -149,7 +150,10 @@ export const METHODS = {
   },
   'proposals.list': { params: ProposalsListParamsSchema, result: ProposalsListResultSchema },
   'proposals.apply': { params: ProposalRefParamsSchema, result: ProposalsApplyResultSchema },
-  'proposals.discard': { params: ProposalRefParamsSchema, result: ProposalsDiscardResultSchema },
+  'proposals.discard': {
+    params: ProposalsDiscardParamsSchema,
+    result: ProposalsDiscardResultSchema,
+  },
   'proposals.compare': {
     params: ProposalsCompareParamsSchema,
     result: ProposalsCompareResultSchema,

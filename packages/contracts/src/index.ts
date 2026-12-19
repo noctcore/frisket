@@ -151,6 +151,7 @@ export {
   ProposalsApplyResultSchema,
   ProposalsCompareParamsSchema,
   ProposalsCompareResultSchema,
+  ProposalsDiscardParamsSchema,
   ProposalsDiscardResultSchema,
   ProposalsListParamsSchema,
   ProposalsListResultSchema,
