@@ -58,12 +58,20 @@ describe('useProjectFolder', () => {
     });
     expect(result.current).toEqual({ status: 'opening' });
     await waitFor(() => {
-      expect(result.current).toEqual({ status: 'open', rootPath: '/Users/ada/Frisket/ledgerly' });
+      expect(result.current).toEqual({
+        status: 'open',
+        rootPath: '/Users/ada/Frisket/ledgerly',
+        devices: [{ id: 'desktop', label: 'Desktop', width: 1280, height: 800 }],
+      });
     });
     rerender({ id: 'atlas' });
     expect(result.current).toEqual({ status: 'opening' });
     await waitFor(() => {
-      expect(result.current).toEqual({ status: 'open', rootPath: '/Users/ada/Frisket/atlas' });
+      expect(result.current).toEqual({
+        status: 'open',
+        rootPath: '/Users/ada/Frisket/atlas',
+        devices: [{ id: 'desktop', label: 'Desktop', width: 1280, height: 800 }],
+      });
     });
     expect(opened).toEqual([{ projectId: 'ledgerly' }, { projectId: 'atlas' }]);
   });
