@@ -26,6 +26,26 @@ export {
   SHELL_ONLY_METHODS,
 } from './methods.ts';
 export {
+  DEV_SERVER_LAST_LINES,
+  type DevServerFailure,
+  type DevServerFailureCode,
+  DevServerFailureCodeSchema,
+  DevServerFailureSchema,
+  DevServerLogEventSchema,
+  DevServerLogPhaseSchema,
+  DevServerRefParamsSchema,
+  DevServerStartResultSchema,
+  type DevServerState,
+  DevServerStateSchema,
+  type DevServerStatus,
+  DevServerStatusEventSchema,
+  DevServerStatusResultSchema,
+  DevServerStatusSchema,
+  DevServerStopResultSchema,
+  type PackageManagerRunner,
+  PackageManagerRunnerSchema,
+} from './devserver.ts';
+export {
   type GrantId,
   GrantIdSchema,
   type GrantKind,

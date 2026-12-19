@@ -1,5 +1,13 @@
 import type { z } from 'zod';
 
+import {
+  DevServerFailureCodeSchema,
+  DevServerFailureSchema,
+  DevServerRefParamsSchema,
+  DevServerStateSchema,
+  DevServerStatusSchema,
+  PackageManagerRunnerSchema,
+} from './devserver.ts';
 import { GrantKindSchema, GrantsIssueParamsSchema, GrantsIssueResultSchema } from './grants.ts';
 import {
   MethodNameSchema,
@@ -83,6 +91,12 @@ export const RUST_EXPORTS: readonly (readonly [string, z.ZodType])[] = [
   ['GrantKind', GrantKindSchema],
   ['GrantsIssueParams', GrantsIssueParamsSchema],
   ['GrantsIssueResult', GrantsIssueResultSchema],
+  ['DevServerState', DevServerStateSchema],
+  ['PackageManagerRunner', PackageManagerRunnerSchema],
+  ['DevServerFailureCode', DevServerFailureCodeSchema],
+  ['DevServerFailure', DevServerFailureSchema],
+  ['DevServerStatus', DevServerStatusSchema],
+  ['DevServerRefParams', DevServerRefParamsSchema],
   ['WireErrorCode', WireErrorCodeSchema],
   ['WireError', WireErrorSchema],
   ['RequestEnvelope', RequestEnvelopeSchema],
