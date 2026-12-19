@@ -296,24 +296,64 @@ mod job_tests {
     use super::*;
     use crate::sidecar::{RestartPolicy, Supervisor};
 
-    /// Launches PowerShell, which starts a long-running grandchild, writes its pid to `pid_file`
-    /// and then waits too. It never answers the sidecar protocol.
+    /// Environment variable that turns [`job_tree_child`] from a no-op into the sidecar stand-in.
+    const CHILD_DIR_ENV: &str = "FRISKET_JOB_TEST_DIR";
+    /// Upper bound for every wait on a process that has to start; generous because a loaded CI
+    /// runner can be slow, but a hang still ends in a clear failure.
+    const START_BUDGET: Duration = Duration::from_secs(60);
+
+    /// Launches this test binary itself as the sidecar stand-in, directly (no shell in between, so
+    /// nothing depends on how long a shell takes to start). It starts a long-running grandchild
+    /// and writes its pid to `grandchild.pid` in `dir`, and never answers the sidecar protocol.
     struct TreeLauncher {
-        pid_file: PathBuf,
+        dir: PathBuf,
     }
 
     impl Launcher for TreeLauncher {
         fn launch(&self) -> std::io::Result<Launched> {
-            let script = format!(
-                "$g = Start-Process -PassThru -WindowStyle Hidden ping -ArgumentList '-n','120','127.0.0.1'; \
-                 Set-Content -Path '{}' -Value $g.Id; \
-                 Start-Sleep -Seconds 120",
-                self.pid_file.display()
-            );
-            let mut command = Command::new("powershell");
-            command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-            spawn_command(command)
+            let mut command = Command::new(std::env::current_exe()?);
+            command
+                .args([
+                    "--exact",
+                    "sidecar::launcher::job_tests::job_tree_child",
+                    "--test-threads=1",
+                ])
+                .env(CHILD_DIR_ENV, &self.dir);
+            let launched = spawn_command(command)?;
+            // The child waits for this file before it starts the grandchild, so the grandchild
+            // is always created after the child joined the job object and never races it.
+            std::fs::write(self.dir.join("go"), "go")?;
+            Ok(launched)
         }
+    }
+
+    /// The sidecar stand-in. Under a normal test run it does nothing; the launcher runs it with
+    /// [`CHILD_DIR_ENV`] set.
+    #[test]
+    fn job_tree_child() {
+        let Some(dir) = std::env::var_os(CHILD_DIR_ENV).map(PathBuf::from) else {
+            return;
+        };
+        let started = std::time::Instant::now();
+        while !dir.join("go").exists() {
+            assert!(
+                started.elapsed() < START_BUDGET,
+                "the launcher never said go"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let grandchild = std::process::Command::new("ping")
+            .args(["-n", "120", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("ping starts");
+        // Written under another name and renamed, so the test never reads a half-written pid.
+        let pending = dir.join("grandchild.pid.tmp");
+        std::fs::write(&pending, grandchild.id().to_string()).expect("the pid file is written");
+        std::fs::rename(&pending, dir.join("grandchild.pid")).expect("the pid file is renamed");
+        std::thread::sleep(Duration::from_secs(120));
     }
 
     fn pid_is_running(pid: u32) -> bool {
@@ -325,15 +365,19 @@ mod job_tests {
     }
 
     async fn read_pid(file: &Path) -> u32 {
-        for _ in 0..200 {
+        let started = std::time::Instant::now();
+        while started.elapsed() < START_BUDGET {
             if let Ok(text) = std::fs::read_to_string(file) {
                 if let Ok(pid) = text.trim().parse() {
                     return pid;
                 }
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        panic!("the grandchild never reported its pid");
+        panic!(
+            "the grandchild never reported its pid within {} s",
+            START_BUDGET.as_secs()
+        );
     }
 
     /// Removes the temp folder and ends the grandchild when the test ends, even when it fails.
@@ -373,9 +417,7 @@ mod job_tests {
         };
         let pid_file = dir.join("grandchild.pid");
         let supervisor = Supervisor::new(
-            TreeLauncher {
-                pid_file: pid_file.clone(),
-            },
+            TreeLauncher { dir: dir.clone() },
             Arc::new(|_| {}),
             RestartPolicy::default(),
         );
