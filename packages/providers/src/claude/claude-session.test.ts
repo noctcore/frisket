@@ -328,25 +328,32 @@ describe('ClaudeSession', () => {
     await session.close();
   });
 
-  /** A session whose query starts the given CLI children and fails as the SDK does. */
+  /**
+   * A session whose query starts the given CLI children, runs `plan` against them and then fails
+   * as the SDK does. Children write on stdin cues from the plan, never on timers, so a slow
+   * process start cannot change the order of events.
+   */
   function failingSession(
-    children: readonly { script: string; startDelayMs?: number }[],
-    failAfterMs: number,
+    scripts: readonly string[],
+    plan: (kids: ChildProcess[]) => Promise<void>,
   ): ClaudeSession {
     const query = ((params: { options?: Options }) => {
       const spawnCli = params.options?.spawnClaudeCodeProcess;
       if (spawnCli === undefined) throw new Error('spawnClaudeCodeProcess is not set');
-      for (const { script } of children) {
-        const child = spawnCli({
+      const kids = scripts.map((script) => {
+        // The session's spawn hook hands back the real ChildProcess it started.
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
+        const child: ChildProcess = spawnCli({
           command: process.execPath,
           args: ['-e', script],
           env: {},
           signal: new AbortController().signal,
-        });
-        spawned.push(child as ChildLike);
-      }
+        }) as ChildProcess;
+        spawned.push(child);
+        return child;
+      });
       return (async function* () {
-        await new Promise((resolve) => setTimeout(resolve, failAfterMs));
+        await plan(kids);
         yield sdk.init();
         throw new Error('Claude Code process exited with code 1');
       })();
@@ -361,11 +368,24 @@ describe('ClaudeSession', () => {
     });
   }
 
+  const wait = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  const exited = (child: ChildProcess): Promise<unknown> =>
+    new Promise((resolve) => child.once('exit', resolve));
+  const WRITE_ON_CUE =
+    "process.stdin.once('data', () => { console.error('%MSG%'); process.exit(1); });";
+
   it('waits for the end of stderr from the moment the turn fails, not from the spawn', async () => {
-    // The SDK reports the failure at 600 ms; the CLI writes its last line at 900 ms.
+    // The SDK reports the failure well after the 500 ms bound of a wait that began at the spawn;
+    // the CLI writes its last words only when cued, just before the failure.
     const session = failingSession(
-      [{ script: "setTimeout(() => { console.error('late last words'); process.exit(1); }, 900)" }],
-      600,
+      [WRITE_ON_CUE.replace('%MSG%', 'late last words')],
+      async (kids) => {
+        await wait(700);
+        kids[0]?.stdin?.write('go');
+      },
     );
     const terminal = await session.send({ text: 'go' }).finished;
     expect((terminal as { message: string }).message).toContain('late last words');
@@ -375,13 +395,19 @@ describe('ClaudeSession', () => {
   it('keeps stderr per child, so a late write of an older child does not mix in', async () => {
     const session = failingSession(
       [
-        {
-          script:
-            "setTimeout(() => { console.error('OLD child noise'); }, 300); setInterval(() => {}, 1000)",
-        },
-        { script: "console.error('NEW child failure'); process.exit(1)" },
+        WRITE_ON_CUE.replace('%MSG%', 'OLD child noise').replace(
+          'process.exit(1)',
+          'setInterval(() => {}, 1000)',
+        ),
+        "console.error('NEW child failure'); process.exit(1)",
       ],
-      800,
+      async (kids) => {
+        const [older, newer] = kids;
+        if (older === undefined || newer === undefined) return;
+        await exited(newer);
+        older.stdin?.write('go');
+        await wait(300);
+      },
     );
     const terminal = await session.send({ text: 'go' }).finished;
     const message = (terminal as { message: string }).message;
