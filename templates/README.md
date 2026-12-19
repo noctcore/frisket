@@ -43,6 +43,8 @@ created with.
 
 ## Source stamps
 
-The template carries no source location stamps. `frisket/plugins.ts` returns the Vite plugins
-Frisket adds, and `vite.config.ts` runs them before the React plugin, so the stamp plugin is added
-there and no component file is edited by hand.
+`frisket/plugins.ts` returns the Vite plugins Frisket adds, and `vite.config.ts` runs them before
+the React plugin. Its `sourceStamps` plugin adds `data-src="<file>:<line>:<column>"` to every host
+element on the dev server only, so no component file carries a stamp by hand and a production
+build has none. The format and how selection reads it: ARCHITECTURE.md, Starter templates, Source
+stamps. The smoke test checks both the dev stamps and their absence from the build.
