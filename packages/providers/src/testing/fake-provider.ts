@@ -115,6 +115,8 @@ class FakeSession extends ProviderSession {
 
   protected override async runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
     const textParts: string[] = [];
+    // Like a real provider: the id of the conversation, the saved one when it is continued.
+    this.reportProviderSessionId(this.options.resumeSessionId ?? `fake-${this.id}`);
     const signal = this.ignoreAbort ? null : context.signal;
     for (const step of this.script(input)) {
       await wait(this.stepDelayMs, signal);

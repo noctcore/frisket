@@ -28,6 +28,10 @@ export type ClaudeSessionInit = SessionInit & {
   readonly env: Readonly<Record<string, string>>;
 };
 
+/** Said in the chat when the saved conversation could not be continued. */
+export const RESUME_FAILED_NOTICE =
+  'The earlier conversation could not be continued, so this is a new one.\n\n';
+
 /**
  * One Claude conversation. Each turn is one Agent SDK `query`, resumed from the previous turn's
  * SDK session id, against the user's own logged-in `claude` CLI. Filesystem settings are not
@@ -37,7 +41,9 @@ export class ClaudeSession extends ProviderSession {
   private readonly launch: Launch;
   private readonly queryFn: QueryFn;
   private readonly env: Readonly<Record<string, string>>;
-  private sdkSessionId: string | null = null;
+  private sdkSessionId: string | null;
+  /** True until a turn that resumed `resumeSessionId` got an answer, so a stale id is caught. */
+  private resumeUnconfirmed: boolean;
   /** The running turn's SDK query, so a forced stop can terminate its CLI child. */
   private running: { readonly turnId: number; readonly stream: ReturnType<QueryFn> } | null = null;
 
@@ -46,9 +52,35 @@ export class ClaudeSession extends ProviderSession {
     this.launch = init.launch;
     this.queryFn = init.query;
     this.env = init.env;
+    this.sdkSessionId = init.options.resumeSessionId ?? null;
+    this.resumeUnconfirmed = this.sdkSessionId !== null;
   }
 
   protected override async runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
+    if (!this.resumeUnconfirmed) return this.attempt(input, context);
+    const watch = { spoke: false };
+    const watching: TurnContext = {
+      ...context,
+      emit: (draft) => {
+        if (draft.type !== 'usage') watch.spoke = true;
+        context.emit(draft);
+      },
+    };
+    try {
+      const outcome = await this.attempt(input, watching);
+      this.resumeUnconfirmed = false;
+      return outcome;
+    } catch (error) {
+      // A saved session the CLI no longer has fails before it says anything: start a new one.
+      if (watch.spoke || context.signal.aborted) throw error;
+      this.resumeUnconfirmed = false;
+      this.sdkSessionId = null;
+      context.emit({ type: 'text', text: RESUME_FAILED_NOTICE });
+      return this.attempt(input, context);
+    }
+  }
+
+  private async attempt(input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
     const abortController = new AbortController();
     context.signal.addEventListener(
       'abort',
@@ -69,7 +101,10 @@ export class ClaudeSession extends ProviderSession {
         for (const draft of mapper.map(message)) context.emit(draft);
         // Kept as soon as the SDK reports it, so a turn that is interrupted or fails before its
         // result can still be resumed by the next one.
-        if (mapper.sdkSessionId !== null) this.sdkSessionId = mapper.sdkSessionId;
+        if (mapper.sdkSessionId !== null) {
+          this.sdkSessionId = mapper.sdkSessionId;
+          this.reportProviderSessionId(mapper.sdkSessionId);
+        }
       }
     } finally {
       if (this.running === running) this.running = null;

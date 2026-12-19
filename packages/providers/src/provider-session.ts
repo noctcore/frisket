@@ -62,6 +62,12 @@ export interface SessionOptions {
   readonly cwd: string;
   readonly model?: string;
   readonly systemPrompt?: string;
+  /**
+   * The provider's own id of an earlier conversation to continue, as saved from
+   * {@link ProviderSession.providerSessionId}. A provider that cannot find it starts fresh and
+   * says so in the conversation.
+   */
+  readonly resumeSessionId?: string;
 }
 
 /** Upper bounds on waiting for a provider, so a stuck provider cannot hang shutdown. */
@@ -131,6 +137,8 @@ export abstract class ProviderSession {
   private current: ActiveTurn | null = null;
   private closed = false;
   private readonly permissions: PermissionBroker;
+  private savedProviderId: string | null = null;
+  private readonly providerIdListeners = new Set<(id: string) => void>();
 
   constructor(init: SessionInit) {
     this.id = init.id;
@@ -157,6 +165,35 @@ export abstract class ProviderSession {
   /** Push-style access to the same events. Returns the unsubscribe function. */
   onEvent(listener: (event: SessionEvent) => void): () => void {
     return this.channel.subscribe(listener);
+  }
+
+  /**
+   * The provider's own id of this conversation, once it reported one; what a later session
+   * passes as `resumeSessionId` to continue it. Null before the first turn reports it.
+   */
+  get providerSessionId(): string | null {
+    return this.savedProviderId;
+  }
+
+  /** Called each time the provider reports (or changes) its id of this conversation. */
+  onProviderSessionId(listener: (id: string) => void): () => void {
+    this.providerIdListeners.add(listener);
+    return () => {
+      this.providerIdListeners.delete(listener);
+    };
+  }
+
+  /** For a provider: record the id it gave this conversation. Repeats of the same id are ignored. */
+  protected reportProviderSessionId(id: string): void {
+    if (id === this.savedProviderId) return;
+    this.savedProviderId = id;
+    for (const listener of this.providerIdListeners) {
+      try {
+        listener(id);
+      } catch {
+        // A listener that throws never affects the turn.
+      }
+    }
   }
 
   /** Start a turn. Throws a {@link ProviderError} when the session cannot take one now. */
