@@ -110,6 +110,10 @@ export function createSidecar(
     projects,
     store: createProposalStore({ git: createGitPlumbing(), now, log: io.log }),
     log: io.log,
+    applyDirectly: () => settings.current().proposalMode === 'apply-directly',
+    emit: (event) => {
+      send({ v: PROTOCOL_VERSION, kind: 'event', event });
+    },
   });
   const handlers = createHandlers(
     {
