@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { DevServerLogEventSchema, DevServerStatusEventSchema } from './devserver.ts';
 import { MethodNameSchema } from './methods.ts';
 import { ProjectErrorCodeSchema } from './projects.ts';
 import { ProviderErrorCodeSchema } from './provider.ts';
@@ -83,6 +84,8 @@ export const SessionEventEnvelopeSchema = z.object({
 export const SidecarEventSchema = z.discriminatedUnion('type', [
   SidecarReadyEventSchema,
   SessionEventEnvelopeSchema,
+  DevServerLogEventSchema,
+  DevServerStatusEventSchema,
 ]);
 export type SidecarEvent = z.infer<typeof SidecarEventSchema>;
 

@@ -287,6 +287,12 @@ pub enum MethodName {
     SessionPermissionReply,
     #[serde(rename = "grants.issue")]
     GrantsIssue,
+    #[serde(rename = "devserver.start")]
+    DevserverStart,
+    #[serde(rename = "devserver.stop")]
+    DevserverStop,
+    #[serde(rename = "devserver.status")]
+    DevserverStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -433,6 +439,70 @@ pub struct GrantsIssueResult {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DevServerState {
+    #[serde(rename = "installing")]
+    Installing,
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "restarting")]
+    Restarting,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PackageManagerRunner {
+    #[serde(rename = "pnpm")]
+    Pnpm,
+    #[serde(rename = "corepack")]
+    Corepack,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DevServerFailureCode {
+    #[serde(rename = "package-manager-missing")]
+    PackageManagerMissing,
+    #[serde(rename = "app-missing")]
+    AppMissing,
+    #[serde(rename = "install-failed")]
+    InstallFailed,
+    #[serde(rename = "crashed")]
+    Crashed,
+    #[serde(rename = "port-unavailable")]
+    PortUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevServerFailure {
+    pub code: DevServerFailureCode,
+    pub message: String,
+    pub last_lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevServerStatus {
+    pub project_id: String,
+    pub state: DevServerState,
+    pub url: Option<String>,
+    pub port: Option<u64>,
+    pub restarts: u64,
+    pub package_manager: Option<PackageManagerRunner>,
+    pub failure: Option<DevServerFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevServerRefParams {
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WireErrorCode {
     #[serde(rename = "parse-error")]
     ParseError,
@@ -552,6 +622,37 @@ pub struct SidecarEventSessionEvent {
     pub event: SessionEvent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SidecarEventDevserverLogPhase {
+    #[serde(rename = "install")]
+    Install,
+    #[serde(rename = "server")]
+    Server,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SidecarEventDevserverLogStream {
+    #[serde(rename = "stdout")]
+    Stdout,
+    #[serde(rename = "stderr")]
+    Stderr,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarEventDevserverLog {
+    pub project_id: String,
+    pub phase: SidecarEventDevserverLogPhase,
+    pub stream: SidecarEventDevserverLogStream,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarEventDevserverStatus {
+    pub status: DevServerStatus,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SidecarEvent {
@@ -559,6 +660,10 @@ pub enum SidecarEvent {
     SidecarReady(SidecarEventSidecarReady),
     #[serde(rename = "session.event")]
     SessionEvent(SidecarEventSessionEvent),
+    #[serde(rename = "devserver.log")]
+    DevserverLog(SidecarEventDevserverLog),
+    #[serde(rename = "devserver.status")]
+    DevserverStatus(SidecarEventDevserverStatus),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

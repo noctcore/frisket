@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+import {
+  DevServerRefParamsSchema,
+  DevServerStartResultSchema,
+  DevServerStatusResultSchema,
+  DevServerStopResultSchema,
+} from './devserver.ts';
 import { GrantIdSchema, GrantsIssueParamsSchema, GrantsIssueResultSchema } from './grants.ts';
 import { AbsolutePathSchema } from './paths.ts';
 import {
@@ -119,6 +125,9 @@ export const METHODS = {
     result: AckResultSchema,
   },
   'grants.issue': { params: GrantsIssueParamsSchema, result: GrantsIssueResultSchema },
+  'devserver.start': { params: DevServerRefParamsSchema, result: DevServerStartResultSchema },
+  'devserver.stop': { params: DevServerRefParamsSchema, result: DevServerStopResultSchema },
+  'devserver.status': { params: DevServerRefParamsSchema, result: DevServerStatusResultSchema },
 } as const;
 
 export type MethodName = keyof typeof METHODS;

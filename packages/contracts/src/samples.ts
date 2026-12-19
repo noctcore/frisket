@@ -42,6 +42,13 @@ export const WIRE_SAMPLES: {
     {
       v: 1,
       kind: 'request',
+      id: 'd1',
+      method: 'devserver.start',
+      params: { projectId: 'ledgerly-4f2a' },
+    },
+    {
+      v: 1,
+      kind: 'request',
       id: 'g1',
       method: 'grants.issue',
       params: { kind: 'project-location', path: 'C:\\Users\\me\\Sites\\Ledgerly' },
@@ -202,6 +209,53 @@ export const WIRE_SAMPLES: {
       event: {
         type: 'session.event',
         event: { type: 'text', sessionId: 's1', turnId: 1, text: 'Hello' },
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'devserver.log',
+        projectId: 'ledgerly-4f2a',
+        phase: 'server',
+        stream: 'stdout',
+        line: '  Local:   http://127.0.0.1:51234/',
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'devserver.status',
+        status: {
+          projectId: 'ledgerly-4f2a',
+          state: 'failed',
+          url: 'http://127.0.0.1:51234/',
+          port: 51234,
+          restarts: 3,
+          packageManager: 'corepack',
+          failure: {
+            code: 'crashed',
+            message: 'the dev server kept crashing',
+            lastLines: ['Error: Cannot find module', 'exit code 1'],
+          },
+        },
+      },
+    },
+    {
+      v: 1,
+      kind: 'response',
+      id: 'd1',
+      result: {
+        status: {
+          projectId: 'ledgerly-4f2a',
+          state: 'installing',
+          url: null,
+          port: null,
+          restarts: 0,
+          packageManager: 'pnpm',
+          failure: null,
+        },
       },
     },
     {
