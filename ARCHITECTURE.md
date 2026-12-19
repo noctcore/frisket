@@ -573,14 +573,34 @@ as a proposal that could no longer be listed; the removal never touches `.friske
 with a turn or capture in flight in this sidecar answers `proposal-pending` right away instead of
 waiting behind the capture until its deadline runs out.
 
+**The sidecar says when proposals changed.** After every turn's capture it pushes a
+`proposals.changed` event (project, the turn's prompt, and the Apply directly outcome:
+`appliedCommit` or `applyError`), so the UI lists again instead of polling.
+
+**Reviewing in the UI.** `apps/desktop/src/features/proposals/` holds the review: one
+`ProposalStore` per sidecar client (the list, the action in flight, the overwrite question and the
+notes the chat shows), the Proposal section in the inspector under the Selection section, a dashed
+Review item in the rail and a line in the chat while a proposal waits. The diff is parsed from the
+wire patch, which is made without rename detection, so a deleted and an added file with the same
+text are shown as one rename. Files start open in list order while they fit a 60 line budget; a file
+over 80 diff lines starts collapsed, and every file does when the whole diff is over 400; an open
+file renders 300 lines at a time and cuts a line at 400 characters, saying how much is hidden. Lines
+carry a + or - sign and a spoken word, not only a tint, and syntax tints are checked for 4.5:1 on
+every line background in both themes. Apply has a shortcut (Cmd+Enter, Ctrl+Enter on Windows and
+Linux) that fires only from the panel or with nothing focused, never while typing in a field.
+Discard that the sidecar refuses with `proposal-conflict` asks in the panel before it is sent again
+with `overwrite`. What each action did is a line in the chat under the turn that made the change;
+those lines live for the app session and are not written to the transcript. The empty panel shows
+the last one too.
+
 ## Settings
 
 Durable app settings live in one file, `settings.json`, owned by the sidecar and reached through
 `settings.get` and `settings.update` (a partial patch; `null` clears a nullable field, unknown
 fields are refused). `SettingsSchema` in contracts holds `version`, `projectsFolder` (null until
 onboarding picks one), `defaultProviderId`, `defaultModel` (null for the provider default),
-`permissionMode`, `allowApiKey` (off), `theme` (`system`, `light`, `dark`) and `claudePath` (null to
-search PATH).
+`permissionMode`, `proposalMode`, `allowApiKey` (off), `theme` (`system`, `light`, `dark`) and
+`claudePath` (null to search PATH).
 
 - **The sidecar hosts the file**, not the Rust shell: the sidecar is the process that touches the
   file system, and the shell stays free of app logic. It resolves the app config
@@ -619,6 +639,11 @@ search PATH).
   (the default: edits inside the project run as proposals, shell commands ask) and
   `trust-project` (tools acting inside the project run). Reading never asks, and nothing outside
   the project folder is approved without asking in any mode.
+- **Proposal modes** decide what happens when a turn changed files: `propose-first` (the
+  default, version 3 of the file) leaves a pending proposal for review; `apply-directly` applies
+  it as soon as the capture ends, and when that Apply is refused the proposal simply waits, with
+  the reason on the `proposals.changed` event. Either way the change is one commit, and the next
+  request waits until nothing is pending.
 - **The API key opt-in** comes from `allowApiKey`, read each time the Claude CLI starts.
   `FRISKET_ALLOW_API_KEY` still wins when it is set: `1` allows, any other value refuses.
 
@@ -1057,7 +1082,8 @@ Escape clears the selection unless focus is in a field, a picker, a dialog or a 
 or menu is open. Selecting is by pointer only; a keyboard path comes with the Layers panel.
 
 **Inspector.** `features/inspector/Inspector.tsx` is the column beside the proofs (below them under
-the 2xl breakpoint): a stack of sections. The Selection section names the element, opens the Code
+the 2xl breakpoint, 400 px wide there so the proposal's diff stays readable): a stack of
+sections, the Selection section first and the Proposal section under it. The Selection section names the element, opens the Code
 view at the stamp's file and line, lists its size in each shown proof and its text, and reads each
 new selection once through one polite live region.
 
