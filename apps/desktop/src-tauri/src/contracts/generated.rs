@@ -368,6 +368,14 @@ pub enum MethodName {
     TranscriptsRead,
     #[serde(rename = "session.permission-reply")]
     SessionPermissionReply,
+    #[serde(rename = "proposals.list")]
+    ProposalsList,
+    #[serde(rename = "proposals.apply")]
+    ProposalsApply,
+    #[serde(rename = "proposals.discard")]
+    ProposalsDiscard,
+    #[serde(rename = "proposals.compare")]
+    ProposalsCompare,
     #[serde(rename = "grants.issue")]
     GrantsIssue,
     #[serde(rename = "devserver.start")]
@@ -653,6 +661,10 @@ pub enum WireErrorProjectCode {
     TemplateFailed,
     #[serde(rename = "templates-missing")]
     TemplatesMissing,
+    #[serde(rename = "proposal-pending")]
+    ProposalPending,
+    #[serde(rename = "unknown-proposal")]
+    UnknownProposal,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
