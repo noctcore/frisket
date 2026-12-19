@@ -1017,11 +1017,13 @@ with the proof origin as the target origin, never `*`.
 The dev server is a loopback page any site in the person's browser could try to frame, so the
 overlay talks only to the studio. `selectionOverlay` builds the studio origins once: the desktop
 app's own (`tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`) plus each
-exact http(s) origin in `FRISKET_STUDIO_ORIGIN` (anything that is not an exact origin, such as a
-wildcard or a path, is dropped; with no value there is none). The browser dev shell names its own
-origins when it starts the sidecar (`vite-plugins/sidecar-bridge.ts`), `pnpm tauri dev` names the
-dev URL's origin (`src-tauri/src/sidecar/launcher.rs`, debug launcher only), the sidecar passes
-the value on to each dev server (`devServerEnv`), and a packaged app sets none. With that list:
+exact loopback origin (`http://127.0.0.1:<port>` or `http://localhost:<port>`) in
+`FRISKET_STUDIO_ORIGIN`; anything else, such as another host, https, a wildcard or a path, is
+dropped, and with no value there is none. The browser dev shell names its own origins when it
+starts the sidecar (`vite-plugins/sidecar-bridge.ts`), `pnpm tauri dev` names the dev URL's origin
+(`src-tauri/src/sidecar/launcher.rs`, debug launcher only), the sidecar passes the value on to each
+dev server (`devServerEnv`), and a packaged app removes any inherited value before it starts the
+sidecar. With that list:
 
 - every dev server response carries `Content-Security-Policy: frame-ancestors <studio origins>`,
   so a browser refuses to show the app inside any other site;
@@ -1047,8 +1049,8 @@ stamp, its file and line, the project path, the element's tag, component, text a
 where each proof shows it. A click in one proof shows the same stamp and instance in the others;
 after a hot reload each overlay looks the stamp up again and reports its new box and text, or none.
 The selection survives while any shown proof that answered still has the stamp and clears when
-none does (a hidden proof's last answer is dropped; an answer that changes nothing does not
-re-render); a stamp is a source position, so an edit that moves another element onto that line and
+none does (a hidden proof's last answer is dropped; a reloading proof's answer is dropped too, but
+nothing clears until it answers again; an answer that changes nothing does not re-render); a stamp is a source position, so an edit that moves another element onto that line and
 column selects that element. The ring and its `width×height` tag are drawn by the shell above the
 scaled frame (accent with an accent-ink edge, system highlight colours in forced colors).
 Escape clears the selection unless focus is in a field, a picker, a dialog or a menu, or a dialog
