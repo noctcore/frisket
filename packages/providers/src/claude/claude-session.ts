@@ -28,6 +28,11 @@ export type ClaudeSessionInit = SessionInit & {
   readonly env: Readonly<Record<string, string>>;
 };
 
+/** True for the CLI's answer to a resume of a session it does not have. */
+function isMissingSession(error: unknown): boolean {
+  return error instanceof Error && /no conversation found/i.test(error.message);
+}
+
 /** Said in the chat when the saved conversation could not be continued. */
 export const RESUME_FAILED_NOTICE =
   'The earlier conversation could not be continued, so this is a new one.\n\n';
@@ -44,6 +49,8 @@ export class ClaudeSession extends ProviderSession {
   private sdkSessionId: string | null;
   /** True until a turn that resumed `resumeSessionId` got an answer, so a stale id is caught. */
   private resumeUnconfirmed: boolean;
+  /** The id the SDK gave a resumed turn that has not succeeded yet. */
+  private unconfirmedId: string | null = null;
   /** The running turn's SDK query, so a forced stop can terminate its CLI child. */
   private running: { readonly turnId: number; readonly stream: ReturnType<QueryFn> } | null = null;
 
@@ -69,10 +76,13 @@ export class ClaudeSession extends ProviderSession {
     try {
       const outcome = await this.attempt(input, watching);
       this.resumeUnconfirmed = false;
+      this.sdkSessionId = this.unconfirmedId ?? this.sdkSessionId;
+      if (this.sdkSessionId !== null) this.reportProviderSessionId(this.sdkSessionId);
       return outcome;
     } catch (error) {
-      // A saved session the CLI no longer has fails before it says anything: start a new one.
-      if (watch.spoke || context.signal.aborted) throw error;
+      // Only a saved session the CLI no longer has starts a new one. A logged-out CLI, a crash
+      // or a missing binary must not: the retry would overwrite the saved conversation.
+      if (watch.spoke || context.signal.aborted || !isMissingSession(error)) throw error;
       this.resumeUnconfirmed = false;
       this.sdkSessionId = null;
       context.emit({ type: 'text', text: RESUME_FAILED_NOTICE });
@@ -102,8 +112,13 @@ export class ClaudeSession extends ProviderSession {
         // Kept as soon as the SDK reports it, so a turn that is interrupted or fails before its
         // result can still be resumed by the next one.
         if (mapper.sdkSessionId !== null) {
-          this.sdkSessionId = mapper.sdkSessionId;
-          this.reportProviderSessionId(mapper.sdkSessionId);
+          // A resumed session names its conversation only once the resume worked, so a failed
+          // turn never replaces the saved id.
+          if (this.resumeUnconfirmed) this.unconfirmedId = mapper.sdkSessionId;
+          else {
+            this.sdkSessionId = mapper.sdkSessionId;
+            this.reportProviderSessionId(mapper.sdkSessionId);
+          }
         }
       }
     } finally {
