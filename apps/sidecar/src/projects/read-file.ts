@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, realpath as nativeRealpath } from 'node:fs/promises';
+import { lstat, open as nativeOpen, realpath as nativeRealpath } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 
 import { PROJECT_FILE_MAX_BYTES, ProjectFilePathSchema } from '@frisket/contracts';
@@ -12,6 +12,8 @@ export interface ReadProjectFileDeps {
   readonly rules?: PathRules;
   /** The native `fs.promises.realpath` unless a test swaps one in. */
   readonly realpath?: (path: string) => Promise<string>;
+  /** The native `fs.promises.open` unless a test swaps one in. */
+  readonly open?: typeof nativeOpen;
   readonly maxBytes?: number;
 }
 
@@ -50,7 +52,7 @@ function checkResolved(rules: PathRules, real: string, rootReal: string): void {
  * file, and it does not follow a final link where the platform can (`O_NOFOLLOW`). After the open the path is resolved and checked again, and the
  * file it names must be the opened handle (same device and inode, neither zero), so a folder on
  * the way swapped for a link between the check and the open is refused on every platform. A file
- * with more than one hard link is refused (it may be a file outside the project), and so is one
+ * with more than one hard link (or none reported) is refused (it may be a file outside the project), and so is one
  * over the cap or one that is not UTF-8 text. Messages never carry a path: the UI knows which file
  * it asked for.
  */
@@ -68,6 +70,7 @@ export async function readProjectFile(
     throw new ProjectOperationError('invalid-input', 'This is not a file path inside the project.');
   }
   const realpath = deps.realpath ?? nativeRealpath;
+  const open = deps.open ?? nativeOpen;
   const maxBytes = deps.maxBytes ?? PROJECT_FILE_MAX_BYTES;
 
   const rootReal = await realpath(root).catch(() => {
@@ -85,7 +88,11 @@ export async function readProjectFile(
   try {
     const info = await handle.stat({ bigint: true });
     if (!info.isFile()) throw unavailable('This is not a file.');
-    if (info.nlink > 1n) throw unavailable('The file has more than one link, so it is not shown.');
+    // Exactly one link: more may be a file outside the project, and a runtime that reports none
+    // has told nothing, so it fails closed like a zero device or inode.
+    if (info.nlink !== 1n) {
+      throw unavailable('The file does not have exactly one link, so it is not shown.');
+    }
     const again = await realpath(real).catch(() => {
       throw unavailable('The file changed while it was opened.');
     });

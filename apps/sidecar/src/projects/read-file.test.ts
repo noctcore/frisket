@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, open, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -92,6 +92,22 @@ describe('readProjectFile', () => {
       codeOf(readProjectFile(root, 'app/big.txt', { maxBytes: 64 })),
     ]);
     expect(codes).toEqual(Array(4).fill('file-unavailable'));
+  });
+
+  it('refuses a handle that reports no link count, failing closed', async () => {
+    const noLinks: typeof open = async (...args) => {
+      const handle = await open(...args);
+      const stat = handle.stat.bind(handle);
+      return Object.assign(handle, {
+        stat: async (options?: { bigint?: boolean }) => {
+          const info = await stat({ bigint: true });
+          return options?.bigint === true ? Object.assign(info, { nlink: 0n }) : info;
+        },
+      });
+    };
+    expect(await codeOf(readProjectFile(root, 'app/src/App.tsx', { open: noLinks }))).toBe(
+      'file-unavailable',
+    );
   });
 
   it('refuses a hard link, which may be a file outside the project', async () => {
