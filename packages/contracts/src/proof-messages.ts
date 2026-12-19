@@ -185,6 +185,29 @@ export const ProofCapturedMessageSchema = z.strictObject({
 });
 export type ProofCapturedMessage = z.infer<typeof ProofCapturedMessageSchema>;
 
+/** The most elements the shell asks a frame to keep track of for comment pins. */
+export const PROOF_MESSAGE_MAX_PINS = 200;
+
+/** One element the shell pins a comment to: its stamp and instance. */
+export const ProofPinSchema = z.strictObject({ stamp: StampSchema, index: IndexSchema });
+export type ProofPin = z.infer<typeof ProofPinSchema>;
+
+/**
+ * Where the pinned elements are in this frame now, after a `pins`, a scroll, a resize or a hot
+ * reload, in the order they were asked for; `rect` is null for an element the frame does not
+ * have.
+ */
+export const ProofPinRectsMessageSchema = z.strictObject({
+  frisket: z.literal(PROOF_MESSAGE_VERSION),
+  type: z.literal('pinRects'),
+  pins: z
+    .array(
+      z.strictObject({ stamp: StampSchema, index: IndexSchema, rect: ProofRectSchema.nullable() }),
+    )
+    .max(PROOF_MESSAGE_MAX_PINS),
+});
+export type ProofPinRectsMessage = z.infer<typeof ProofPinRectsMessageSchema>;
+
 /** The person pressed Escape inside the frame. */
 export const ProofClearMessageSchema = z.strictObject({
   frisket: z.literal(PROOF_MESSAGE_VERSION),
@@ -197,6 +220,7 @@ export const ProofFrameMessageSchema = z.discriminatedUnion('type', [
   ProofRectMessageSchema,
   ProofClearMessageSchema,
   ProofCapturedMessageSchema,
+  ProofPinRectsMessageSchema,
 ]);
 export type ProofFrameMessage = z.infer<typeof ProofFrameMessageSchema>;
 
@@ -208,7 +232,9 @@ export const PROOF_MESSAGE_MAX_SCALE = 8;
  * A message from the shell to a frame. `hello` tells the overlay the shell's origin (the overlay
  * answers only to the origin that said hello from its parent window); `show` outlines the element
  * with that stamp and instance, or nothing when `stamp` is null; `capture` asks for that element's
- * detail and crop, answered by one `captured` with the same id; `view` says how much the shell
+ * detail and crop, answered by one `captured` with the same id; `pins` names the elements
+ * comments are pinned to, which the overlay then measures and reports in `pinRects` (an empty
+ * list stops it); `view` says how much the shell
  * scales the frame's paint, so the overlay can draw its hover outline at a visible width. The
  * shell always posts with the proof origin as the target origin, never `*`.
  */
@@ -226,6 +252,11 @@ export const ProofShellMessageSchema = z.discriminatedUnion('type', [
     id: ProofCaptureIdSchema,
     stamp: StampSchema,
     index: IndexSchema,
+  }),
+  z.strictObject({
+    frisket: z.literal(PROOF_MESSAGE_VERSION),
+    type: z.literal('pins'),
+    pins: z.array(ProofPinSchema).max(PROOF_MESSAGE_MAX_PINS),
   }),
   z.strictObject({
     frisket: z.literal(PROOF_MESSAGE_VERSION),

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { COMMENTS_PER_TURN_MAX, CommentTextSchema } from './comments.ts';
 import { pngDataUrlData, pngSize } from './png.ts';
 import {
   PROOF_CROP_MAX_CHARS,
@@ -69,6 +70,25 @@ export const SelectionContextSchema = z.strictObject({
   trimmed: z.array(SelectionTrimPartSchema).max(3),
 });
 export type SelectionContextWire = z.infer<typeof SelectionContextSchema>;
+
+/**
+ * One comment a Send to agent carries: the person's words and the element it is pinned to. A
+ * comment goes without a crop, so its context names none.
+ */
+export const CommentRequestSchema = z.strictObject({
+  comment: CommentTextSchema,
+  selection: SelectionContextSchema.refine(
+    (context) => context.crop === null,
+    'a comment goes without a crop',
+  ),
+});
+export type CommentRequestWire = z.infer<typeof CommentRequestSchema>;
+
+/** The comments of one Send to agent, at least one. */
+export const CommentRequestsSchema = z
+  .array(CommentRequestSchema)
+  .min(1)
+  .max(COMMENTS_PER_TURN_MAX);
 
 /** An image a turn sends to the agent: base64 PNG data, checked by its header. */
 export const TurnImageSchema = z

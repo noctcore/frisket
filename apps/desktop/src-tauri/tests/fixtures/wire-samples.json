@@ -70,6 +70,64 @@
     {
       "v": 1,
       "kind": "request",
+      "id": "r3c",
+      "method": "session.send",
+      "params": {
+        "sessionId": "s1",
+        "text": "Make the changes these comments ask for.",
+        "comments": [
+          {
+            "comment": "Two bars read as a pause icon.\nTry three.",
+            "selection": {
+              "stamp": "src/sections/Header.tsx:18:9",
+              "file": "app/src/sections/Header.tsx",
+              "line": 18,
+              "column": 9,
+              "tag": "button",
+              "component": null,
+              "text": "",
+              "html": null,
+              "styles": [],
+              "crop": null,
+              "cropNote": "Sent from a comment, so no crop was taken.",
+              "trimmed": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
+      "id": "c1",
+      "method": "comments.add",
+      "params": {
+        "projectId": "ledgerly-4f2a",
+        "element": {
+          "stamp": "src/sections/Header.tsx:18:9",
+          "index": 0,
+          "device": "tablet",
+          "tag": "button",
+          "component": null,
+          "text": ""
+        },
+        "text": "Two bars read as a pause icon."
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
+      "id": "c2",
+      "method": "comments.resolve",
+      "params": {
+        "projectId": "ledgerly-4f2a",
+        "commentId": "0b9d3a52-6a3e-4f43",
+        "resolved": true
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
       "id": "r4",
       "method": "settings.update",
       "params": {

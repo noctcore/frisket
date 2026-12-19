@@ -386,6 +386,16 @@ pub enum MethodName {
     DevserverStop,
     #[serde(rename = "devserver.status")]
     DevserverStatus,
+    #[serde(rename = "comments.list")]
+    CommentsList,
+    #[serde(rename = "comments.add")]
+    CommentsAdd,
+    #[serde(rename = "comments.resolve")]
+    CommentsResolve,
+    #[serde(rename = "comments.remove")]
+    CommentsRemove,
+    #[serde(rename = "comments.markSent")]
+    CommentsMarkSent,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -532,6 +542,56 @@ pub struct SessionSendParamsImagesItem {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsCommentsItemSelectionStylesItem {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsCommentsItemSelectionCrop {
+    pub image: u64,
+    pub width: u64,
+    pub height: u64,
+    pub thumbnail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionSendParamsCommentsItemSelectionTrimmedItem {
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "html")]
+    Html,
+    #[serde(rename = "styles")]
+    Styles,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsCommentsItemSelection {
+    pub stamp: String,
+    pub file: String,
+    pub line: u64,
+    pub column: u64,
+    pub tag: String,
+    pub component: Option<String>,
+    pub text: String,
+    pub html: Option<String>,
+    pub styles: Vec<SessionSendParamsCommentsItemSelectionStylesItem>,
+    pub crop: Option<SessionSendParamsCommentsItemSelectionCrop>,
+    pub crop_note: Option<String>,
+    pub trimmed: Vec<SessionSendParamsCommentsItemSelectionTrimmedItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsCommentsItem {
+    pub comment: String,
+    pub selection: SessionSendParamsCommentsItemSelection,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionSendParams {
     pub session_id: String,
     pub text: String,
@@ -539,6 +599,8 @@ pub struct SessionSendParams {
     pub selection: Option<SessionSendParamsSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<Vec<SessionSendParamsImagesItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<Vec<SessionSendParamsCommentsItem>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -731,6 +793,12 @@ pub enum WireErrorProjectCode {
     ProposalConflict,
     #[serde(rename = "file-unavailable")]
     FileUnavailable,
+    #[serde(rename = "comments-unavailable")]
+    CommentsUnavailable,
+    #[serde(rename = "comments-full")]
+    CommentsFull,
+    #[serde(rename = "unknown-comment")]
+    UnknownComment,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
