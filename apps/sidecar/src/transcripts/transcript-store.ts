@@ -89,6 +89,8 @@ async function keepOutOfGit(dir: string): Promise<void> {
   if (created) return;
   // Something is there. Git ignores a symlinked or empty .gitignore, so only a regular file
   // holding exactly the rule is accepted; a regular file with other content is rewritten.
+  // Windows has no O_NOFOLLOW, so a link is refused here first (see writeRegular).
+  if (!(await lstat(path)).isFile()) throw new Error(`${path} is not a regular file`);
   const handle = await open(path, openFlags(constants.O_RDWR, 0), 0o600);
   try {
     const info = await handle.stat();
