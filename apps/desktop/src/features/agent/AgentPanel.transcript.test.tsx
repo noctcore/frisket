@@ -13,6 +13,9 @@ import { RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
 import { AgentPanel } from './AgentPanel.tsx';
+import { useAgentChat } from './AgentPanel.hooks.ts';
+import { CROP_NOT_RESENT, resendable } from './resend.ts';
+import type { CommandRequest } from '../../lib/session-state.ts';
 
 const CWD = '/Users/ada/ledgerly';
 const AT = '2026-12-19T10:00:00.000Z';
@@ -26,6 +29,40 @@ const STORED: TranscriptLine[] = [
       at: AT,
       event: { ...event, sessionId: 'earlier' },
     })),
+];
+
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const SELECTION = {
+  stamp: 'src/sections/Hero.tsx:42:7',
+  file: 'app/src/sections/Hero.tsx',
+  line: 42,
+  column: 7,
+  tag: 'a',
+  component: 'HeroLink',
+  text: 'Open an account',
+  html: '<a>Open an account</a>',
+  styles: [],
+  crop: { image: 1, width: 1, height: 1, thumbnail: `data:image/png;base64,${PNG}` },
+  cropNote: null,
+  trimmed: ['html' as const],
+};
+
+/** A stored command about a selected element whose turn failed. */
+const STORED_COMMAND: TranscriptLine[] = [
+  {
+    kind: 'prompt',
+    at: AT,
+    sessionId: 'earlier',
+    turnId: 1,
+    text: 'Make this bolder',
+    selection: SELECTION,
+  },
+  ...RECORDINGS.errored.map((event): TranscriptLine => ({
+    kind: 'event',
+    at: AT,
+    event: { ...event, sessionId: 'earlier', turnId: 1 },
+  })),
 ];
 
 function setup(
@@ -92,8 +129,26 @@ function setup(
       listener({ channel: 'event', payload });
     });
   };
+  SendCommand = ({ text, request }) => {
+    const chat = useAgentChat(client, CWD, 'p1', false);
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          void chat.send(text, request);
+        }}
+      >
+        Send the command
+      </button>
+    );
+  };
   return { sent, status, event, leaveAndReturn, onReviewProposal, user: userEvent.setup() };
 }
+
+/** Sends a command the way the inspector's command field does, on the panel's sidecar client. */
+let SendCommand: (props: { text: string; request: CommandRequest }) => React.JSX.Element = () => {
+  throw new Error('setup first');
+};
 
 const conversation = () => screen.getByRole('region', { name: 'Conversation' });
 
@@ -244,5 +299,57 @@ describe('AgentPanel with a stored conversation', () => {
       expect(sent('session.start')).toHaveLength(1);
     });
     expect(sent('session.start')[0]?.[1]).toMatchObject({ fresh: true });
+  });
+
+  it('shows a stored command with its element after a reload', async () => {
+    setup(STORED_COMMAND);
+    await screen.findByText('Make this bolder');
+    const chip = within(conversation()).getByText('HeroLink').closest('div')?.parentElement;
+    if (chip == null) throw new Error('no chip');
+    const seen = [
+      within(chip).queryByText('app/src/sections/Hero.tsx:42') !== null,
+      within(chip).queryByText('Trimmed: HTML') !== null,
+      chip.querySelector('img')?.getAttribute('src'),
+    ];
+    expect(seen).toEqual([true, true, SELECTION.crop.thumbnail]);
+  });
+
+  it('tries a failed command again with its element and crop', async () => {
+    const { sent, user, event } = setup([]);
+    const command = {
+      selection: SELECTION,
+      images: [{ mediaType: 'image/png' as const, data: PNG }],
+    };
+    render(<SendCommand text="Make this bolder" request={command} />);
+    await user.click(screen.getByRole('button', { name: 'Send the command' }));
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(1);
+    });
+    for (const recorded of RECORDINGS.errored) {
+      event({ type: 'session.event', event: { ...recorded, sessionId: 'live-1', turnId: 1 } });
+    }
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(2);
+    });
+    const expected = {
+      sessionId: 'live-1',
+      text: 'Make this bolder',
+      selection: SELECTION,
+      images: command.images,
+    };
+    expect(sent('session.send').map(([, params]) => params)).toEqual([expected, expected]);
+  });
+
+  it('sends a command again without a crop whose image is gone, and says so', () => {
+    expect(resendable({ selection: SELECTION, images: [] })).toEqual({
+      selection: { ...SELECTION, crop: null, cropNote: CROP_NOT_RESENT },
+      images: [],
+    });
+    const whole = {
+      selection: SELECTION,
+      images: [{ mediaType: 'image/png' as const, data: PNG }],
+    };
+    expect(resendable(whole)).toBe(whole);
   });
 });

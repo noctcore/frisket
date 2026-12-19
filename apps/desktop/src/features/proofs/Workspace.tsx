@@ -4,6 +4,8 @@ import { useId } from 'react';
 
 import { Chip, IconButton, SegmentedControl } from '../../components/index.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
+import { CommandField } from '../inspector/CommandField.tsx';
+import { useSelectionCommand } from '../inspector/CommandField.hooks.ts';
 import { Inspector } from '../inspector/Inspector.tsx';
 import { SelectionSection } from '../inspector/SelectionSection.tsx';
 import { ProposalPanel } from '../proposals/ProposalPanel.tsx';
@@ -31,26 +33,29 @@ export interface WorkspaceProps {
   readonly projectId: string;
   /** The project's proof devices, or null while the project opens. */
   readonly devices: readonly ProofDevice[] | null;
+  /** The project folder the agent works in, or null until it is open. */
+  readonly cwd?: string | null;
 }
 
 /**
  * The Design stage's workspace: the toolbar with the Preview and Code switch, the live proofs of
  * the project's dev server (which runs while the workspace is open) and the inspector beside
  * them. Clicking an element in any proof selects it in all of them; the inspector shows its
- * source and sizes, and the Code view opens on the selection's file and line. Below the
- * selection, the inspector holds the proposal waiting for review. Beside the proofs the column
- * is 18rem, and 400 px from 1700 px windows, where the proofs still fit, so the diff reads
- * better.
+ * source and sizes and takes a command about it for the agent, and the Code view opens on the
+ * selection's file and line. Below the selection, the inspector holds the proposal waiting for
+ * review. Beside the proofs the column is 18rem, and 400 px from 1700 px windows, where the
+ * proofs still fit, so the diff reads better.
  */
-export function Workspace({ client, projectId, devices }: WorkspaceProps) {
+export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceProps) {
   const { server, src, placed, view, setView, reloadKey, reload, toggle, move, zoom } =
     useWorkspace(client, projectId, devices);
   const devicesLabel = useId();
   const selectionState = useSelection();
   const shown = placed?.filter((item) => !item.hidden).map((item) => item.device) ?? [];
   const shownIds = placed === null ? null : shown.map((device) => device.id);
-  const proofSelection = useProofSelection(src, projectId, shownIds);
+  const { capture, ...proofSelection } = useProofSelection(src, projectId, shownIds);
   const { selection } = selectionState;
+  const command = useSelectionCommand(client, cwd, projectId, selection, capture);
   const codeTarget: CodeTarget =
     selection === null
       ? DEFAULT_CODE_TARGET
@@ -130,7 +135,9 @@ export function Workspace({ client, projectId, devices }: WorkspaceProps) {
             onClear={() => {
               selectionStore.clear();
             }}
-          />
+          >
+            <CommandField command={command} />
+          </SelectionSection>
           <ProposalPanel client={client} projectId={projectId} />
         </Inspector>
       </div>

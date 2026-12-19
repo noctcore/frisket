@@ -1,7 +1,7 @@
 import { ArrowUpRight, CircleAlert, Plus, RotateCw } from 'lucide-react';
 
 import { Button, IconButton, Panel } from '../../components/index.ts';
-import type { Turn } from '../../lib/session-state.ts';
+import type { CommandRequest, Turn } from '../../lib/session-state.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import {
   type ChatSegment,
@@ -20,6 +20,7 @@ import { TurnView, type TurnViewProps } from './TurnView.tsx';
 import { type PlacedNotes, placeNotes } from '../proposals/notes.ts';
 import { PendingProposal, ProposalNotes } from '../proposals/ProposalChat.tsx';
 import { useProposals } from '../proposals/Proposals.hooks.ts';
+import { resendable } from './resend.ts';
 
 export interface AgentPanelProps {
   readonly client: SidecarClient;
@@ -150,6 +151,12 @@ export function AgentPanel({
     });
   };
 
+  // Try again sends a command about a selection with that selection; the composer stays as it is.
+  const retry = (text: string, request: CommandRequest | null) => {
+    if (request === null) submit(text);
+    else void chat.send(text, resendable(request));
+  };
+
   const conversation = chat.segments.map((segment, segmentIndex) => (
     <SegmentView
       key={segment.sessionId}
@@ -162,7 +169,7 @@ export function AgentPanel({
         isOpen,
         onToggle: toggle,
         onSuggest: fill,
-        onRetry: submit,
+        onRetry: retry,
         retryDisabled: chat.running || chat.sending,
         permission: {
           allowSession: chat.allowSession,

@@ -1,5 +1,6 @@
 import type { MethodParams, PermissionDecision, SessionEvent } from '@frisket/contracts';
 
+import type { CommandRequest } from './session-state.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 import type { SidecarStatus } from './sidecar-status.ts';
 
@@ -30,9 +31,25 @@ export class SessionClient {
     return { sessionId, continued: resumed === true };
   }
 
-  /** Start a turn; resolves with its 1-based turn id once the sidecar accepted it. */
-  async send(sessionId: string, text: string): Promise<number> {
-    const { turnId } = await this.sidecar.request('session.send', { sessionId, text });
+  /**
+   * Start a turn; resolves with its 1-based turn id once the sidecar accepted it. A command about
+   * a selected element carries its context and crop; the sidecar builds the prompt from them.
+   */
+  async send(sessionId: string, text: string, request?: CommandRequest | null): Promise<number> {
+    const { turnId } = await this.sidecar.request('session.send', {
+      sessionId,
+      text,
+      ...(request == null
+        ? {}
+        : {
+            selection: {
+              ...request.selection,
+              styles: [...request.selection.styles],
+              trimmed: [...request.selection.trimmed],
+            },
+            ...(request.images.length === 0 ? {} : { images: [...request.images] }),
+          }),
+    });
     return turnId;
   }
 

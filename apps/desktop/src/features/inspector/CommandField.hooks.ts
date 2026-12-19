@@ -1,0 +1,101 @@
+import { useCallback, useState } from 'react';
+
+import type { SidecarClient } from '../../lib/sidecar-client.ts';
+import { useAgentChat } from '../agent/AgentPanel.hooks.ts';
+import type { CaptureOutcome } from '../selection/selection.hooks.ts';
+import type { Selection } from '../selection/selection-store.ts';
+import { commandRequest } from './command-request.ts';
+import { useProposalWaiting } from './ProposalWaiting.hooks.ts';
+
+/** Why the command field cannot send now, in the words it shows. */
+export const COMMAND_BLOCKED = {
+  noSelection: 'Select an element in a proof to ask for a change to it.',
+  opening: 'The project folder is still opening.',
+  proposal: 'A proposal is waiting. Apply or discard it before the next request.',
+  running: 'The agent is working on a request. You can send this when it is done.',
+} as const;
+
+/** Where a command is: being typed, its crop being taken, or on its way to the agent. */
+export type CommandPhase = 'idle' | 'capturing' | 'sending';
+
+export interface SelectionCommand {
+  /** An element is selected; without one the field is disabled. */
+  readonly selected: boolean;
+  readonly draft: string;
+  setDraft: (text: string) => void;
+  readonly phase: CommandPhase;
+  /** Why nothing can be sent now, or null when it can. */
+  readonly blocked: string | null;
+  /** Why the last command was not sent, until the next one. */
+  readonly error: string | null;
+  submit: () => void;
+}
+
+/**
+ * The inspector's command field: a request about the selected element, sent to the project's
+ * agent conversation (the one the agent panel shows). On send it asks the proof for the
+ * element's detail and crop, builds the request and sends it; the draft stays when it is refused.
+ */
+export function useSelectionCommand(
+  client: SidecarClient,
+  cwd: string | null,
+  projectId: string,
+  selection: Selection | null,
+  capture: (selection: Selection) => Promise<CaptureOutcome>,
+): SelectionCommand {
+  const chat = useAgentChat(client, cwd, projectId, false);
+  const last = chat.lastTurn;
+  const endedTurn =
+    last === null || last.status === 'running' ? '' : `${String(last.turnId)}:${last.status}`;
+  const proposal = useProposalWaiting(client, projectId, endedTurn);
+  const [draft, setDraft] = useState('');
+  const [phase, setPhase] = useState<CommandPhase>('idle');
+  const [failed, setFailed] = useState(false);
+
+  const blocked =
+    selection === null
+      ? COMMAND_BLOCKED.noSelection
+      : cwd === null
+        ? COMMAND_BLOCKED.opening
+        : proposal.waiting
+          ? COMMAND_BLOCKED.proposal
+          : chat.running
+            ? COMMAND_BLOCKED.running
+            : null;
+  const busy = phase !== 'idle' || chat.sending;
+
+  const { send } = chat;
+  const { recheck } = proposal;
+  const submit = useCallback(() => {
+    const text = draft.trim();
+    if (text.length === 0 || selection === null || blocked !== null || busy) return;
+    setFailed(false);
+    setPhase('capturing');
+    void capture(selection)
+      .then((outcome) => {
+        setPhase('sending');
+        return send(text, commandRequest(selection, outcome));
+      })
+      .then((accepted) => {
+        if (accepted) setDraft('');
+        else {
+          setFailed(true);
+          // A refusal may be a proposal that appeared since the last look.
+          recheck();
+        }
+      })
+      .finally(() => {
+        setPhase('idle');
+      });
+  }, [blocked, busy, capture, draft, recheck, selection, send]);
+
+  return {
+    selected: selection !== null,
+    draft,
+    setDraft,
+    phase: phase === 'idle' && chat.sending ? 'sending' : phase,
+    blocked,
+    error: failed ? (chat.error ?? 'The request was not sent.') : null,
+    submit,
+  };
+}

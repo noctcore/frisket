@@ -1,0 +1,99 @@
+import { ArrowUp, CircleAlert, Info, LoaderCircle } from 'lucide-react';
+import { type KeyboardEvent, useId } from 'react';
+
+import { IconButton } from '../../components/index.ts';
+import { SEND_BUTTON } from '../agent/Composer.tsx';
+import type { SelectionCommand } from './CommandField.hooks.ts';
+
+const PHASE_TEXT = {
+  capturing: 'Taking a crop of the element',
+  sending: 'Sending to the agent',
+} as const;
+
+/**
+ * The command field: the one place on Design to ask for a change to the selected element. Enter
+ * sends, Shift+Enter adds a line. Without a selection it is disabled and says how to pick one;
+ * while a turn runs or a proposal waits, drafting stays possible and the reason sending waits is
+ * shown and read with the field. The request, with the element as a chip, lands in the agent
+ * panel's conversation.
+ */
+export function CommandField({ command }: { readonly command: SelectionCommand }) {
+  const fieldId = useId();
+  const hintId = useId();
+  const statusId = useId();
+  const { draft, setDraft, phase, blocked, error, submit } = command;
+  const noSelection = !command.selected;
+  const busy = phase !== 'idle';
+  const canSend = blocked === null && !busy && draft.trim().length > 0;
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (canSend) submit();
+  };
+  const status = busy ? PHASE_TEXT[phase] : (error ?? blocked);
+  return (
+    <div className="mt-4 flex flex-col gap-1.5 border-t border-line pt-4">
+      <label htmlFor={fieldId} className="text-sm font-medium text-ink-2">
+        Ask for a change
+      </label>
+      <span id={hintId} className="sr-only">
+        Enter sends, Shift+Enter adds a line.
+      </span>
+      <div
+        className={
+          noSelection
+            ? 'rounded-node border border-line bg-surface-2'
+            : 'rounded-node border border-ctl bg-surface focus-within:border-ink'
+        }
+      >
+        <textarea
+          id={fieldId}
+          rows={2}
+          value={draft}
+          disabled={noSelection}
+          placeholder={noSelection ? 'Nothing selected' : 'Make this bolder, tighten the spacing…'}
+          aria-describedby={status === null ? hintId : `${hintId} ${statusId}`}
+          onChange={(event) => {
+            setDraft(event.target.value);
+          }}
+          onKeyDown={onKeyDown}
+          className="block max-h-40 min-h-16 w-full resize-none bg-transparent px-3 pt-2.5 text-md text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
+        />
+        <div className="flex items-center gap-2 px-2.5 pb-2">
+          <span aria-hidden="true" className="text-sm text-ink-3">
+            {noSelection ? '' : 'Enter to send'}
+          </span>
+          <span className="ml-auto" />
+          <IconButton
+            label="Send to the agent"
+            icon={busy ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
+            size="sm"
+            disabled={!canSend}
+            aria-busy={busy || undefined}
+            onClick={submit}
+            className={SEND_BUTTON}
+          />
+        </div>
+      </div>
+      {status === null ? null : (
+        <p
+          id={statusId}
+          className={
+            error !== null && !busy
+              ? 'flex items-start gap-1.5 text-sm text-fail'
+              : 'flex items-start gap-1.5 text-sm text-ink-2'
+          }
+        >
+          {busy ? (
+            <LoaderCircle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 animate-spin" />
+          ) : error !== null ? (
+            <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          ) : (
+            <Info aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-ink-3" />
+          )}
+          {status}
+        </p>
+      )}
+    </div>
+  );
+}
