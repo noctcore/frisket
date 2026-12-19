@@ -1,16 +1,28 @@
 import type { PermissionDecision } from '@frisket/contracts';
-import { CircleAlert, Clock, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react';
+import {
+  CircleAlert,
+  CircleHelp,
+  Clock,
+  ShieldCheck,
+  ShieldOff,
+  ShieldX,
+  TriangleAlert,
+} from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 
 import { cx } from '../../components/cx.ts';
 import { Button } from '../../components/index.ts';
 import type { PermissionBlock } from '../../lib/session-state.ts';
+import { Marked } from './Marked.tsx';
 import {
   clock,
   LAST_CALL_SECONDS,
   outcomeText,
   requestQuestion,
   requestTarget,
+  sessionButtonText,
+  sessionRefusal,
+  sessionScopeText,
   spokenDuration,
 } from './permission-copy.ts';
 import { usePermissionCard } from './PermissionCard.hooks.ts';
@@ -36,10 +48,11 @@ function Outcome({
   readonly block: PermissionBlock;
   readonly focusRef: React.RefObject<HTMLParagraphElement | null>;
 }) {
-  const status = block.status === 'open' ? 'cancelled' : block.status;
+  const status = block.status;
   const allowed = status === 'allow-once' || status === 'allow-session';
-  const Icon = allowed ? ShieldCheck : status === 'cancelled' ? ShieldOff : ShieldX;
-  const tone = allowed ? 'text-pass' : status === 'cancelled' ? 'text-ink-3' : 'text-fail';
+  const quiet = status === 'cancelled' || status === 'open';
+  const Icon = allowed ? ShieldCheck : status === 'open' ? CircleHelp : quiet ? ShieldOff : ShieldX;
+  const tone = allowed ? 'text-pass' : quiet ? 'text-ink-3' : 'text-fail';
   return (
     <p
       ref={focusRef}
@@ -49,27 +62,37 @@ function Outcome({
       <Icon aria-hidden="true" className={`mt-[3px] size-3.5 shrink-0 ${tone}`} />
       {/* A hanging indent: a long target wraps under the words, never under the icon. */}
       <span className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5">
-        <span className={tone}>{outcomeText(status, block.timeoutMs)}</span>
+        <span className={tone}>{outcomeText(block)}</span>
         {/* Two lines at most, rather than losing the part that was answered. */}
         <span
-          className="mono line-clamp-2 min-w-0 break-all text-ink-3"
+          dir="ltr"
+          className="mono line-clamp-2 min-w-0 break-all text-ink-3 [unicode-bidi:isolate]"
           title={requestTarget(block)}
         >
-          {requestTarget(block)}
+          <Marked text={requestTarget(block)} />
         </span>
       </span>
     </p>
   );
 }
 
+const REFUSAL_TEXT = {
+  hidden:
+    'This contains characters that do not show on screen, marked above. Check it closely: it can only be allowed once.',
+  cut: 'Part of this is not shown, so it can only be allowed once.',
+  protected: 'Files in a .git or .frisket folder always ask, so this can only be allowed once.',
+} as const;
+
 /**
  * A tool call waiting for the person, inline in the conversation where the agent asked. It names
  * the tool, shows the exact command or text and the folder, and counts down to the automatic
- * deny. Focus lands on Deny, which comes first; Enter never approves. Once answered (or timed
- * out) it shrinks to one line that stays in the transcript.
+ * deny. Focus lands on Deny, which comes first; Enter never approves. "Allow for this chat"
+ * names exactly what it covers, and is not offered when part of the call cannot be seen. Once
+ * answered (or timed out) it shrinks to one line that stays in the transcript; a request with no
+ * live session behind it (replayed from a stored transcript) only ever shows that line.
  */
 export function PermissionCard({ block, allowSession, onReply }: PermissionCardProps) {
-  const open = block.status === 'open';
+  const open = block.status === 'open' && block.live;
   const { denyRef, outcomeRef, pending, error, secondsLeft, reply, onFocus, onBlur } =
     usePermissionCard(open, block.deadline, onReply);
   const idBase = `permission-${block.requestId}`;
@@ -78,6 +101,13 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
 
   const busy = pending !== null;
   const expired = secondsLeft === 0;
+  const refusal = sessionRefusal(block);
+  const offerSession = allowSession && refusal === null;
+  // Hidden characters are worth a warning in every mode; the other reasons only explain a
+  // missing button.
+  const showRefusal = refusal === 'hidden' || (allowSession && refusal !== null);
+  const hintId = `${idBase}-allow-hint`;
+  const scopeId = `${idBase}-scope`;
 
   return (
     <section
@@ -88,8 +118,12 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
       className="flex flex-col gap-3 rounded-node border border-line-2 bg-surface p-3"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h4 id={`${idBase}-title`} className="text-md font-medium text-ink">
-          {requestQuestion(block)}
+        <h4
+          id={`${idBase}-title`}
+          dir="ltr"
+          className="min-w-0 break-all text-md font-medium text-ink [unicode-bidi:isolate]"
+        >
+          <Marked text={requestQuestion(block)} />
         </h4>
         {secondsLeft === null ? null : (
           <p
@@ -119,13 +153,22 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
         <dd className="mono truncate text-ink">{block.toolName}</dd>
         <dt className="text-ink-3">Folder</dt>
         {/* The whole path, so it is plain where the tool acts; long paths wrap. */}
-        <dd className="mono break-all text-ink">{block.projectPath}</dd>
+        <dd dir="ltr" className="mono break-all text-ink [unicode-bidi:isolate]">
+          <Marked text={block.projectPath} />
+        </dd>
       </dl>
       <PermissionPreview
         preview={block.preview}
         inputSummary={block.inputSummary}
+        inputSummaryFullLength={block.inputSummaryFullLength}
         idBase={idBase}
       />
+      {showRefusal ? (
+        <p className="flex items-start gap-1.5 text-sm text-warn">
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          <span>{REFUSAL_TEXT[refusal]}</span>
+        </p>
+      ) : null}
       {error === null ? null : (
         <p className="flex items-start gap-1.5 text-sm text-fail">
           <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -135,6 +178,7 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
       <div className="flex flex-wrap gap-2">
         <Button
           ref={denyRef}
+          data-permission-deny=""
           size="sm"
           busy={pending === 'deny'}
           disabled={busy || expired}
@@ -149,26 +193,32 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
           busy={pending === 'allow-once'}
           disabled={busy || expired}
           onKeyDown={blockEnter}
+          aria-describedby={hintId}
           onClick={() => {
             reply('allow-once');
           }}
         >
           Allow once
         </Button>
-        {allowSession ? (
+        {offerSession ? (
           <Button
             size="sm"
             variant="ghost"
             busy={pending === 'allow-session'}
             disabled={busy || expired}
             onKeyDown={blockEnter}
+            aria-describedby={`${scopeId} ${hintId}`}
             onClick={() => {
               reply('allow-session');
             }}
           >
-            Allow for this chat
+            {sessionButtonText(block)}
           </Button>
         ) : null}
+      </div>
+      <div className="flex flex-col gap-0.5 text-sm text-ink-3">
+        {offerSession ? <p id={scopeId}>{sessionScopeText(block)}</p> : null}
+        <p id={hintId}>Space or click to allow. Enter does not allow.</p>
       </div>
     </section>
   );

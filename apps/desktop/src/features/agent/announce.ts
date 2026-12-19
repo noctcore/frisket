@@ -1,4 +1,4 @@
-import type { Turn } from '../../lib/session-state.ts';
+import type { PermissionBlock, Turn } from '../../lib/session-state.ts';
 import { splitReply } from './next-prompts.ts';
 import { permissionAnnouncement } from './permission-copy.ts';
 
@@ -9,6 +9,14 @@ export function replyText(turn: Turn): string {
     .map((block) => block.text)
     .join('\n\n');
   return splitReply(text).body.trim();
+}
+
+/** The requests of a turn that wait for an answer here, oldest first. */
+export function waitingRequests(turn: Turn | undefined): PermissionBlock[] {
+  return (turn?.blocks ?? []).filter(
+    (block): block is PermissionBlock =>
+      block.kind === 'permission' && block.status === 'open' && block.live,
+  );
 }
 
 /** Why a turn failed, in plain words where the provider's message is technical. */
@@ -30,7 +38,7 @@ export function announcementFor(turn: Turn, lastCall = false): string {
       // A request the agent waits on, or one just answered with nothing after it yet.
       const last = turn.blocks.at(-1);
       return last?.kind === 'permission'
-        ? permissionAnnouncement(last, lastCall)
+        ? permissionAnnouncement(last, lastCall, waitingRequests(turn).length)
         : 'The agent is working.';
     }
     case 'completed': {

@@ -1,39 +1,66 @@
 import type { PermissionPreview as Preview } from '@frisket/contracts';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Info, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cx } from '../../components/cx.ts';
+import { Marked } from './Marked.tsx';
 import { useExpanded } from './PermissionPreview.hooks.ts';
+import { revealText } from './reveal.ts';
 
-/** Values longer than this many lines (or characters) start collapsed. */
+/** Values longer than this many lines (or characters) start collapsed to their head. */
 const COLLAPSE_LINES = 8;
 const COLLAPSE_CHARS = 600;
 
 const lineCount = (text: string): number => text.split('\n').length;
+const count = (n: number): string => n.toLocaleString('en-US');
+const plural = (n: number, word: string): string => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
 
-function isLong(texts: readonly string[]): boolean {
-  const lines = texts.reduce((sum, text) => sum + lineCount(text), 0);
-  const chars = texts.reduce((sum, text) => sum + text.length, 0);
-  return lines > COLLAPSE_LINES || chars > COLLAPSE_CHARS;
+/**
+ * The first lines of `texts`, read in order, within the collapse limits: what a collapsed value
+ * shows. Texts past the limit come back empty.
+ */
+export function headOf(texts: readonly string[]): string[] {
+  let lines = COLLAPSE_LINES;
+  let chars = COLLAPSE_CHARS;
+  return texts.map((text) => {
+    if (lines <= 0 || chars <= 0) return '';
+    const head = text.split('\n').slice(0, lines).join('\n').slice(0, chars);
+    lines -= lineCount(head);
+    chars -= head.length;
+    return head;
+  });
+}
+
+/** What a collapsed value hides, for its toggle: "Show 3,412 more characters on 40 more lines". */
+export function hiddenAmount(texts: readonly string[], heads: readonly string[]): string {
+  const total = texts.reduce((sum, text) => sum + text.length, 0);
+  const shown = heads.reduce((sum, text) => sum + text.length, 0);
+  const totalLines = texts.reduce((sum, text) => sum + lineCount(text), 0);
+  const shownLines = heads.reduce(
+    (sum, text) => sum + (text.length === 0 ? 0 : lineCount(text)),
+    0,
+  );
+  const chars = `Show ${plural(total - shown, 'more character')}`;
+  const lines = totalLines - shownLines;
+  return lines > 0 ? `${chars} on ${plural(lines, 'more line')}` : chars;
 }
 
 /**
- * A block of text that starts collapsed when it is long, with a native toggle that says how
- * much is hidden. Collapsed, the block is clipped to a few lines; the full text stays in the
- * DOM, so find and copy still work.
+ * A value that starts collapsed to its head when it is long, with a native toggle that says how
+ * much is hidden. Expanded, it scrolls inside its box and takes focus so keys can scroll it.
  */
 function Collapsible({
   id,
   long,
-  lines,
+  hidden,
   label,
   children,
 }: {
   readonly id: string;
   readonly long: boolean;
-  readonly lines: number;
+  readonly hidden: string;
   readonly label: string;
-  readonly children: ReactNode;
+  readonly children: (collapsed: boolean) => ReactNode;
 }) {
   const { open, toggle } = useExpanded();
   const collapsed = long && !open;
@@ -41,17 +68,14 @@ function Collapsible({
     <div className="flex flex-col items-start gap-1">
       <div
         id={id}
-        // Expanded, a long value scrolls inside the box: it takes focus so keys can scroll it.
         {...(long && open ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}
         className={cx(
           'focus-ring w-full overflow-auto rounded-ctl border border-line bg-surface-2',
-          // Collapsed, the last lines fade out so the cut reads as "more below", not as an end.
-          collapsed
-            ? 'max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]'
-            : 'max-h-96',
+          // Collapsed, the last line fades out so the cut reads as "more below", not as an end.
+          collapsed ? '[mask-image:linear-gradient(to_bottom,black_75%,transparent)]' : 'max-h-96',
         )}
       >
-        {children}
+        {children(collapsed)}
       </div>
       {long ? (
         <button
@@ -65,14 +89,15 @@ function Collapsible({
             aria-hidden="true"
             className={cx('size-3.5 transition-transform', open ? 'rotate-180' : null)}
           />
-          {open ? 'Show less' : `Show all ${String(lines)} lines`}
+          {open ? 'Show less' : hidden}
         </button>
       ) : null}
     </div>
   );
 }
 
-const PRE = 'mono whitespace-pre-wrap break-words p-2.5 text-ink';
+// Left to right and isolated, so bidi characters inside cannot reorder what is around them.
+const PRE = 'mono whitespace-pre-wrap break-words p-2.5 text-ink [unicode-bidi:isolate]';
 
 /** Lines of a diff side, each marked with its sign so the change reads without colour. */
 function DiffLines({ text, sign }: { readonly text: string; readonly sign: '-' | '+' }) {
@@ -83,71 +108,141 @@ function DiffLines({ text, sign }: { readonly text: string; readonly sign: '-' |
       <span aria-hidden="true" className={cx('select-none pr-2', tone)}>
         {sign}
       </span>
-      {line}
+      <Marked text={line} />
     </span>
   ));
   return <>{lines}</>;
+}
+
+/** A short line under the value; warn-toned when it is about something the person cannot see. */
+function Note({
+  warn = false,
+  children,
+}: {
+  readonly warn?: boolean;
+  readonly children: ReactNode;
+}) {
+  const Icon = warn ? TriangleAlert : Info;
+  return (
+    <p className={cx('flex items-start gap-1.5 text-sm', warn ? 'text-warn' : 'text-ink-2')}>
+      <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** The note for a value that was cut before it reached the prompt. */
+function cutNote(fullLength: number | undefined, shown: number, what: string): string {
+  if (fullLength === undefined || fullLength <= shown) {
+    return `Cut short: the full ${what} is longer than shown, and only the shown part can be checked here.`;
+  }
+  return `Cut short: ${plural(fullLength - shown, 'character')} of the ${what} are not shown.`;
 }
 
 export interface PermissionPreviewProps {
   readonly preview: Preview | null;
   /** The provider's short rendering of the input, shown when there is no preview. */
   readonly inputSummary: string;
+  /** The summary's length before it was cut; null when it was not cut. */
+  readonly inputSummaryFullLength: number | null;
   readonly idBase: string;
 }
 
 /**
  * What the call would do: the full command for a shell tool, the removed and added text for a
- * file write, or the input summary for any other tool.
+ * file write, or the input summary for any other tool. Characters that would not show appear as
+ * marked stand-ins, and a value that was cut says how much is missing.
  */
-export function PermissionPreview({ preview, inputSummary, idBase }: PermissionPreviewProps) {
-  const cut = preview?.truncated === true;
-  const note = cut ? (
-    <p className="text-sm text-ink-3">Cut short: the full value is longer than shown.</p>
-  ) : null;
-
+export function PermissionPreview({
+  preview,
+  inputSummary,
+  inputSummaryFullLength,
+  idBase,
+}: PermissionPreviewProps) {
   if (preview === null || preview.kind === 'command') {
-    const text = preview === null ? inputSummary : preview.command;
+    const raw = preview === null ? inputSummary : preview.command;
+    // Collapsing works on the text as shown, so a run of padding counts as its short stand-in.
+    const text = revealText(raw);
+    const heads = headOf([text]);
+    const long = heads[0] !== text;
     return (
       <div className="flex flex-col gap-1">
         <Collapsible
           id={`${idBase}-value`}
-          long={isLong([text])}
-          lines={lineCount(text)}
+          long={long}
+          hidden={hiddenAmount([text], heads)}
           label={preview === null ? 'Tool input' : 'Command'}
         >
-          <pre className={PRE}>
-            {preview === null ? null : (
-              <span aria-hidden="true" className="select-none pr-2 text-ink-3">
-                $
-              </span>
-            )}
-            {text}
-          </pre>
+          {(collapsed) => (
+            <pre dir="ltr" className={PRE}>
+              {preview === null ? null : (
+                <span aria-hidden="true" className="select-none pr-2 text-ink-3">
+                  $
+                </span>
+              )}
+              <Marked text={collapsed ? (heads[0] ?? '') : text} />
+            </pre>
+          )}
         </Collapsible>
-        {note}
+        {preview?.background === true ? (
+          <Note>Keeps running in the background after the agent moves on.</Note>
+        ) : null}
+        {preview === null && inputSummaryFullLength !== null ? (
+          <Note warn>{cutNote(inputSummaryFullLength, raw.length, 'tool input')}</Note>
+        ) : null}
+        {preview?.truncated === true ? (
+          <Note warn>{cutNote(preview.fullLength, raw.length, 'command')}</Note>
+        ) : null}
       </div>
     );
   }
 
-  const { before, after } = preview;
+  const before = preview.before === undefined ? undefined : revealText(preview.before);
+  const after = revealText(preview.after);
   const texts = before === undefined ? [after] : [before, after];
-  const lines = texts.reduce((sum, text) => sum + lineCount(text), 0);
+  const heads = headOf(texts);
+  const long = heads.some((head, index) => head !== texts[index]);
+  const [headBefore, headAfter] = before === undefined ? [undefined, heads[0]] : heads;
   return (
     <div className="flex flex-col gap-1">
-      <Collapsible id={`${idBase}-value`} long={isLong(texts)} lines={lines} label="Changes">
-        {before === undefined ? null : (
-          <pre className={PRE}>
-            <span className="sr-only">Removed:</span>
-            <DiffLines text={before} sign="-" />
-          </pre>
+      <Collapsible
+        id={`${idBase}-value`}
+        long={long}
+        hidden={hiddenAmount(texts, heads)}
+        label="Changes"
+      >
+        {(collapsed) => (
+          <>
+            {before === undefined ? null : (
+              <pre dir="ltr" className={PRE}>
+                <span className="sr-only">Removed:</span>
+                <DiffLines text={collapsed ? (headBefore ?? '') : before} sign="-" />
+              </pre>
+            )}
+            {collapsed && headAfter === '' ? null : (
+              <pre
+                dir="ltr"
+                className={cx(PRE, before === undefined ? null : 'border-t border-line')}
+              >
+                <span className="sr-only">{before === undefined ? 'New content:' : 'Added:'}</span>
+                <DiffLines text={collapsed ? (headAfter ?? '') : after} sign="+" />
+              </pre>
+            )}
+          </>
         )}
-        <pre className={cx(PRE, before === undefined ? null : 'border-t border-line')}>
-          <span className="sr-only">{before === undefined ? 'New content:' : 'Added:'}</span>
-          <DiffLines text={after} sign="+" />
-        </pre>
       </Collapsible>
-      {note}
+      {preview.replaceAll === true ? (
+        <Note>Replaces every occurrence in the file, not just the first.</Note>
+      ) : null}
+      {preview.truncated ? (
+        <Note warn>
+          {cutNote(
+            preview.fullLength,
+            preview.after.length + (preview.before?.length ?? 0),
+            before === undefined ? 'new content' : 'change',
+          )}
+        </Note>
+      ) : null}
     </div>
   );
 }

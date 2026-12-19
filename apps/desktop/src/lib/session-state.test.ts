@@ -351,6 +351,9 @@ describe('permission requests', () => {
       deadline: 121_000,
       preview: { kind: 'command', command: 'ls' },
       status: 'deny',
+      live: true,
+      grantScope: 'tool',
+      canAllowSession: true,
     });
   });
 
@@ -405,5 +408,7 @@ describe('permission requests', () => {
       ]),
     ]);
     expect(session(state).turns[0]?.blocks[0]).toMatchObject({ deadline: null, preview: null });
+    // Without a receive time the request was replayed from a transcript: it cannot be answered.
+    expect(session(state).turns[0]?.blocks[0]).toMatchObject({ live: false, status: 'open' });
   });
 });
