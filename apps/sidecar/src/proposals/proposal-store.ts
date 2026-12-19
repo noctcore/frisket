@@ -7,19 +7,23 @@ import {
 } from '@frisket/contracts';
 import { PROJECT_LAYOUT } from '@frisket/core';
 import { randomUUID } from 'node:crypto';
-import { appendFile, lstat, mkdir, open, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 
+import { now as wallClock } from '../clock.ts';
 import { writeFileAtomic } from '../fs/atomic-write.ts';
 import { ProjectOperationError } from '../projects/errors.ts';
 import { GitError, type GitPlumbing } from '../projects/git.ts';
 import { identityOf } from '../projects/identity.ts';
+import { bounded, withDeadline } from './deadline.ts';
 import { localExcludePath, preTurnRules, readLocalExclude } from './ignore-rules.ts';
 import {
   ancestorsOf,
   assertRepositoryRoot,
   diffTrees,
+  diskPath,
   entriesAt,
   hashOnDisk,
   type IgnoreRules,
@@ -54,6 +58,8 @@ const CONFLICT_PATHS_SHOWN = 20;
 const COMMIT_TIMEOUT_MS = 120_000;
 /** The identity Apply commits with when the person has none set in git. */
 const FALLBACK_IDENTITY = { name: 'Frisket', email: 'frisket@localhost' } as const;
+/** The object id an unreadable file gets in a failed proposal's changes: it matches nothing. */
+const UNREADABLE = 'unreadable';
 const EXCLUDE_LINE = `/${PROJECT_LAYOUT.proposals.join('/')}/`;
 
 const TreeIdSchema = z.string().regex(/^[0-9a-f]{40,64}$/);
@@ -82,8 +88,12 @@ const MetaSchema = z.object({
   files: z.array(z.object({ path: z.string(), change: z.enum(['added', 'modified', 'deleted']) })),
   patchTruncated: z.boolean(),
   changesIgnoreRules: z.boolean(),
+  /** When the after-turn capture started: the end of the turn. Later edits are newer. */
+  capturedAt: z.iso.datetime().nullable(),
   /** Set just before Apply moves HEAD, so an Apply cut short finishes instead of committing twice. */
   applyingCommit: TreeIdSchema.nullable(),
+  /** The HEAD that commit was made on (null for the first commit of a repository). */
+  applyingParent: TreeIdSchema.nullable(),
   failure: z.string().nullable(),
 });
 type Meta = z.infer<typeof MetaSchema>;
@@ -116,7 +126,15 @@ export interface ProposalStore {
   recover(project: ProposalProject, live: ReadonlySet<string>): Promise<void>;
   list(project: ProposalProject): Promise<Proposal[]>;
   apply(project: ProposalProject, proposalId: string): Promise<{ commit: string }>;
-  discard(project: ProposalProject, proposalId: string): Promise<void>;
+  /**
+   * Put the pre-turn tree back. Refused with `proposal-conflict` when files changed after the
+   * turn, unless `overwrite` is true: the only way Frisket overwrites later edits.
+   */
+  discard(
+    project: ProposalProject,
+    proposalId: string,
+    options?: { readonly overwrite?: boolean },
+  ): Promise<void>;
   compare(project: ProposalProject, proposalId: string, show: ProposalView): Promise<Proposal>;
 }
 
@@ -149,6 +167,12 @@ const conflict = (message: string, paths: readonly string[]): ProjectOperationEr
   );
 };
 
+const unsafeGitFolder = (): ProjectOperationError =>
+  new ProjectOperationError(
+    'unsafe-location',
+    "The project's git folder (.git/info/exclude) is a link; Frisket does not write through it.",
+  );
+
 const unsafeData = (): ProjectOperationError =>
   new ProjectOperationError(
     'unsafe-location',
@@ -156,7 +180,7 @@ const unsafeData = (): ProjectOperationError =>
   );
 
 export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
-  const { git } = deps;
+  const git = bounded(deps.git);
   const snapshot: SnapshotDeps = { git, platform: deps.platform ?? process.platform };
   const newId = deps.newId ?? randomUUID;
   const locks = new Map<string, Promise<unknown>>();
@@ -164,7 +188,8 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   /** Run proposal work for one project folder one call at a time. */
   const locked = <T>(root: string, work: () => Promise<T>): Promise<T> => {
     const previous = locks.get(root) ?? Promise.resolve();
-    const next = previous.then(work, work);
+    const run = (): Promise<T> => withDeadline(work);
+    const next = previous.then(run, run);
     const settled = next.then(
       () => undefined,
       () => undefined,
@@ -272,7 +297,31 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
     if (found === undefined || found === null || found.state === 'running') {
       throw new ProjectOperationError('unknown-proposal', 'No proposal with this id is waiting.');
     }
+    await assertRecordMatches(project.root, found);
     return found;
+  }
+
+  async function refValue(root: string, ref: string): Promise<string> {
+    const output = await git.run(root, ['rev-parse', '-q', '--verify', ref], {
+      allowExitCodes: [1],
+    });
+    return output.toString('utf8').trim();
+  }
+
+  /**
+   * `proposal.json` sits in the project folder, where the agent can write. Its tree ids must
+   * match the refs Frisket wrote, or nothing is restored or committed from it.
+   */
+  async function assertRecordMatches(root: string, meta: Meta): Promise<void> {
+    const base = await refValue(root, refOf(meta.id, 'base'));
+    const proposed =
+      meta.proposedTree === null ? null : await refValue(root, refOf(meta.id, 'proposed'));
+    if (base !== meta.baseTree || (proposed !== null && proposed !== meta.proposedTree)) {
+      throw conflict(
+        'The proposal record no longer matches its saved snapshot; it was changed outside Frisket',
+        [],
+      );
+    }
   }
 
   /** At most `PROPOSAL_PATCH_MAX_LENGTH` of the stored patch; never the whole file in memory. */
@@ -339,7 +388,9 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   }
 
   /** Capture the tree now as the proposed side of a running (or failed) marker. */
-  async function capture(root: string, meta: Meta): Promise<Proposal | null> {
+  async function capture(root: string, running: Meta): Promise<Proposal | null> {
+    // The wall clock, not the injected one: it is compared with file modification times.
+    const meta: Meta = { ...running, capturedAt: wallClock().toISOString() };
     try {
       const proposedTree = await proposedTreeOf(root, meta);
       const changes = await diffTrees(git, root, meta.baseTree, proposedTree);
@@ -352,7 +403,16 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
       await rm(join(dir, PATCH_FILE), { force: true });
       const { truncated } = await git.toFile(
         root,
-        ['diff-tree', '-p', '--binary', '--no-renames', meta.baseTree, proposedTree],
+        [
+          'diff-tree',
+          '-p',
+          '--binary',
+          '--no-renames',
+          '--no-textconv',
+          '--no-ext-diff',
+          meta.baseTree,
+          proposedTree,
+        ],
         join(dir, PATCH_FILE),
         { flags: 'wx', maxBytes: PATCH_FILE_MAX_BYTES, timeoutMs: PLUMBING_TIMEOUT_MS },
       );
@@ -380,10 +440,51 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
     }
   }
 
-  /** The changes of a proposal; a failed one is captured again first. */
+  /**
+   * The changes of a proposal. A failed one is captured again first, without needing every file
+   * to hash: a file that cannot be read counts as changed, so Discard rewrites it from the
+   * pre-turn tree, or removes it when the turn created it.
+   */
   async function changesOf(root: string, meta: Meta): Promise<TreeChange[]> {
-    const proposed = meta.proposedTree ?? (await proposedTreeOf(root, meta));
-    return diffTrees(git, root, meta.baseTree, proposed);
+    if (meta.proposedTree !== null) {
+      return diffTrees(git, root, meta.baseTree, meta.proposedTree);
+    }
+    const unreadable = new Set<string>();
+    const dir = await requireDir(root, meta.id);
+    const proposed = await snapshotTree(snapshot, root, join(dir, INDEX_FILE), {
+      basePaths: await pathsOf(git, root, meta.baseTree),
+      rules: await rulesOf(root, meta),
+      unreadable,
+    });
+    const changes = await diffTrees(git, root, meta.baseTree, proposed);
+    const base = await entriesAt(git, root, meta.baseTree);
+    for (const path of unreadable) {
+      const [mode = '', oid = ''] = base.get(path)?.split(' ') ?? [];
+      changes.push({
+        path,
+        before: mode === '' ? null : { mode, oid },
+        after: { mode: '100644', oid: UNREADABLE },
+      });
+    }
+    return changes;
+  }
+
+  /**
+   * For a failed proposal, which holds no after-turn tree to compare with: refuse when a changed
+   * path was modified (or had its permissions changed) after the turn ended.
+   */
+  async function assertNotEditedSince(root: string, meta: Meta, changes: readonly TreeChange[]) {
+    const since = meta.capturedAt === null ? Number.NEGATIVE_INFINITY : Date.parse(meta.capturedAt);
+    const edited: string[] = [];
+    for (const { path } of changes) {
+      try {
+        const info = await lstat(diskPath(root, path));
+        if (info.mtimeMs > since || info.ctimeMs > since) edited.push(path);
+      } catch {
+        // Gone or under a missing folder: nothing on disk to protect.
+      }
+    }
+    if (edited.length > 0) throw conflict('These files changed after the turn', edited);
   }
 
   /**
@@ -391,7 +492,10 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
    * hold the bytes of the side the proposal shows (either side while it is switching).
    */
   async function assertUntouched(root: string, meta: Meta, changes: readonly TreeChange[]) {
-    if (meta.proposedTree === null) return;
+    if (meta.proposedTree === null) {
+      await assertNotEditedSince(root, meta, changes);
+      return;
+    }
     const onDisk = await hashOnDisk(
       snapshot,
       root,
@@ -444,16 +548,40 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
       deps.log?.('sidecar: the git folder is outside the project; proposals are not excluded');
       return;
     }
+    // `.git`, `.git/info` and the file itself must not be links: the append never leaves the
+    // project's own git folder.
+    for (const path of [join(root, '.git'), dirname(file)]) {
+      try {
+        const info = await lstat(path);
+        if (info.isSymbolicLink() || !info.isDirectory()) throw unsafeGitFolder();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (path !== dirname(file)) throw unsafeGitFolder();
+        await mkdir(path);
+      }
+    }
     let current = '';
     try {
+      if ((await lstat(file)).isSymbolicLink()) throw unsafeGitFolder();
       current = await readFile(file, 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     if (current.split(/\r?\n/).includes(EXCLUDE_LINE)) return;
-    await mkdir(dirname(file), { recursive: true });
     const separator = current === '' || current.endsWith('\n') ? '' : '\n';
-    await appendFile(file, `${separator}${EXCLUDE_LINE}\n`);
+    const handle = await open(
+      file,
+      constants.O_WRONLY |
+        constants.O_APPEND |
+        constants.O_CREAT |
+        ((constants as Partial<typeof constants>).O_NOFOLLOW ?? 0),
+      0o644,
+    );
+    try {
+      await handle.appendFile(`${separator}${EXCLUDE_LINE}\n`);
+    } finally {
+      await handle.close();
+    }
   }
 
   /** The person's git identity, or Frisket's for any part they have not set. */
@@ -476,8 +604,18 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
 
   /** Finish an Apply whose commit is already HEAD: update the index and drop the proposal. */
   async function finishApply(root: string, meta: Meta, changes: readonly TreeChange[]) {
-    // The person's index now matches the new commit for the changed paths.
-    await git.run(root, ['update-index', '-z', '--index-info'], { input: indexInfoOf(changes) });
+    // The person's index now matches the new commit for the changed paths. Writing their index
+    // makes git recheck entries it cannot trust by timestamp, through the repository's filters;
+    // reading attributes from the empty tree means no filter program runs for that.
+    const emptyTree = (
+      await git.run(root, ['hash-object', '-t', 'tree', '-w', '--stdin'], { input: '' })
+    )
+      .toString('utf8')
+      .trim();
+    await git.run(root, ['update-index', '-z', '--index-info'], {
+      input: indexInfoOf(changes),
+      env: { GIT_ATTR_SOURCE: emptyTree },
+    });
     await remove(root, meta.id);
   }
 
@@ -507,7 +645,83 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
     if (touched.length > 0) throw conflict('These files have staged changes', touched);
   }
 
+  /**
+   * Refuse to commit when the project's own git config names a signing program: Frisket never
+   * runs a program a repository's config names. The person's global signing setup still applies.
+   */
+  async function assertNoProjectSigner(root: string): Promise<void> {
+    const output = await git.run(
+      root,
+      [
+        'config',
+        '--show-scope',
+        '--get-regexp',
+        '^gpg\\.(program|openpgp\\.program|x509\\.program|ssh\\.program|ssh\\.defaultkeycommand)$',
+      ],
+      { allowExitCodes: [1] },
+    );
+    const local = output
+      .toString('utf8')
+      .split('\n')
+      .map((line) => line.split(/\s+/))
+      .filter(([scope]) => scope === 'local' || scope === 'worktree')
+      .map(([, key]) => String(key));
+    if (local.length > 0) {
+      throw new GitError(
+        'git-failed',
+        `This project's git config names a signing program (${local.join(', ')}); Frisket does not run programs a project's own config names. Remove it from the project's config or commit by hand.`,
+      );
+    }
+  }
+
+  /** HEAD's tree (or none) with every changed path set to its after-turn entry. */
+  async function treeOnTop(
+    root: string,
+    meta: Meta,
+    head: string | null,
+    changes: readonly TreeChange[],
+  ) {
+    const indexFile = join(await requireDir(root, meta.id), INDEX_FILE);
+    const env = { GIT_INDEX_FILE: indexFile };
+    await rm(indexFile, { force: true });
+    if (head !== null) await git.run(root, ['read-tree', head], { env });
+    await git.run(root, ['update-index', '-z', '--index-info'], {
+      input: indexInfoOf(changes),
+      env,
+    });
+    const tree = (await git.run(root, ['write-tree'], { env })).toString('utf8').trim();
+    await rm(indexFile, { force: true });
+    return tree;
+  }
+
+  /**
+   * Before finishing an Apply cut short, check the commit HEAD points at is the one Frisket made:
+   * its parent is the HEAD it was made on, and its tree is that HEAD plus the turn's changes.
+   */
+  async function assertOwnCommit(
+    root: string,
+    meta: Meta,
+    commit: string,
+    changes: readonly TreeChange[],
+  ) {
+    const [line = ''] = (await git.run(root, ['rev-list', '--parents', '-n', '1', commit]))
+      .toString('utf8')
+      .trim()
+      .split('\n');
+    const parents = line.split(' ').slice(1);
+    const parent = parents[0] ?? null;
+    const tree = (await git.run(root, ['rev-parse', `${commit}^{tree}`])).toString('utf8').trim();
+    if (
+      parents.length > 1 ||
+      parent !== meta.applyingParent ||
+      tree !== (await treeOnTop(root, meta, parent, changes))
+    ) {
+      throw conflict('HEAD is not the commit this proposal started; check the history', []);
+    }
+  }
+
   async function commitTree(root: string, meta: Meta, tree: string, head: string | null) {
+    await assertNoProjectSigner(root);
     try {
       const output = await git.run(
         root,
@@ -588,7 +802,9 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
             files: [],
             patchTruncated: false,
             changesIgnoreRules: false,
+            capturedAt: null,
             applyingCommit: null,
+            applyingParent: null,
             failure: null,
           });
         } catch (error) {
@@ -602,6 +818,7 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
       locked(project.root, async () => {
         const meta = (await readAll(project.root)).find((entry) => entry.id === proposalId)?.meta;
         if (meta?.state !== 'running') return null;
+        await assertRecordMatches(project.root, meta);
         return capture(project.root, meta);
       }),
 
@@ -617,7 +834,9 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
           } else if (meta.state === 'running') {
             deps.log?.(`sidecar: keeping an interrupted turn as proposal ${id}`);
             // A failed capture is recorded as `failed`; the open goes on.
-            await capture(project.root, meta).catch(() => undefined);
+            await assertRecordMatches(project.root, meta)
+              .then(() => capture(project.root, meta))
+              .catch(() => undefined);
           }
         }
       }),
@@ -641,7 +860,9 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
         const head = await headCommit(root);
         if (meta.applyingCommit !== null && head === meta.applyingCommit) {
           // An earlier Apply moved HEAD and stopped before it finished.
-          await finishApply(root, meta, await changesOf(root, meta));
+          const changes = await changesOf(root, meta);
+          await assertOwnCommit(root, meta, head, changes);
+          await finishApply(root, meta, changes);
           return { commit: head };
         }
         meta = await show(root, meta, 'proposed');
@@ -650,18 +871,9 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
         await assertApplicable(root, meta, head, paths);
         // The commit holds exactly the turn's paths, as they were on disk after the turn, on top
         // of HEAD; other uncommitted work in the folder stays uncommitted.
-        const indexFile = join(await requireDir(root, meta.id), INDEX_FILE);
-        const env = { GIT_INDEX_FILE: indexFile };
-        await rm(indexFile, { force: true });
-        if (head !== null) await git.run(root, ['read-tree', head], { env });
-        await git.run(root, ['update-index', '-z', '--index-info'], {
-          input: indexInfoOf(changes),
-          env,
-        });
-        const tree = (await git.run(root, ['write-tree'], { env })).toString('utf8').trim();
-        await rm(indexFile, { force: true });
+        const tree = await treeOnTop(root, meta, head, changes);
         const commit = await commitTree(root, meta, tree, head);
-        await writeMeta(root, { ...meta, applyingCommit: commit });
+        await writeMeta(root, { ...meta, applyingCommit: commit, applyingParent: head });
         await git.run(root, [
           'update-ref',
           '-m',
@@ -674,11 +886,11 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
         return { commit };
       }),
 
-    discard: (project, proposalId) =>
+    discard: (project, proposalId, options = {}) =>
       locked(project.root, async () => {
         const meta = await metaOf(project, proposalId);
         const changes = await changesOf(project.root, meta);
-        await assertUntouched(project.root, meta, changes);
+        if (options.overwrite !== true) await assertUntouched(project.root, meta, changes);
         await writeMeta(project.root, { ...meta, view: 'switching' });
         await restoreSide(snapshot, project.root, changes, 'before', {
           keptFolders: await keptFoldersOf(project.root, meta),
