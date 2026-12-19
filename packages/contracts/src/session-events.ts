@@ -59,6 +59,39 @@ export const SessionUsageEventSchema = z.object({
   costUsd: z.number().min(0).optional(),
 });
 
+/** The longest command or file text a permission preview carries; longer values are cut. */
+export const PERMISSION_PREVIEW_MAX_CHARS = 4_000;
+/** The longest path a file-write preview carries. */
+export const PERMISSION_PREVIEW_MAX_PATH = 1_000;
+
+/** The full command a shell tool would run, cut at {@link PERMISSION_PREVIEW_MAX_CHARS}. */
+export const PermissionCommandPreviewSchema = z.object({
+  kind: z.literal('command'),
+  command: z.string().max(PERMISSION_PREVIEW_MAX_CHARS),
+  /** True when the command was longer and was cut. */
+  truncated: z.boolean(),
+});
+
+/**
+ * The text a file tool would write. `before` is the text an edit replaces (absent when the
+ * whole file is written); each text is cut at {@link PERMISSION_PREVIEW_MAX_CHARS}.
+ */
+export const PermissionFileWritePreviewSchema = z.object({
+  kind: z.literal('file-write'),
+  path: z.string().max(PERMISSION_PREVIEW_MAX_PATH),
+  before: z.string().max(PERMISSION_PREVIEW_MAX_CHARS).optional(),
+  after: z.string().max(PERMISSION_PREVIEW_MAX_CHARS),
+  /** True when the path or either text was longer and was cut. */
+  truncated: z.boolean(),
+});
+
+/** A structured, bounded preview of what a tool call would do, for the prompt to show. */
+export const PermissionPreviewSchema = z.discriminatedUnion('kind', [
+  PermissionCommandPreviewSchema,
+  PermissionFileWritePreviewSchema,
+]);
+export type PermissionPreview = z.infer<typeof PermissionPreviewSchema>;
+
 /**
  * The agent wants to use a tool that needs approval. The turn waits until the shell answers with
  * `session.permission-reply`; an unanswered request is denied after the session's timeout and the
@@ -84,6 +117,32 @@ export const SessionPermissionRequestEventSchema = z.object({
    * (a Bash approval is not confined to it).
    */
   projectPath: z.string(),
+  /** How long the request waits for an answer before it is denied, so the prompt can count down. */
+  timeoutMs: z.number().int().min(1).optional(),
+  /** What the call would do, for shell and file-writing tools; absent for other tools. */
+  preview: PermissionPreviewSchema.optional(),
+});
+
+/**
+ * How a permission request ended: answered (`allow-once`, `allow-session`, `deny`), unanswered
+ * for the timeout (`timed-out`), or dropped because the turn ended or the session closed
+ * (`cancelled`). Every request is followed by exactly one of these, before its turn's terminal
+ * event, so a transcript records each decision.
+ */
+export const PermissionOutcomeSchema = z.enum([
+  'allow-once',
+  'allow-session',
+  'deny',
+  'timed-out',
+  'cancelled',
+]);
+export type PermissionOutcome = z.infer<typeof PermissionOutcomeSchema>;
+
+export const SessionPermissionResolvedEventSchema = z.object({
+  type: z.literal('permission-resolved'),
+  ...turnBase,
+  requestId: z.string().min(1),
+  outcome: PermissionOutcomeSchema,
 });
 
 export const TurnEndReasonSchema = z.enum(['completed', 'interrupted', 'max-turns']);
@@ -114,6 +173,7 @@ export const SessionEventSchema = z.discriminatedUnion('type', [
   SessionFileEditEventSchema,
   SessionUsageEventSchema,
   SessionPermissionRequestEventSchema,
+  SessionPermissionResolvedEventSchema,
   SessionDoneEventSchema,
   SessionErrorEventSchema,
 ]);

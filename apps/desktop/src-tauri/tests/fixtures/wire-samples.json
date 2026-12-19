@@ -345,6 +345,44 @@
       "event": {
         "type": "session.event",
         "event": {
+          "type": "permission-request",
+          "sessionId": "s1",
+          "turnId": 1,
+          "requestId": "p2",
+          "toolName": "Edit",
+          "inputSummary": "{\"file_path\":\"index.html\"}",
+          "projectPath": "/tmp/project",
+          "timeoutMs": 120000,
+          "preview": {
+            "kind": "file-write",
+            "path": "index.html",
+            "before": "<h1>Hi</h1>",
+            "after": "<h1>Hello</h1>",
+            "truncated": false
+          }
+        }
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "event": {
+        "type": "session.event",
+        "event": {
+          "type": "permission-resolved",
+          "sessionId": "s1",
+          "turnId": 1,
+          "requestId": "p2",
+          "outcome": "timed-out"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "kind": "event",
+      "event": {
+        "type": "session.event",
+        "event": {
           "type": "usage",
           "sessionId": "s1",
           "turnId": 1,

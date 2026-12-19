@@ -135,6 +135,46 @@ pub enum TurnEndReason {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PermissionPreviewCommand {
+    pub command: String,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionPreviewFileWrite {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    pub after: String,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+pub enum PermissionPreview {
+    #[serde(rename = "command")]
+    Command(PermissionPreviewCommand),
+    #[serde(rename = "file-write")]
+    FileWrite(PermissionPreviewFileWrite),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PermissionOutcome {
+    #[serde(rename = "allow-once")]
+    AllowOnce,
+    #[serde(rename = "allow-session")]
+    AllowSession,
+    #[serde(rename = "deny")]
+    Deny,
+    #[serde(rename = "timed-out")]
+    TimedOut,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionEventStarted {
     pub session_id: String,
     pub turn_id: u64,
@@ -203,6 +243,19 @@ pub struct SessionEventPermissionRequest {
     pub tool_name: String,
     pub input_summary: String,
     pub project_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<PermissionPreview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionEventPermissionResolved {
+    pub session_id: String,
+    pub turn_id: u64,
+    pub request_id: String,
+    pub outcome: PermissionOutcome,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -243,6 +296,8 @@ pub enum SessionEvent {
     Usage(SessionEventUsage),
     #[serde(rename = "permission-request")]
     PermissionRequest(SessionEventPermissionRequest),
+    #[serde(rename = "permission-resolved")]
+    PermissionResolved(SessionEventPermissionResolved),
     #[serde(rename = "done")]
     Done(SessionEventDone),
     #[serde(rename = "error")]
