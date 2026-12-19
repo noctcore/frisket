@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, realpath as nativeRealpath, rm, stat } from 'node:fs/promises';
+import {
+  access,
+  constants,
+  lstat,
+  mkdir,
+  readdir,
+  realpath as nativeRealpath,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ProjectEntry, ProjectSummary, ProjectUnavailableReason } from '@frisket/contracts';
@@ -293,6 +302,30 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
       );
     }
     await refuseUnderAnyProject(folder.real);
+  }
+
+  /** Throw when `folder` is not an existing folder this app can write to. */
+  async function requireWritableFolder(folder: ResolvedTarget): Promise<void> {
+    const isFolder =
+      folder.rest.length === 0 &&
+      (await stat(folder.real).then(
+        (s) => s.isDirectory(),
+        () => false,
+      ));
+    if (!isFolder) {
+      throw new ProjectOperationError(
+        'projects-folder-missing',
+        'That folder does not exist. Pick a folder that is there.',
+      );
+    }
+    try {
+      await access(folder.real, constants.W_OK);
+    } catch {
+      throw new ProjectOperationError(
+        'projects-folder-not-writable',
+        'Frisket cannot write to that folder. Pick another one, or change its permissions.',
+      );
+    }
   }
 
   /** The identities of the known project roots that still exist. */
@@ -763,7 +796,9 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
       return exclusive(async () => {
         const shape = checkPathShape(rules, folder);
         if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
-        await refuseInsideProject(await realTarget(folder));
+        const target = await realTarget(folder);
+        await refuseInsideProject(target);
+        await requireWritableFolder(target);
       });
     },
   };

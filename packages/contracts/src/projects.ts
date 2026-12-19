@@ -18,6 +18,8 @@ export const ProjectErrorCodeSchema = z.enum([
   'projects-folder-unset',
   /** The configured projects folder does not exist or is not a folder. */
   'projects-folder-missing',
+  /** The projects folder exists but this app cannot write to it. */
+  'projects-folder-not-writable',
   /** A default location resolved outside the projects folder (a symlink or `..` escape). */
   'outside-projects-folder',
   /** A picked location that is never allowed: a filesystem root, home, or the projects folder or a parent of it. */

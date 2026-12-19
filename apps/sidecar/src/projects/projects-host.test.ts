@@ -1,4 +1,5 @@
 import {
+  chmod,
   cp,
   mkdir,
   mkdtemp,
@@ -397,8 +398,33 @@ describe('locations inside existing projects', () => {
     for (const folder of [project.rootPath, join(project.rootPath, 'app')]) {
       expect((await failure(projects.checkProjectsFolder(folder))).code).toBe('unsafe-location');
     }
+    await mkdir(join(base, 'other'));
     await expect(projects.checkProjectsFolder(join(base, 'other'))).resolves.toBeUndefined();
   });
+
+  it('refuses a projects folder that does not exist or is a file', async () => {
+    const projects = host();
+    const missing = await failure(projects.checkProjectsFolder(join(base, 'nowhere')));
+    expect(missing.code).toBe('projects-folder-missing');
+    await writeFile(join(base, 'plain.txt'), 'x');
+    const file = await failure(projects.checkProjectsFolder(join(base, 'plain.txt')));
+    expect(file.code).toBe('projects-folder-missing');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses a projects folder it cannot write to',
+    async () => {
+      const locked = join(base, 'locked');
+      await mkdir(locked);
+      await chmod(locked, 0o500);
+      try {
+        const error = await failure(host().checkProjectsFolder(locked));
+        expect(error.code).toBe('projects-folder-not-writable');
+      } finally {
+        await chmod(locked, 0o700);
+      }
+    },
+  );
 
   it('refuses a default create when the projects folder was edited into a project', async () => {
     const projects = host();

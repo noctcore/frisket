@@ -104,7 +104,7 @@ export const WIRE_SAMPLES: {
       id: 'r5',
       result: {
         settings: {
-          version: 1,
+          version: 2,
           projectsFolder: 'C:\\Users\\me\\Frisket',
           defaultProviderId: 'claude',
           defaultModel: null,
@@ -112,6 +112,8 @@ export const WIRE_SAMPLES: {
           allowApiKey: false,
           theme: 'system',
           claudePath: null,
+          onboarded: true,
+          onboardingStep: 'figma',
         },
         recovery: null,
       },

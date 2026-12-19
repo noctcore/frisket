@@ -9,7 +9,7 @@ import { ProviderIdSchema } from './provider.ts';
  * read into (a renamed or removed field, a new value with no default) bumps it and adds a
  * migration from the previous version in the sidecar.
  */
-export const SETTINGS_VERSION = 1;
+export const SETTINGS_VERSION = 2;
 
 /** The app theme. `system` follows the OS; the others pin `[data-theme]` on the root. */
 export const ThemeSchema = z.enum(['system', 'light', 'dark']);
@@ -26,6 +26,20 @@ export type Theme = z.infer<typeof ThemeSchema>;
  */
 export const PermissionModeSchema = z.enum(['always-ask', 'ask-before-shell', 'trust-project']);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+
+/**
+ * The steps of onboarding, in order. The first two are built; the other three arrive with the
+ * skills library and the standards engine and can be skipped until then.
+ */
+export const ONBOARDING_STEPS = [
+  'check-mac',
+  'projects-folder',
+  'default-skills',
+  'standards-bar',
+  'figma',
+] as const;
+export const OnboardingStepSchema = z.enum(ONBOARDING_STEPS);
+export type OnboardingStep = z.infer<typeof OnboardingStepSchema>;
 
 /**
  * Durable app settings, stored by the sidecar as `settings.json` in the app config dir. Strict,
@@ -49,6 +63,10 @@ export const SettingsSchema = z.strictObject({
   theme: ThemeSchema,
   /** The `claude` executable to use instead of the one found on PATH, or null to search. */
   claudePath: AbsolutePathSchema.nullable(),
+  /** Whether onboarding has been finished. Settings can start it again by clearing this. */
+  onboarded: z.boolean(),
+  /** The onboarding step the person is on, so a relaunch resumes there. */
+  onboardingStep: OnboardingStepSchema,
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -62,6 +80,8 @@ export const DEFAULT_SETTINGS: Settings = {
   allowApiKey: false,
   theme: 'system',
   claudePath: null,
+  onboarded: false,
+  onboardingStep: 'check-mac',
 };
 
 /**

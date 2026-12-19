@@ -434,6 +434,8 @@ pub enum WireErrorProjectCode {
     ProjectsFolderUnset,
     #[serde(rename = "projects-folder-missing")]
     ProjectsFolderMissing,
+    #[serde(rename = "projects-folder-not-writable")]
+    ProjectsFolderNotWritable,
     #[serde(rename = "outside-projects-folder")]
     OutsideProjectsFolder,
     #[serde(rename = "unsafe-location")]
