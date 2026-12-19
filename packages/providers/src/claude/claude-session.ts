@@ -14,7 +14,7 @@ import { ProviderError } from '../errors.ts';
 import type { PermissionRequest } from '../permission-broker.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
-import type { Options, PermissionResult, query as sdkQuery } from './sdk.ts';
+import type { Options, PermissionResult, query as sdkQuery, SDKUserMessage } from './sdk.ts';
 
 export type QueryFn = typeof sdkQuery;
 
@@ -32,6 +32,27 @@ export function toolPaths(input: Record<string, unknown>): string[] {
 interface StderrCapture {
   tail: string;
   closed: boolean;
+}
+
+/**
+ * The prompt of a turn with images: one user message with the images first and the text after
+ * them, as an input stream. The stream stays open until the turn's stream ends (`done`), because
+ * the CLI reads its permission answers from the same input and closing it early would cut them.
+ */
+export async function* promptWithImages(
+  input: TurnInput,
+  done: Promise<void>,
+): AsyncGenerator<SDKUserMessage> {
+  const images = (input.images ?? []).map((image) => ({
+    type: 'image' as const,
+    source: { type: 'base64' as const, media_type: image.mediaType, data: image.data },
+  }));
+  yield {
+    type: 'user',
+    message: { role: 'user', content: [...images, { type: 'text', text: input.text }] },
+    parent_tool_use_id: null,
+  };
+  await done;
 }
 
 /** How long a failed turn waits for the rest of the child's stderr. */
@@ -213,14 +234,23 @@ export class ClaudeSession extends ProviderSession {
       { once: true },
     );
     const mapper = new ClaudeEventMapper();
+    let ended = (): void => undefined;
+    const done = new Promise<void>((resolve) => {
+      ended = resolve;
+    });
     const stream = this.queryFn({
-      prompt: input.text,
+      prompt:
+        input.images === undefined || input.images.length === 0
+          ? input.text
+          : promptWithImages(input, done),
       options: this.buildOptions(abortController, context),
     });
     const running = { turnId: context.turnId, stream };
     this.running = running;
     try {
       for await (const message of stream) {
+        // The turn's answer is in: an image prompt's input stream may close now.
+        if (message.type === 'result') ended();
         for (const draft of mapper.map(message)) context.emit(draft);
         // Kept as soon as the SDK reports it, so a turn that is interrupted or fails before its
         // result can still be resumed by the next one.
@@ -237,6 +267,7 @@ export class ClaudeSession extends ProviderSession {
     } catch (error) {
       throw await this.withStderr(error);
     } finally {
+      ended();
       if (this.running === running) this.running = null;
     }
     return mapper.finish();

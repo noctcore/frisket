@@ -4,6 +4,7 @@ import type {
   SessionEvent,
   SessionEventOf,
   TurnEndReason,
+  TurnImage,
 } from '@frisket/contracts';
 
 import { ProviderError, toProviderError } from './errors.ts';
@@ -29,6 +30,8 @@ export type TerminalEvent = SessionEventOf<'done'> | SessionEventOf<'error'>;
 
 export interface TurnInput {
   readonly text: string;
+  /** Images sent with the text, such as the crop of a selected element. */
+  readonly images?: readonly TurnImage[];
 }
 
 /** What a provider's `runTurn` gets: the turn id, an abort signal and the event sink. */

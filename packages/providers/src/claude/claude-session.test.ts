@@ -613,6 +613,66 @@ describe('ClaudeSession', () => {
     expect(events.at(-1)).toMatchObject({ type: 'done', reason: 'completed', result: 'Hello' });
   });
 
+  it('sends images before the text in one user message and keeps the input open until the result', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const seen: { prompts: unknown[]; first?: unknown; closedBeforeResult?: boolean } = {
+      prompts: [],
+    };
+    const query = ((params: { prompt: unknown }) => {
+      seen.prompts.push(params.prompt);
+      if (typeof params.prompt === 'string') {
+        return (async function* () {
+          await Promise.resolve();
+          yield sdk.success('plain');
+        })();
+      }
+      const input = (params.prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+      return (async function* () {
+        let closed = false;
+        seen.first = (await input.next()).value;
+        const rest = input.next().then((step) => {
+          closed = step.done === true;
+        });
+        yield sdk.init();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        seen.closedBeforeResult = closed;
+        yield sdk.success('done');
+        await rest;
+      })();
+    }) as unknown as QueryFn;
+    const provider = new ClaudeProvider({
+      query,
+      locate: () => '/bin/claude',
+      runner: readyRunner,
+      env: { PATH: '/bin' },
+    });
+    const session = await provider.startSession({ cwd: '/work' });
+    const ended: SessionEvent[] = [];
+    session.onEvent((event) => ended.push(event));
+    await session.send({
+      text: 'Make this bolder',
+      images: [{ mediaType: 'image/png', data: png }],
+    }).finished;
+    await session.send({ text: 'no image' }).finished;
+    await session.close();
+    expect(seen.first).toEqual({
+      type: 'user',
+      parent_tool_use_id: null,
+      message: {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+          { type: 'text', text: 'Make this bolder' },
+        ],
+      },
+    });
+    expect(seen.closedBeforeResult).toBe(false);
+    expect(seen.prompts[1]).toBe('no image');
+    expect(ended.filter((event) => event.type === 'done')).toHaveLength(2);
+    expect(provider.capabilities().images).toBe(true);
+  });
+
   it('falls back to the assistant text when nothing streamed', async () => {
     const { events } = await runTurns(
       [[sdk.assistant([{ type: 'text', text: 'whole reply' }]), sdk.success('whole reply')]],
