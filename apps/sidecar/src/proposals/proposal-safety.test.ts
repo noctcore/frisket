@@ -18,6 +18,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createDevServers } from '../devserver/dev-servers.ts';
 import { createGrantStore } from '../grants/grant-store.ts';
 import { createHandlers, type SessionHost } from '../handlers.ts';
 import { memorySettings } from '../settings/memory-settings.ts';
@@ -31,6 +32,12 @@ import {
 } from '../projects/git.ts';
 import { createProposalStore, type ProposalProject } from './proposal-store.ts';
 import { createTurnProposals, type TurnProposals } from './turn-proposals.ts';
+
+const unusedDevServers = () =>
+  createDevServers({
+    projectRoot: () => Promise.reject(new Error('unused')),
+    emit: () => undefined,
+  });
 
 // Each test runs dozens of real git processes, which are slow to start on Windows runners.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -454,6 +461,7 @@ describe.runIf(hasGit)('the handlers around proposals', () => {
       memorySettings(DEFAULT_SETTINGS),
       projects,
       createGrantStore({ now: () => new Date() }),
+      unusedDevServers(),
       createTurnProposals({ projects, store: proposalStore }),
     );
     // Before the open the marker is still running, so the store lists nothing.
@@ -491,6 +499,7 @@ describe.runIf(hasGit)('the handlers around proposals', () => {
       memorySettings(DEFAULT_SETTINGS),
       stubProjects(),
       createGrantStore({ now: () => new Date() }),
+      unusedDevServers(),
       turns,
     );
     await expect(handlers['session.start']({ providerId: 'claude', cwd: root })).rejects.toThrow(
