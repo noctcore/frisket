@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "projectsFolder": "/Users/me/Frisket",
+  "defaultProviderId": "claude",
+  "defaultModel": "opus",
+  "permissionMode": "always-ask",
+  "proposalMode": "apply-directly",
+  "allowApiKey": true,
+  "theme": "dark",
+  "claudePath": null,
+  "onboarded": true,
+  "onboardingStep": "figma"
+}

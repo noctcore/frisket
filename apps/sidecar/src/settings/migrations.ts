@@ -14,6 +14,9 @@ export type SettingsMigrations = Readonly<Record<number, (raw: RawSettings) => R
  *
  * Version 1 to 2 adds the onboarding state: a file that already has a projects folder came from
  * a person who set the app up, so it counts as onboarded.
+ *
+ * Version 2 to 3 adds what happens to an agent turn's change: it waits as a proposal, as every
+ * earlier build did.
  */
 export const SETTINGS_MIGRATIONS: SettingsMigrations = {
   1: (raw) => ({
@@ -22,6 +25,7 @@ export const SETTINGS_MIGRATIONS: SettingsMigrations = {
     onboarded: typeof raw.projectsFolder === 'string',
     onboardingStep: 'check-mac',
   }),
+  2: (raw) => ({ ...raw, version: 3, proposalMode: 'propose-first' }),
 };
 
 export type MigrationResult =
