@@ -449,6 +449,48 @@ describe('locations inside existing projects', () => {
     expect(await readdir(projectsFolder)).toEqual([]);
   });
 
+  it('still passes when the probe folder cannot be removed, after one retry, logging only the errno', async () => {
+    const logged: string[] = [];
+    let removals = 0;
+    const writeProbe = {
+      make: (prefix: string) => mkdtemp(prefix),
+      remove: (path: string) => {
+        removals += 1;
+        return Promise.reject(Object.assign(new Error(`busy ${path}`), { code: 'EBUSY' }));
+      },
+    };
+    await expect(
+      host({ writeProbe, log: (message) => void logged.push(message) }).checkProjectsFolder(
+        projectsFolder,
+      ),
+    ).resolves.toBeUndefined();
+    expect(removals).toBe(2);
+    const probeLogs = logged.filter((line) => line.includes('write check'));
+    expect(probeLogs).toHaveLength(1);
+    expect(probeLogs[0]).toContain('EBUSY');
+    expect(probeLogs[0]).not.toContain('frisket-write-check');
+    expect(probeLogs[0]).not.toContain(projectsFolder);
+  });
+
+  it('removes the probe folder on the retry when the first removal fails', async () => {
+    const logged: string[] = [];
+    let removals = 0;
+    const writeProbe = {
+      make: (prefix: string) => mkdtemp(prefix),
+      remove: async (path: string) => {
+        removals += 1;
+        if (removals === 1) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+        await rmdir(path);
+      },
+    };
+    await host({ writeProbe, log: (message) => void logged.push(message) }).checkProjectsFolder(
+      projectsFolder,
+    );
+    expect(removals).toBe(2);
+    expect(logged.filter((line) => line.includes('write check'))).toEqual([]);
+    expect(await readdir(projectsFolder)).toEqual([]);
+  });
+
   it('checks the saved projects folder again, without a new pick', async () => {
     const projects = host();
     await expect(projects.checkSavedProjectsFolder()).resolves.toBeUndefined();

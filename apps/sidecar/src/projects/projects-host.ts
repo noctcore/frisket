@@ -341,7 +341,17 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         'Frisket cannot write to that folder. Pick another one, or change its permissions.',
       );
     } finally {
-      if (made !== null) await probe.remove(made).catch(() => undefined);
+      if (made !== null) {
+        const probeFolder = made;
+        // A scanner can hold the folder for a moment: retry once, then say so (errno only).
+        await probe.remove(probeFolder).catch(() =>
+          probe.remove(probeFolder).catch((error: unknown) => {
+            log(
+              `projects: could not remove the write check folder (${errnoOf(error) ?? 'unknown'})`,
+            );
+          }),
+        );
+      }
     }
   }
 
