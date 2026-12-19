@@ -76,6 +76,16 @@ export const ProposalRefParamsSchema = z.strictObject({
 export const ProposalsApplyResultSchema = z.object({
   commit: z.string().regex(/^[0-9a-f]{40,64}$/),
 });
+/**
+ * Put the pre-turn tree back. Without `overwrite` it is refused (`proposal-conflict`, naming the
+ * files) when a changed file was edited after the turn: for a pending proposal its bytes differ
+ * from the side shown, for a failed one it was modified after the turn ended. With
+ * `overwrite: true` the check is skipped and the pre-turn side is written over those edits; this
+ * is the only way Frisket overwrites edits made after a turn.
+ */
+export const ProposalsDiscardParamsSchema = ProposalRefParamsSchema.extend({
+  overwrite: z.boolean().optional(),
+});
 export const ProposalsDiscardResultSchema = z.object({});
 
 /** Show the proposed or the pre-turn state in the working tree. Safe to repeat. */
