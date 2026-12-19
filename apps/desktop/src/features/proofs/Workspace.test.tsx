@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { DevServerStatus, MethodName } from '@frisket/contracts';
 import { DEFAULT_PROOF_DEVICES } from '@frisket/core';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,6 +34,39 @@ const SELECT = {
   styles: [],
 };
 
+const STORED = {
+  id: 'comment-1',
+  element: {
+    stamp: 'src/sections/Header.tsx:18:9',
+    index: 0,
+    device: 'tablet',
+    tag: 'button',
+    component: null,
+    text: '',
+  },
+  text: 'Two bars read as a pause icon.',
+  createdAt: '2026-12-19T10:00:00.000Z',
+  sentAt: null,
+  resolvedAt: null,
+};
+
+/** What the fake sidecar answers for the comment methods. */
+function commentAnswer(method: MethodName, params: unknown): unknown {
+  const { element, text, resolved } = params as {
+    element?: unknown;
+    text?: string;
+    resolved?: boolean;
+  };
+  if (method === 'comments.list') return { comments: [STORED] };
+  if (method === 'comments.add') {
+    return { comment: { ...STORED, id: 'comment-2', element, text } };
+  }
+  if (method === 'comments.resolve') {
+    return { comment: { ...STORED, resolvedAt: resolved === true ? STORED.createdAt : null } };
+  }
+  return undefined;
+}
+
 function mount(initial: DevServerStatus = status({})) {
   const calls: [MethodName, unknown][] = [];
   const listeners = new Set<(signal: SidecarSignal) => void>();
@@ -45,6 +78,8 @@ function mount(initial: DevServerStatus = status({})) {
         return Promise.resolve({ path: 'app/src/App.tsx', text: 'export function App() {\n}\n' });
       }
       if (method === 'proposals.list') return Promise.resolve({ proposals: [] });
+      const comments = commentAnswer(method, params);
+      if (comments !== undefined) return Promise.resolve(comments);
       return Promise.resolve({ status: initial });
     },
     subscribe: (listener) => {
@@ -341,5 +376,99 @@ describe('Workspace', () => {
       'projects.readFile',
       { projectId: 'ledgerly', path: 'app/src/App.tsx' },
     ]);
+  });
+
+  it('pins comments on the proofs, marks one orphaned, and resolves it in the file', async () => {
+    const { calls } = mount(RUNNING);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const [desktop, tablet, mobile] = frameWindows();
+    // A loaded frame is told which elements carry comments.
+    for (const frame of frames()) fireEvent.load(frame);
+    const pins = { frisket: 1, type: 'pins', pins: [{ stamp: STORED.element.stamp, index: 0 }] };
+    await waitFor(() => {
+      expect(tablet?.postMessage).toHaveBeenCalledWith(pins, ORIGIN);
+    });
+    const answer = (rect: unknown) => ({
+      frisket: 1,
+      type: 'pinRects',
+      pins: [{ stamp: STORED.element.stamp, index: 0, rect }],
+    });
+    // The test DOM measures no width, so the tablet is shown at a fixed zoom to draw its pins.
+    fireEvent.change(screen.getByLabelText('Tablet zoom'), { target: { value: '0.5' } });
+    act(() => {
+      post(answer({ x: 10, y: 10, width: 26, height: 10 }), tablet);
+      post(answer(null), desktop);
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Comment 1 on Button: Two bars/ }));
+    const card = screen.getByRole('group', { name: 'Comment 1 on Button' });
+    expect(card.textContent).toContain('Two bars read as a pause icon.');
+    // Gone from every proof that answered: no pin, and the list says so instead of dropping it.
+    act(() => {
+      post(answer(null), tablet);
+      post(answer(null), mobile);
+    });
+    expect(screen.queryByRole('button', { name: /^Comment 1 on Button/ })).toBeNull();
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    expect(inspector.textContent).toContain('Element not found in any proof.');
+    expect(inspector.textContent).toContain('Two bars read as a pause icon.');
+    // Resolving goes to the sidecar, which keeps the comment in the file.
+    fireEvent.click(within(inspector).getByRole('button', { name: 'Resolve' }));
+    await waitFor(() => {
+      expect(calls).toContainEqual([
+        'comments.resolve',
+        { projectId: 'ledgerly', commentId: 'comment-1', resolved: true },
+      ]);
+    });
+  });
+
+  it('opens the composer on a click in comment mode, saves on Enter and closes on Escape', async () => {
+    const { calls } = mount(RUNNING);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const mobile = frameWindows()[2];
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    // The click goes through the same gate: one from a window that is not a proof is dropped.
+    act(() => {
+      post(SELECT, window);
+    });
+    expect(screen.queryByLabelText('Comment on Hero')).toBeNull();
+    act(() => {
+      post(SELECT, mobile);
+    });
+    const field = screen.getByLabelText('Comment on Hero');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(field);
+    });
+    fireEvent.change(field, { target: { value: 'Draft' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByLabelText('Comment on Hero')).toBeNull();
+    expect(calls.map(([method]) => method)).not.toContain('comments.add');
+
+    act(() => {
+      post(SELECT, mobile);
+    });
+    const again = screen.getByLabelText('Comment on Hero');
+    fireEvent.change(again, { target: { value: 'Make it 48 px tall' } });
+    fireEvent.keyDown(again, { key: 'Enter' });
+    await waitFor(() => {
+      expect(calls).toContainEqual([
+        'comments.add',
+        {
+          projectId: 'ledgerly',
+          element: {
+            stamp: SELECT.stamp,
+            index: 0,
+            device: 'mobile',
+            tag: 'a',
+            component: 'Hero',
+            text: 'Open an account',
+          },
+          text: 'Make it 48 px tall',
+        },
+      ]);
+    });
   });
 });

@@ -1,6 +1,6 @@
 import type { MethodParams, PermissionDecision, SessionEvent } from '@frisket/contracts';
 
-import type { CommandRequest } from './session-state.ts';
+import { type CommandRequest, isCommentsRequest } from './session-state.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 import type { SidecarStatus } from './sidecar-status.ts';
 
@@ -41,14 +41,25 @@ export class SessionClient {
       text,
       ...(request == null
         ? {}
-        : {
-            selection: {
-              ...request.selection,
-              styles: [...request.selection.styles],
-              trimmed: [...request.selection.trimmed],
-            },
-            ...(request.images.length === 0 ? {} : { images: [...request.images] }),
-          }),
+        : isCommentsRequest(request)
+          ? {
+              comments: request.comments.map(({ comment, selection }) => ({
+                comment,
+                selection: {
+                  ...selection,
+                  styles: [...selection.styles],
+                  trimmed: [...selection.trimmed],
+                },
+              })),
+            }
+          : {
+              selection: {
+                ...request.selection,
+                styles: [...request.selection.styles],
+                trimmed: [...request.selection.trimmed],
+              },
+              ...(request.images.length === 0 ? {} : { images: [...request.images] }),
+            }),
     });
     return turnId;
   }

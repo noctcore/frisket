@@ -3,6 +3,8 @@ import type { ProofDevice } from '@frisket/core';
 import { ArrowLeft, ArrowRight, EyeOff, Monitor, Smartphone, Tablet } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { CommentPin, type FramePin } from '../comments/CommentPin.tsx';
+
 import { cx } from '../../components/cx.ts';
 import { IconButton } from '../../components/index.ts';
 import { SelectionRing } from '../selection/SelectionRing.tsx';
@@ -38,6 +40,16 @@ export interface ProofFrameProps {
   readonly onLoad: () => void;
   /** The frame's paint scale changed. */
   readonly onScale: (scale: number) => void;
+  /** The comment pins this proof shows, and a comment's composer or card under the page. */
+  readonly comments?: FrameComments | undefined;
+}
+
+/** What one proof draws for comments. */
+export interface FrameComments {
+  readonly pins: readonly FramePin[];
+  readonly onPin: (commentId: string) => void;
+  /** A comment's composer or card, in the frame's column right under the page. */
+  readonly below: ReactNode;
 }
 
 /**
@@ -57,10 +69,24 @@ export function ProofFrame({
   frameRef,
   onLoad,
   onScale,
+  comments,
 }: ProofFrameProps) {
   const [cell, width] = useElementWidth<HTMLDivElement>();
   const scale = zoom === 'fit' ? (width === null ? null : width / device.width) : zoom;
   const zoomId = `zoom-${device.id}`;
+  const pins =
+    scale === null || comments === undefined
+      ? null
+      : comments.pins.map((pin) => (
+          <CommentPin
+            key={pin.id}
+            pin={pin}
+            scale={scale}
+            frameWidth={device.width * scale}
+            frameHeight={device.height * scale}
+            onOpen={comments.onPin}
+          />
+        ));
   useReportScale(scale, onScale);
   const options = [
     { value: 'fit', label: 'Fit' },
@@ -154,7 +180,9 @@ export function ProofFrame({
               frameHeight={device.height * scale}
             />
           )}
+          {pins}
         </div>
+        {comments?.below ?? null}
       </div>
     </figure>
   );

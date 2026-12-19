@@ -98,4 +98,27 @@ describe('acceptProofMessage', () => {
     );
     expect(refused).toEqual([]);
   });
+
+  it('takes pin rects through the same checks, and drops the whole answer for one unsafe stamp', () => {
+    const pins = {
+      frisket: 1,
+      type: 'pinRects',
+      pins: [
+        { stamp: select.stamp, index: 0, rect: select.rect },
+        { stamp: 'src/Gone.tsx:1:1', index: 2, rect: null },
+      ],
+    };
+    expect(accept(pins)).toEqual({ device: 'mobile', message: pins });
+    const refused = [
+      accept(pins, { origin: 'http://127.0.0.1:5200' }),
+      accept(pins, { source: { name: 'popup' } }),
+      accept({
+        ...pins,
+        pins: [...pins.pins, { stamp: '../../.ssh/id_rsa:1:1', index: 0, rect: null }],
+      }),
+      accept({ ...pins, pins: Array.from({ length: 201 }, () => pins.pins[1]) }),
+      accept({ ...pins, pins: [{ stamp: select.stamp, index: 0 }] }),
+    ].filter((answer) => answer !== null);
+    expect(refused).toEqual([]);
+  });
 });

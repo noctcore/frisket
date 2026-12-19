@@ -1,15 +1,19 @@
 import type { ProofDevice } from '@frisket/core';
-import { Code, Eye, RotateCw } from 'lucide-react';
+import { Code, Eye, MessageSquarePlus, RotateCw } from 'lucide-react';
 import { useId } from 'react';
 
-import { Chip, IconButton, SegmentedControl } from '../../components/index.ts';
+import { Button, Chip, IconButton, SegmentedControl } from '../../components/index.ts';
+import { cx } from '../../components/cx.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
+import { CommentsSection } from '../comments/CommentsSection.tsx';
+import { commentCanvas } from '../comments/CommentCanvas.tsx';
+import { useCommentPins, useComments } from '../comments/Comments.hooks.ts';
 import { CommandField } from '../inspector/CommandField.tsx';
 import { useSelectionCommand } from '../inspector/CommandField.hooks.ts';
 import { Inspector } from '../inspector/Inspector.tsx';
 import { SelectionSection } from '../inspector/SelectionSection.tsx';
 import { ProposalPanel } from '../proposals/ProposalPanel.tsx';
-import { useProofSelection, useSelection } from '../selection/selection.hooks.ts';
+import { usePinRects, useProofSelection, useSelection } from '../selection/selection.hooks.ts';
 import { selectionStore } from '../selection/selection-store.ts';
 import { CodeView, type CodeTarget, DEFAULT_CODE_TARGET } from './CodeView.tsx';
 import { deviceIcon } from './ProofFrame.tsx';
@@ -53,9 +57,19 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
   const selectionState = useSelection();
   const shown = placed?.filter((item) => !item.hidden).map((item) => item.device) ?? [];
   const shownIds = placed === null ? null : shown.map((device) => device.id);
-  const { capture, ...proofSelection } = useProofSelection(src, projectId, shownIds);
+  const pins = useCommentPins(client, projectId);
+  const { capture, ...proofSelection } = useProofSelection(
+    src,
+    projectId,
+    shownIds,
+    selectionStore,
+    pins,
+  );
   const { selection } = selectionState;
   const command = useSelectionCommand(client, cwd, projectId, selection, capture);
+  const pinRects = usePinRects();
+  const comments = useComments(client, projectId, cwd, pinRects, capture);
+  const canvasComments = commentCanvas(comments, pinRects, shownIds ?? []);
   const codeTarget: CodeTarget =
     selection === null
       ? DEFAULT_CODE_TARGET
@@ -83,6 +97,23 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
       </h1>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel border border-line bg-surface px-3 py-2 shadow-panel">
         <SegmentedControl label="View" size="sm" options={VIEWS} value={view} onChange={setView} />
+        {view === 'preview' ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<MessageSquarePlus />}
+            aria-pressed={comments.composer.mode}
+            onClick={() => {
+              comments.composer.setMode(!comments.composer.mode);
+            }}
+            className={cx(
+              comments.composer.mode &&
+                'border-ink bg-surface-2 text-ink ring-1 ring-ink forced-colors:border-[Highlight]',
+            )}
+          >
+            Comment
+          </Button>
+        ) : null}
         <span className="mono text-ink-2">
           <span className="sr-only">Dev server: </span>
           {serverLabel(src, server.status?.state)}
@@ -123,6 +154,7 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
             onMove={move}
             onZoom={zoom}
             selection={{ ...proofSelection, rects: selectionState.rects }}
+            comments={canvasComments}
           />
         )}
         <Inspector>
@@ -139,6 +171,7 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
             <CommandField command={command} />
           </SelectionSection>
           <ProposalPanel client={client} projectId={projectId} />
+          <CommentsSection view={comments} />
         </Inspector>
       </div>
     </div>

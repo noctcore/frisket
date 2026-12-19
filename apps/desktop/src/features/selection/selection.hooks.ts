@@ -1,5 +1,6 @@
 import {
   type ProofCapturedMessage,
+  type ProofPin,
   PROOF_MESSAGE_MAX_SCALE,
   PROOF_MESSAGE_MIN_SCALE,
   PROOF_MESSAGE_VERSION,
@@ -8,6 +9,7 @@ import {
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { acceptProofMessage, HELLO, postToFrame } from './proof-message-gate.ts';
+import { pinKey, type PinRects, type PinRectsStore, pinRectsStore } from './pin-rects.ts';
 import {
   type Selection,
   type SelectionState,
@@ -20,7 +22,21 @@ export function useSelection(store: SelectionStore = selectionStore): SelectionS
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
 
+/** Where each proof shows each element a comment is pinned to. */
+export function usePinRects(store: PinRectsStore = pinRectsStore): PinRects {
+  return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
+
+/** The element a capture asks about, and the proof that is asked first. */
+export type CaptureTarget = Pick<Selection, 'stamp' | 'index' | 'device'>;
+
 type ShowMessage = Extract<ProofShellMessage, { type: 'show' }>;
+
+const pinsMessage = (pins: readonly ProofPin[]): ProofShellMessage => ({
+  frisket: PROOF_MESSAGE_VERSION,
+  type: 'pins',
+  pins: [...pins],
+});
 
 /** What a frame is told to outline for this selection state. */
 function showMessage({ selection }: SelectionState): ShowMessage {
@@ -105,13 +121,16 @@ export function useProofSelection(
   projectId: string,
   shown: readonly string[] | null,
   store: SelectionStore = selectionStore,
+  /** The elements comments are pinned to; every frame reports where they are. */
+  pins: readonly ProofPin[] = [],
+  pinStore: PinRectsStore = pinRectsStore,
 ): ProofSelection & {
   /**
-   * Asks the proof that shows the selection for its detail and crop. Resolves with the answer,
-   * or with why there is none (the preview is closed, no proof shows it, no answer in time);
-   * never rejects.
+   * Asks the proof that shows the element (the selection, or a pinned one) for its detail and
+   * crop. Resolves with the answer, or with why there is none (the preview is closed, no proof
+   * shows it, no answer in time); never rejects.
    */
-  readonly capture: (selection: Selection) => Promise<CaptureOutcome>;
+  readonly capture: (target: CaptureTarget) => Promise<CaptureOutcome>;
 } {
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   const refs = useRef(new Map<string, (frame: HTMLIFrameElement | null) => void>());
@@ -132,13 +151,24 @@ export function useProofSelection(
       if (message.type === 'select') store.select(device, message);
       else if (message.type === 'rect') store.reportRect(device, message);
       else if (message.type === 'captured') answerCapture(waiting, device, message);
+      else if (message.type === 'pinRects') pinStore.report(device, message);
       else store.clear();
     };
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
     };
-  }, [src, store]);
+  }, [src, store, pinStore]);
+
+  // Every proof keeps track of the pinned elements; the list goes again when it changes.
+  const pinsKey = pins.map((pin) => pinKey(pin.stamp, pin.index)).join('\n');
+  const pinsNow = useRef(pins);
+  pinsNow.current = pins;
+  useEffect(() => {
+    if (src === null) return;
+    const message = pinsMessage(pinsNow.current);
+    for (const frame of frames.current.values()) postToFrame(frame, src, message);
+  }, [src, pinsKey]);
 
   // Every proof outlines the selected element, whichever proof it was picked in.
   useEffect(() => {
@@ -155,8 +185,11 @@ export function useProofSelection(
   // A hidden proof's last answer no longer counts (the Code view keeps them: nothing is hidden).
   const shownKey = shown?.join('\n') ?? null;
   useEffect(() => {
-    if (shownKey !== null) store.keepShown(shownKey === '' ? [] : shownKey.split('\n'));
-  }, [shownKey, store]);
+    if (shownKey === null) return;
+    const devices = shownKey === '' ? [] : shownKey.split('\n');
+    store.keepShown(devices);
+    pinStore.keepShown(devices);
+  }, [shownKey, store, pinStore]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -173,8 +206,9 @@ export function useProofSelection(
   useEffect(
     () => () => {
       store.clear();
+      pinStore.clear();
     },
-    [projectId, store],
+    [projectId, store, pinStore],
   );
 
   const frameRef = useCallback(
@@ -203,12 +237,14 @@ export function useProofSelection(
       if (src === null || frame === undefined) return;
       // A reloaded page lost its outline: its old answer no longer counts until it answers again.
       store.forget(device);
+      pinStore.forget(device);
       postToFrame(frame, src, HELLO);
       postToFrame(frame, src, showMessage(store.getSnapshot()));
+      if (pinsNow.current.length > 0) postToFrame(frame, src, pinsMessage(pinsNow.current));
       const scale = scales.current.get(device);
       if (scale !== undefined) postToFrame(frame, src, viewMessage(scale));
     },
-    [src, store],
+    [src, store, pinStore],
   );
 
   const frameScaled = useCallback(
@@ -222,13 +258,21 @@ export function useProofSelection(
   );
 
   const capture = useCallback(
-    (selection: Selection): Promise<CaptureOutcome> => {
+    (selection: CaptureTarget): Promise<CaptureOutcome> => {
       const none = (note: string) => Promise.resolve<CaptureOutcome>({ kind: 'none', note });
       if (src === null || frames.current.size === 0) return none(CAPTURE_NOTES.closed);
-      // The proof that was clicked, else any proof that shows the element now.
-      const { rects } = store.getSnapshot();
+      // The proof that was clicked, else any proof that shows the element now: the selection's
+      // answers for the selected element, the pins' answers for a pinned one.
+      const selected = store.getSnapshot();
+      const isSelected =
+        selected.selection?.stamp === selection.stamp &&
+        selected.selection.index === selection.index;
+      const key = pinKey(selection.stamp, selection.index);
+      const pinned = pinStore.getSnapshot();
+      const shows = (id: string): boolean =>
+        isSelected ? selected.rects.get(id) != null : pinned.get(id)?.get(key) != null;
       const device = [selection.device, ...frames.current.keys()].find(
-        (id) => frames.current.has(id) && rects.get(id) != null,
+        (id) => frames.current.has(id) && shows(id),
       );
       const frame = device === undefined ? undefined : frames.current.get(device);
       if (device === undefined || frame === undefined) return none(CAPTURE_NOTES.hidden);
@@ -257,7 +301,7 @@ export function useProofSelection(
         });
       });
     },
-    [src, store],
+    [src, store, pinStore],
   );
 
   return { frameRef, frameLoaded, frameScaled, capture };

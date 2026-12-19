@@ -1,4 +1,7 @@
 import type { DevServerStatus } from '@frisket/contracts';
+import type { ReactNode } from 'react';
+
+import type { FramePin } from '../comments/CommentPin.tsx';
 
 import type { CanvasSelection } from '../selection/selection.hooks.ts';
 
@@ -21,6 +24,15 @@ export interface ProofsCanvasProps {
   readonly onZoom: (id: string, zoom: ProofZoom) => void;
   /** Where each proof shows the selected element, and the frames' link to the selection. */
   readonly selection: CanvasSelection;
+  /** The comments on each proof: their pins, and a composer or card under the proof. */
+  readonly comments?: CanvasComments;
+}
+
+/** What the canvas draws for comments, by device id. */
+export interface CanvasComments {
+  readonly pinsFor: (device: string) => readonly FramePin[];
+  readonly belowFor: (device: string) => ReactNode;
+  readonly onPin: (commentId: string) => void;
 }
 
 /** The grid column a frame takes: a share of the width in Fit, else its scaled device width. */
@@ -49,6 +61,7 @@ export function ProofsCanvas({
   onMove,
   onZoom,
   selection,
+  comments,
 }: ProofsCanvasProps) {
   const { canvas, moved } = useMoveFocus();
   if (requestError !== null && status?.state !== 'running') {
@@ -144,6 +157,11 @@ export function ProofsCanvas({
         onScale={(scale) => {
           selection.frameScaled(id, scale);
         }}
+        comments={
+          comments === undefined
+            ? undefined
+            : { pins: comments.pinsFor(id), onPin: comments.onPin, below: comments.belowFor(id) }
+        }
       />
     );
   });

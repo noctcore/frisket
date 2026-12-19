@@ -1,4 +1,4 @@
-import { type SelectionContext, trimmedPartsText } from '@frisket/core';
+import { type CommentRequest, type SelectionContext, trimmedPartsText } from '@frisket/core';
 import { MousePointerClick } from 'lucide-react';
 import type { ReactNode } from 'react';
 
@@ -40,7 +40,14 @@ function notes(context: SelectionContext): string[] {
  * understandable after the selection is gone and after a reload from the transcript. Static: it
  * carries no live role.
  */
-export function SelectionChip({ context }: { readonly context: SelectionContext }) {
+export function SelectionChip({
+  context,
+  comment = null,
+}: {
+  readonly context: SelectionContext;
+  /** The person's comment on the element, when the request came from comments. */
+  readonly comment?: string | null;
+}) {
   const thumbnail = context.crop?.thumbnail ?? null;
   const extra = notes(context);
   const where = stampWhere(context.stamp);
@@ -67,8 +74,33 @@ export function SelectionChip({ context }: { readonly context: SelectionContext 
           <span className="mono ml-1.5 text-ink-3">{`<${context.tag}>`}</span>
         </p>
         <p className="mono text-ink-2">{breakable(where)}</p>
-        {extra.length === 0 ? null : <p className="text-sm text-ink-3">{extra.join(', ')}</p>}
+        {comment === null && extra.length > 0 ? (
+          <p className="text-sm text-ink-3">{extra.join(', ')}</p>
+        ) : null}
+        {comment === null ? null : (
+          <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm text-ink">
+            <span className="sr-only">Comment: </span>
+            {comment}
+          </p>
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The comments a Send to agent carried, at the top of the request in the chat: each element as a
+ * chip with the comment under its name, in the order the prompt numbers them.
+ */
+export function CommentChips({ comments }: { readonly comments: readonly CommentRequest[] }) {
+  const items = comments.map(({ comment, selection }, index) => (
+    <li key={`${selection.stamp}:${String(index)}`}>
+      <SelectionChip context={selection} comment={comment} />
+    </li>
+  ));
+  return (
+    <ol aria-label="Comments sent" className="flex flex-col">
+      {items}
+    </ol>
   );
 }

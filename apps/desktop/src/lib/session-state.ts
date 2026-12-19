@@ -8,7 +8,7 @@ import type {
   SessionEventOf,
   TurnImage,
 } from '@frisket/contracts';
-import type { SelectionContext } from '@frisket/core';
+import type { CommentRequest, SelectionContext } from '@frisket/core';
 
 import type { SessionStartParams } from './session-client.ts';
 import type { SidecarStatus } from './sidecar-status.ts';
@@ -80,7 +80,7 @@ export type TurnStatus =
   'running' | 'completed' | 'interrupted' | 'max-turns' | 'failed' | 'cut-off';
 
 /** A command about a selected element: its context, and the images sent with it. */
-export interface CommandRequest {
+export interface SelectionRequest {
   readonly selection: SelectionContext;
   /**
    * Kept in memory only while the turn runs or after it failed, so Try again can send the crop
@@ -88,6 +88,19 @@ export interface CommandRequest {
    */
   readonly images: readonly TurnImage[];
 }
+
+/** Comments sent together (Send to agent): each comment with its element. They carry no crop. */
+export interface CommentsRequest {
+  readonly comments: readonly CommentRequest[];
+  readonly images: readonly TurnImage[];
+}
+
+/** What a request from Design carries besides its text: a selection, or comments. */
+export type CommandRequest = SelectionRequest | CommentsRequest;
+
+/** True for a Send to agent of comments. */
+export const isCommentsRequest = (request: CommandRequest): request is CommentsRequest =>
+  'comments' in request;
 
 export interface Turn {
   readonly turnId: number;

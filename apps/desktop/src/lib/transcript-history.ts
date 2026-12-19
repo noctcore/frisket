@@ -43,7 +43,12 @@ export function segmentsFromTranscript(lines: readonly TranscriptLine[]): Stored
         turnId: line.turnId,
         text: line.text,
         // A stored command keeps its context (with the crop's thumbnail), not the crop itself.
-        request: line.selection === undefined ? null : { selection: line.selection, images: [] },
+        request:
+          line.comments !== undefined
+            ? { comments: line.comments, images: [] }
+            : line.selection === undefined
+              ? null
+              : { selection: line.selection, images: [] },
       });
     } else if (!dividers.has(sessionId)) {
       dividers.set(sessionId, line.text);
