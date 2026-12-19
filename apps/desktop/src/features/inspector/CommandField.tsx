@@ -12,9 +12,10 @@ const PHASE_TEXT = {
 
 /**
  * The command field: the one place on Design to ask for a change to the selected element. Enter
- * sends, Shift+Enter adds a line. Without a selection it is disabled and says how to pick one;
- * while a turn runs or a proposal waits, drafting stays possible and the reason sending waits is
- * shown and read with the field. The request, with the element as a chip, lands in the agent
+ * sends, Shift+Enter adds a line. Without a selection it is a compact disabled row (the hint
+ * above it says how to pick one; the reason is only read with the field); while a turn runs or a
+ * proposal waits, drafting stays possible and the reason sending waits is shown in full ink and
+ * read with the field. The request, with the element as a chip, lands in the agent
  * panel's conversation.
  */
 export function CommandField({ command }: { readonly command: SelectionCommand }) {
@@ -89,9 +90,13 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
         <p
           id={statusId}
           className={
-            error !== null && !busy
-              ? 'flex items-start gap-1.5 text-sm text-fail'
-              : 'flex items-start gap-1.5 text-sm text-ink-2'
+            noSelection
+              ? 'sr-only'
+              : error !== null && !busy
+                ? 'flex items-start gap-1.5 text-sm text-fail'
+                : busy
+                  ? 'flex items-start gap-1.5 text-sm text-ink-2'
+                  : 'flex items-start gap-1.5 text-sm text-ink'
           }
         >
           {busy ? (
