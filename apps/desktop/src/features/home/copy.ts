@@ -17,7 +17,7 @@ export const EMPTY_LINE =
 /** The template every new project starts from; the landing template is the only one bundled. */
 export const START_TEMPLATE = 'landing';
 
-/** The fixed name of the sample project, so opening it again finds the same folder. */
+/** The fixed name of the sample project; a second one lands in a numbered folder beside it. */
 export const SAMPLE_NAME = 'Sample project';
 
 const REASONS: Record<ProjectUnavailableReason, string> = {
@@ -42,6 +42,7 @@ const REFUSED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 export function nameFromPrompt(prompt: string): string {
   const words = prompt.trim().split(/\s+/).slice(0, NAME_WORDS).join(' ');
   const cleaned = words
+    .replace(/\u200b/g, ' ')
     .replace(REFUSED, '')
     .replace(/[\\/:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ')

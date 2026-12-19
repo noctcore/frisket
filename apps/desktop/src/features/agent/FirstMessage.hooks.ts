@@ -13,6 +13,13 @@ export function useFirstMessage(
   restore: (text: string) => void,
 ): void {
   const sent = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (projectId === undefined || cwd === null || sent.current) return;
     const text = peekFirstMessage(projectId);
@@ -21,9 +28,10 @@ export function useFirstMessage(
     clearFirstMessage(projectId);
     void send(text).then((accepted) => {
       if (accepted) return;
-      // Back in the composer, and kept for the project in case the panel is already gone.
-      setFirstMessage(projectId, text);
-      restore(text);
+      // The composer owns a refused message while this panel is open (it can be edited, sent or
+      // deleted there); only a panel that is already gone leaves it for the project's next one.
+      if (mounted.current) restore(text);
+      else setFirstMessage(projectId, text);
     });
   }, [projectId, cwd, send, restore]);
 }

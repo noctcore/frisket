@@ -30,8 +30,11 @@ describe('nameFromPrompt and the core name rule', () => {
   it('drops direction marks from right to left text', () => {
     expect(accepted('\u200Fموقع\u200E لمتجر صغير')).toBe('موقع لمتجر صغير');
   });
-  it('drops zero width spaces and the byte order mark', () => {
-    expect(accepted('\uFEFFa\u200Bb docs site')).toBe('Ab docs site');
+  it('reads a zero width space as a word break and drops the byte order mark', () => {
+    expect(accepted('\uFEFFa\u200Bb docs site')).toBe('A b docs site');
+  });
+  it('keeps the words of text that breaks them with a zero width space', () => {
+    expect(accepted('ภาษาไทย\u200Bเว็บไซต์')).toBe('ภาษาไทย เว็บไซต์');
   });
   it('never cuts a surrogate pair at the length limit', () => {
     const name = accepted('x'.repeat(59) + '\u{1F600}\u{1F600}');

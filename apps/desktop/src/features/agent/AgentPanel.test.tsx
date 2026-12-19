@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { RECORDED_SESSION, RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
-import { clearFirstMessage, peekFirstMessage, setFirstMessage } from './first-message.ts';
+import { peekFirstMessage, setFirstMessage } from './first-message.ts';
 import { AgentPanel } from './AgentPanel.tsx';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
@@ -45,6 +45,7 @@ function setup(
   let listener: (signal: SidecarSignal) => void = () => undefined;
   let sessions = 0;
   let turns = 0;
+  let refuse = refuseSend;
   const answers: Partial<Record<MethodName, () => unknown>> = {
     'providers.models': () => ({ models: MODELS }),
     'settings.get': () => ({ settings: DEFAULT_SETTINGS, recovery: null }),
@@ -57,7 +58,7 @@ function setup(
       return { sessionId };
     },
     'session.send': () => {
-      if (refuseSend !== null) throw new Error(refuseSend);
+      if (refuse !== null) throw new Error(refuse);
       turns += 1;
       return { turnId: turns };
     },
@@ -113,6 +114,10 @@ function setup(
       listener({ channel: 'status', payload });
     });
   };
+  /** Later prompts are accepted again, after a refused one. */
+  const acceptSends = () => {
+    refuse = null;
+  };
   const sent = (method: MethodName) => calls.filter(([name]) => name === method);
   const field = () =>
     screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' });
@@ -125,6 +130,7 @@ function setup(
     });
   };
   return {
+    acceptSends,
     user,
     push,
     status,
@@ -178,15 +184,33 @@ describe('AgentPanel', () => {
     expect(peekFirstMessage('ledgerly')).toBeNull();
   });
 
-  it('puts a refused first message back in the composer and keeps it for the project', async () => {
+  it('gives a refused first message to the composer alone, so it is never sent a second time', async () => {
     setFirstMessage('refused', 'A bakery site');
-    const { field } = setup(CWD, null, 'The agent is busy.', false, [], 'refused');
+    const { field, user, sent, acceptSends, leaveAndReturn } = setup(
+      CWD,
+      null,
+      'The agent is busy.',
+      false,
+      [],
+      'refused',
+    );
     expect(await screen.findByText('The agent is busy.')).toBeTruthy();
     await waitFor(() => {
       expect(field().value).toBe('A bakery site');
     });
-    expect(peekFirstMessage('refused')).toBe('A bakery site');
-    clearFirstMessage('refused');
+    expect(peekFirstMessage('refused')).toBeNull();
+    acceptSends();
+    await user.click(field());
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(2);
+    });
+    leaveAndReturn();
+    await screen.findByRole('textbox', { name: 'Message the agent' });
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(2);
+    });
+    expect(peekFirstMessage('refused')).toBeNull();
   });
 
   it('waits for the project folder, then sends the first message exactly once', async () => {
