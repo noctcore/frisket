@@ -1,5 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["node"] },
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "vite": ["./node_modules/vite/dist/node/index.d.ts"],
+      "magic-string": ["./node_modules/magic-string/dist/index.d.mts"],
+      "#landing-plugins": ["../../templates/landing/frisket/plugins.ts"]
+    }
+  },
   "include": ["src/**/*.test.ts"]
 }
