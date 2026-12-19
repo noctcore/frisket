@@ -1,5 +1,5 @@
-import { Link, useRouteContext } from '@tanstack/react-router';
-import { Palette, SquareTerminal } from 'lucide-react';
+import { Link, useNavigate, useRouteContext } from '@tanstack/react-router';
+import { Palette, SquareTerminal, Wand } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { SettingsView, type SettingsSectionId } from '../../features/settings/SettingsView.tsx';
@@ -12,6 +12,7 @@ const SECTIONS: readonly {
 }[] = [
   { id: 'agent', label: 'Agent', summary: 'Claude Code runs prompts', icon: <SquareTerminal /> },
   { id: 'appearance', label: 'Appearance', summary: 'Theme', icon: <Palette /> },
+  { id: 'setup', label: 'Setup', summary: 'Projects folder, first run', icon: <Wand /> },
 ];
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionId[] = SECTIONS.map(({ id }) => id);
@@ -23,6 +24,7 @@ export interface SettingsScreenProps {
 /** Settings: the section list, the open section, and the live CLI status beside it. */
 export function SettingsScreen({ section }: SettingsScreenProps) {
   const { client } = useRouteContext({ from: '__root__' });
+  const navigate = useNavigate();
   const links = SECTIONS.map(({ id, label, summary, icon }) => (
     <li key={id}>
       <Link
@@ -49,7 +51,13 @@ export function SettingsScreen({ section }: SettingsScreenProps) {
           <ul className="flex flex-col gap-0.5">{links}</ul>
         </nav>
       </div>
-      <SettingsView client={client} section={section} />
+      <SettingsView
+        client={client}
+        section={section}
+        onRunSetupAgain={() => {
+          void navigate({ to: '/onboarding' });
+        }}
+      />
     </div>
   );
 }

@@ -6,21 +6,24 @@ import { useSettings } from '../../lib/use-settings.ts';
 import { useProviderDetection } from '../first-boot/FirstBoot.hooks.ts';
 import { AgentSection } from './AgentSection.tsx';
 import { AppearanceSection } from './AppearanceSection.tsx';
+import { SetupSection } from './SetupSection.tsx';
 import { DetectionPanel } from './DetectionPanel.tsx';
 import { useAutosave } from './Settings.hooks.ts';
 
-export type SettingsSectionId = 'agent' | 'appearance';
+export type SettingsSectionId = 'agent' | 'appearance' | 'setup';
 
 export interface SettingsViewProps {
   readonly client: SidecarClient;
   readonly section: SettingsSectionId;
+  /** Starts onboarding again, once the settings say it is not done. */
+  readonly onRunSetupAgain?: () => void;
 }
 
 /**
  * The open settings section and, beside it, the live CLI detection. Every control saves through
  * `settings.update` as it changes; the section header says whether the last save went through.
  */
-export function SettingsView({ client, section }: SettingsViewProps) {
+export function SettingsView({ client, section, onRunSetupAgain }: SettingsViewProps) {
   const { state, update, reload } = useSettings(client);
   const { saveState, save } = useAutosave(update);
   const { state: detectionState, retry } = useProviderDetection(client);
@@ -63,7 +66,17 @@ export function SettingsView({ client, section }: SettingsViewProps) {
       </p>
     );
   const content =
-    section === 'appearance' ? (
+    section === 'setup' ? (
+      <SetupSection
+        projectsFolder={settings.projectsFolder}
+        saveState={saveState}
+        onRunAgain={() => {
+          void save({ onboarded: false, onboardingStep: 'check-mac' }).then((saved) => {
+            if (saved) onRunSetupAgain?.();
+          });
+        }}
+      />
+    ) : section === 'appearance' ? (
       <AppearanceSection
         theme={settings.theme}
         saveState={saveState}

@@ -11,7 +11,11 @@ import { SidecarClient } from '../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../lib/transport.ts';
 import { createAppRouter } from './router.tsx';
 
-const ONBOARDED: Settings = { ...DEFAULT_SETTINGS, projectsFolder: '/Users/me/Frisket' };
+const ONBOARDED: Settings = {
+  ...DEFAULT_SETTINGS,
+  projectsFolder: '/Users/me/Frisket',
+  onboarded: true,
+};
 
 /** A sidecar that keeps settings in memory, as the real one keeps them on disk. */
 function sidecar(detection: ProviderDetection, settings: Settings = ONBOARDED) {

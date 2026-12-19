@@ -1,16 +1,23 @@
-import { Panel } from '../../components/index.ts';
-import { ScreenTitle } from './ScreenTitle.tsx';
+import { useNavigate, useRouteContext } from '@tanstack/react-router';
 
-/** Onboarding: five short setup steps. The real flow replaces this placeholder. */
+import { Onboarding } from '../../features/onboarding/Onboarding.tsx';
+
+/**
+ * Onboarding inside the setup layout. Finishing goes back through the start route, so the boot
+ * decision (home, or first boot if the CLI went away meanwhile) stays in one place.
+ */
 export function OnboardingScreen() {
+  const { client } = useRouteContext({ from: '__root__' });
+  const navigate = useNavigate();
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 pt-10">
-      <Panel>
-        <ScreenTitle title="Make Frisket yours">
-          Pick a projects folder, your default skills and how strict the standards bar is. Every
-          choice can be changed later in Settings.
-        </ScreenTitle>
-      </Panel>
-    </div>
+    <Onboarding
+      client={client}
+      onFinish={() => {
+        void navigate({ to: '/', replace: true });
+      }}
+      onSetPath={() => {
+        void navigate({ to: '/settings', search: { section: 'agent' } });
+      }}
+    />
   );
 }

@@ -23,8 +23,12 @@ const CLAUDE: ProviderDetection = {
   problems: [],
 };
 
-/** Settings as saved after onboarding: a projects folder is set. */
-const ONBOARDED: Settings = { ...DEFAULT_SETTINGS, projectsFolder: '/Users/me/Frisket' };
+/** Settings as saved after onboarding. */
+const ONBOARDED: Settings = {
+  ...DEFAULT_SETTINGS,
+  projectsFolder: '/Users/me/Frisket',
+  onboarded: true,
+};
 
 /** `settings` null makes `settings.get` fail, as when the sidecar cannot read the file. */
 function clientWith(
@@ -35,6 +39,7 @@ function clientWith(
     name: 'test',
     request: (method) => {
       if (method === 'providers.detect') return Promise.resolve({ providers });
+      if (method === 'toolchain.detect') return Promise.resolve({ tools: [] });
       if (method === 'settings.get' && settings !== null)
         return Promise.resolve({ settings, recovery: null });
       return Promise.reject(new Error(`unexpected ${method}`));
@@ -100,7 +105,7 @@ afterEach(() => {
 describe('routes', () => {
   it.each([
     ['/first-boot', 'Setting up your table'],
-    ['/onboarding', 'Make Frisket yours'],
+    ['/onboarding', 'Check this computer'],
     ['/home', 'Home'],
     ['/settings', 'Settings'],
     ['/projects/ledgerly/direction', 'Direction'],

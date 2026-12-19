@@ -4,10 +4,10 @@ import { cliProblems } from '../features/first-boot/detection.ts';
 
 /**
  * The part of the settings the boot decision reads. The full `Settings` from the settings store
- * fits it; `projectsFolder` stays null until onboarding picks one.
+ * fits it; `onboarded` stays false until onboarding is finished.
  */
 export interface BootSettings {
-  readonly projectsFolder: string | null;
+  readonly onboarded: boolean;
   readonly defaultProviderId: string;
 }
 
@@ -39,14 +39,14 @@ export const FALLBACK_PROVIDER_ID = 'claude';
  * its login (such as a version below the supported one) counts as missing. The login is read
  * from `auth`, not from the problems (see `cliProblems`). Only a definite `logged-out` blocks on
  * sign-in; `unknown` lets the person through, since a CLI that cannot report its login should not
- * lock them out. Then settings: none, or no projects folder yet, means onboarding has not run.
+ * lock them out. Then settings: none, or onboarding not finished, means onboarding has not run.
  */
 export function bootState({ providers, settings }: BootInput): BootState {
   const providerId = settings?.defaultProviderId ?? FALLBACK_PROVIDER_ID;
   const cli = providers?.find((detection) => detection.providerId === providerId);
   if (cli === undefined || !cli.installed || cliProblems(cli).length > 0) return 'cli-missing';
   if (cli.auth === 'logged-out') return 'signed-out';
-  if (settings?.projectsFolder == null) return 'not-onboarded';
+  if (settings?.onboarded !== true) return 'not-onboarded';
   return 'ready';
 }
 

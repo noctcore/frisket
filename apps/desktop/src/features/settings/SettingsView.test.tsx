@@ -130,17 +130,24 @@ function fakeSidecar({
   };
 }
 
-async function setup(options: FakeOptions = {}, section: SettingsSectionId = 'agent') {
+const SECTION_TITLES = { agent: 'Agent', appearance: 'Appearance', setup: 'Setup' } as const;
+
+async function setup(
+  options: FakeOptions = {},
+  section: SettingsSectionId = 'agent',
+  onRunSetupAgain?: () => void,
+) {
   const sidecar = fakeSidecar(options);
   render(
     <ToastProvider>
-      <SettingsView client={sidecar.client} section={section} />
+      <SettingsView
+        client={sidecar.client}
+        section={section}
+        {...(onRunSetupAgain === undefined ? {} : { onRunSetupAgain })}
+      />
     </ToastProvider>,
   );
-  await screen.findByRole('heading', {
-    level: 2,
-    name: section === 'agent' ? 'Agent' : 'Appearance',
-  });
+  await screen.findByRole('heading', { level: 2, name: SECTION_TITLES[section] });
   return { ...sidecar, user: userEvent.setup() };
 }
 
@@ -369,5 +376,31 @@ describe('the appearance section', () => {
     expect(within(theme).getByRole('radio', { name: 'Light' }).getAttribute('aria-checked')).toBe(
       'true',
     );
+  });
+});
+
+describe('the setup section', () => {
+  it('shows the projects folder and starts onboarding again from the first step', async () => {
+    const onRunSetupAgain = vi.fn();
+    const { user, updates, current } = await setup(
+      { settings: { ...ONBOARDED, onboarded: true, onboardingStep: 'figma' } },
+      'setup',
+      onRunSetupAgain,
+    );
+    expect(screen.getByText('/Users/me/Frisket')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Run setup again' }));
+    await waitFor(() => {
+      expect(onRunSetupAgain).toHaveBeenCalledTimes(1);
+    });
+    expect(updates()).toEqual([{ onboarded: false, onboardingStep: 'check-mac' }]);
+    expect(current()).toMatchObject({ onboarded: false, onboardingStep: 'check-mac' });
+  });
+
+  it('stays here when the reset could not be saved', async () => {
+    const onRunSetupAgain = vi.fn();
+    const { user } = await setup({ failUpdate: 'disk full' }, 'setup', onRunSetupAgain);
+    await user.click(screen.getByRole('button', { name: 'Run setup again' }));
+    await screen.findByText(/disk full/);
+    expect(onRunSetupAgain).not.toHaveBeenCalled();
   });
 });
