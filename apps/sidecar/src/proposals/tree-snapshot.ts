@@ -275,8 +275,13 @@ async function walkNotIgnored(root: string, folder: string, rules: IgnoreRules):
       if (entries.some((entry) => entry.name === '.git')) continue;
       for (const entry of entries) {
         const path = `${current}/${entry.name}`;
-        if (entry.isDirectory()) folders.push(`${path}/`);
-        else files.push(path);
+        // A link to a folder (a junction on Windows) is an entry of its own, never entered; the
+        // lstat makes sure even where the folder entry does not say it is a link.
+        if (entry.isDirectory() && !(await lstat(diskPath(root, path))).isSymbolicLink()) {
+          folders.push(`${path}/`);
+        } else {
+          files.push(path);
+        }
       }
     }
     const ignored = await rules.ignored(folders);

@@ -4,10 +4,14 @@ import type { ProviderSession, TurnHandle } from '@frisket/providers';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative } from 'node:path';
 
+import { now } from '../clock.ts';
 import { ProjectOperationError } from '../projects/errors.ts';
 import type { ProjectsHost } from '../projects/projects-host.ts';
 import { withDeadline, withFreshDeadline } from './deadline.ts';
 import type { ProposalProject, ProposalStore } from './proposal-store.ts';
+
+/** How often a running turn's activity is written to its marker, at most. */
+const ACTIVITY_INTERVAL_MS = 2_000;
 
 /** True when `target` is `root` or inside it (both already real paths). */
 function isSameOrInside(target: string, root: string): boolean {
@@ -27,6 +31,11 @@ export interface TurnProposals {
   detachSession(sessionId: string): void;
   /** Send a turn, wrapped in a proposal when the session works in a project. */
   send(sessionId: string, session: ProviderSession, text: string): Promise<TurnHandle>;
+  /**
+   * Wait up to `ms` for captures still running, so a quit right after a turn still records it
+   * as captured rather than as a marker to recover.
+   */
+  drain(ms: number): Promise<void>;
   /** Recover what a crashed turn left in the project; never fails the open. */
   recover(projectId: string): Promise<void>;
   list(projectId: string): Promise<Proposal[]>;
@@ -53,8 +62,24 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
   const log = deps.log ?? (() => undefined);
   const sessionProjects = new Map<string, ProposalProject>();
   const live = new Set<string>();
+  /** Project folders with a turn (or its capture) in flight here, and how many. */
+  const busy = new Map<string, number>();
+  const captures = new Set<Promise<unknown>>();
   const statOf = deps.stat ?? ((path: string) => stat(path, { bigint: true }));
   const realpathOf = deps.realpath ?? realpath;
+
+  /** Mark a project folder busy until the returned release is called (once). */
+  function hold(root: string): () => void {
+    busy.set(root, (busy.get(root) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (busy.get(root) ?? 1) - 1;
+      if (left === 0) busy.delete(root);
+      else busy.set(root, left);
+    };
+  }
 
   async function projectOf(projectId: string): Promise<ProposalProject> {
     const entry = (await deps.projects.list()).find(
@@ -114,6 +139,18 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
       }
     },
 
+    async drain(ms) {
+      if (captures.size === 0) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled([...captures]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, ms);
+        }),
+      ]);
+      clearTimeout(timer);
+    },
+
     detachSession(sessionId) {
       sessionProjects.delete(sessionId);
     },
@@ -121,17 +158,47 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
     async send(sessionId, session, text) {
       const project = sessionProjects.get(sessionId);
       if (project === undefined) return session.send({ text });
-      const proposalId = await withDeadline(() => store.beginTurn(project, text));
+      if ((busy.get(project.root) ?? 0) > 0) {
+        // Refused at once: waiting behind a long capture would use up this request's deadline.
+        throw new ProjectOperationError(
+          'proposal-pending',
+          'A turn is still running in this project.',
+        );
+      }
+      const release = hold(project.root);
+      let proposalId: string;
       let handle: TurnHandle;
+      try {
+        proposalId = await withDeadline(() => store.beginTurn(project, text));
+      } catch (error) {
+        release();
+        throw error;
+      }
       try {
         handle = session.send({ text });
       } catch (error) {
-        await store.abandonTurn(project, proposalId);
+        await store.abandonTurn(project, proposalId).finally(release);
         throw error;
       }
       live.add(proposalId);
-      void handle.finished
-        .then(() => withFreshDeadline(() => store.finishTurn(project, proposalId)))
+      // The agent's activity goes into the marker every few seconds, so a turn recovered after
+      // a stop knows when the agent last worked.
+      let lastTouch = 0;
+      const touch = (): Promise<void> => {
+        lastTouch = now().getTime();
+        return store.touch(project, proposalId).catch((error: unknown) => {
+          log(`sidecar: noting turn activity failed: ${String(error)}`);
+        });
+      };
+      const unsubscribe = session.onEvent(() => {
+        if (now().getTime() - lastTouch >= ACTIVITY_INTERVAL_MS) void touch();
+      });
+      const capture = handle.finished
+        .then(async () => {
+          unsubscribe();
+          await touch();
+          return withFreshDeadline(() => store.finishTurn(project, proposalId));
+        })
         .then(
           (proposal) => {
             deps.onCaptured?.(proposal);
@@ -142,7 +209,13 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
             deps.onCaptured?.(null);
           },
         )
-        .finally(() => live.delete(proposalId));
+        .finally(() => {
+          unsubscribe();
+          live.delete(proposalId);
+          release();
+        });
+      captures.add(capture);
+      void capture.finally(() => captures.delete(capture));
       return handle;
     },
 

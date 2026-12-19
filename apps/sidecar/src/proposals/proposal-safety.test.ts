@@ -297,6 +297,8 @@ describe.runIf(hasGit)('proposal safety on a real git repository', () => {
     const proposals = store(git);
     const id = await proposals.beginTurn(project, 'Fails to capture');
     await editHero();
+    // Past the slack for coarse file times, so the agent's edit is not taken for a later one.
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
     await expect(proposals.finishTurn(project, id)).rejects.toThrow('injected');
     const [failed] = await proposals.list(project);
     expect(failed).toMatchObject({ id, status: 'failed', files: [] });
