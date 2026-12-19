@@ -4,7 +4,7 @@ import { memo, type ReactNode, useId } from 'react';
 import { cx } from '../../components/cx.ts';
 import { highlightLine, type Language, languageOf, type TokenKind } from './highlight.ts';
 import { FILE_STEP, LINE_CHARS, openAtStart, plural, RENDER_STEP } from './diff-limits.ts';
-import { useFileLimit, useFileOpen, useRenderLimit } from './DiffView.hooks.ts';
+import { useFileOpen, useRenderLimit } from './DiffView.hooks.ts';
 import { type DiffFile, type DiffHunk, type DiffLine, lineCount } from './parse-patch.ts';
 
 const CHANGE_WORDS: Record<DiffFile['change'], string> = {
@@ -331,6 +331,8 @@ export interface DiffViewProps {
   readonly label: string;
   /** Long lines wrap instead of scrolling sideways. */
   readonly wrap: boolean;
+  /** File rows per batch; tests pass a small one. */
+  readonly fileStep?: number;
 }
 
 /**
@@ -338,8 +340,8 @@ export interface DiffViewProps {
  * gutter and a spoken word, besides their tint, so the diff reads without colour (forced colors
  * drop the tints). Large diffs start collapsed and open files render in batches.
  */
-export function DiffView({ files, label, wrap }: DiffViewProps) {
-  const [limit, more] = useFileLimit();
+export function DiffView({ files, label, wrap, fileStep = FILE_STEP }: DiffViewProps) {
+  const [limit, more] = useRenderLimit(fileStep);
   const open = openAtStart(files);
   const hidden = Math.max(0, files.length - limit);
   const rows = files
@@ -358,7 +360,7 @@ export function DiffView({ files, label, wrap }: DiffViewProps) {
       {hidden > 0 ? (
         <ShowMore
           hidden={plural(hidden, 'more file')}
-          label={`Show ${Math.min(hidden, FILE_STEP)} more files`}
+          label={`Show ${Math.min(hidden, fileStep)} more files`}
           onMore={more}
         />
       ) : null}
