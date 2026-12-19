@@ -479,7 +479,7 @@ restored or committed from it; a mismatch is `proposal-conflict`. Before finishi
 was cut short, the commit HEAD points at must have the recorded HEAD as its only parent and that
 HEAD's tree plus the turn's changes as its tree. The local exclude file is appended only when
 `.git`, `.git/info` and the file itself are not links (with `O_NOFOLLOW` where the platform has
-it).
+it) and the file has no other hard link, read and written through one handle.
 
 **Ignore rules are the pre-turn ones.** A turn can edit `.gitignore`. The after-turn snapshot
 keeps every pre-turn path that is still on disk (so ignoring a folder cannot make its files look
@@ -519,7 +519,7 @@ started. File times can be coarse (1 s on HFS+, 2 s on FAT32), so a file counts 
 a time when its mtime or ctime is later than that time minus 2 s; an agent write in the last 2 s
 of the turn is flagged too, and overwrite covers it. `proposals.discard` with `overwrite: true`
 skips that check, for a pending, recovered or failed proposal, and writes the pre-turn side over those edits: it is the only way Frisket ever
-overwrites edits made after a turn. Apply never needs it: it commits the captured bytes and
+overwrites edits made after a turn. Failed and recovered proposals compare file times with the wall clock, so a clock set back by more than the 2 s slack between the turn and a later edit can hide that edit; pending proposals still have the byte check. Apply never needs it: it commits the captured bytes and
 leaves later edits uncommitted on disk. While Compare or Discard
 rewrites files the proposal's view is `switching`; a call cut short leaves it there, and the next
 Compare or Discard accepts either side per file and finishes the switch. Every write and delete
