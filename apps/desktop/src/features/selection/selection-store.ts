@@ -100,9 +100,15 @@ export class SelectionStore {
     this.settle({ selection: text === selection.text ? selection : { ...selection, text }, rects });
   }
 
-  /** A proof that left the canvas (hidden or reloaded) no longer counts. */
+  /**
+   * A proof that reloaded: its old answer no longer counts, but nothing is decided until it answers
+   * again, so a selection only that proof shows survives its reload.
+   */
   forget(device: string): void {
-    this.keep((other) => other !== device);
+    if (!this.state.rects.has(device)) return;
+    const rects = new Map(this.state.rects);
+    rects.delete(device);
+    this.set({ ...this.state, rects });
   }
 
   /** Only the shown proofs count: a hidden proof's last answer is dropped. */
