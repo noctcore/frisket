@@ -464,15 +464,18 @@ Previews need each open project's Vite dev server. The sidecar runs and supervis
   for `lastLines`.
 
 **Concurrent requests.** The sidecar handles requests concurrently. A second start for a project
-joins the pending one. A stop (and `projects.remove`, which stops first, and shutdown) bumps the
-project's epoch, and a start that was still resolving the folder sees the change and returns
+joins the pending one. A stop (and `projects.remove`, which stops the server before and again
+after it forgets the project, and shutdown) bumps the project's epoch, and a start that was still resolving the folder sees the change and returns
 `stopped` without spawning anything. A start waits for a stop that is still ending its tree.
 
 **Loopback only.** The sidecar picks a port by binding port 0 on 127.0.0.1 and releasing it, and
 Vite binds that address and port only (`--strictPort` makes it exit instead of drifting to another
 port). A port another program takes in between is detected (the server exits before it answers and
 the port is still busy) and a new one is picked, up to five times. Ports reserved for one project
-are never handed to another, so two open projects always get different ports. `--host` wins over
+are never handed to another, so two open projects always get different ports. A port counts as
+free only when it binds on 127.0.0.1 and on every interface (`0.0.0.0` and `::`): macOS lets a
+loopback bind coexist with another program's wildcard listener on the same port (a Vite started
+by hand with `--host`, for example), which the exposure check below would then reach. `--host` wins over
 `server.host` in `vite.config.ts`, but a plugin can still change the host and the agent edits that
 file, so once the server answers the sidecar also tries its port on every non-loopback address
 of the machine (`os.networkInterfaces()`); if one accepts, the tree is stopped and the status is
@@ -501,7 +504,9 @@ signals its own group the same way, so no Vite outlives it. On Windows a `.cmd` 
 `cmd.exe` the way the provider runs one, a stop runs `%SystemRoot%\System32\taskkill.exe /T /F`
 on a root that is still running (once the root has exited its pid may belong to another program,
 so taskkill is skipped), and the sidecar's job object ends the whole tree when the sidecar or the
-app exits. Servers stop on `devserver.stop`, before `projects.remove` deletes the folder, and when
+app exits. Servers stop on `devserver.stop`, when `projects.remove` forgets the project (it
+keeps the folder; the stop runs before and after, so a start that arrived in between is ended
+too), and when
 the sidecar shuts down (stdin closed, a signal, or an uncaught exception, which is logged and
 takes the same path; `Sidecar.shutdown`). The UI that starts a server (the proofs canvas) calls
 `devserver.stop` when its project closes.
