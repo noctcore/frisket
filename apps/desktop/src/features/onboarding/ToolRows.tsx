@@ -32,17 +32,19 @@ function ToolRow({
   const command = info.install[os];
   return (
     <li className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
-      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-        <div className="flex min-w-0 flex-col">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm font-medium text-ink">{tool.displayName}</span>
           <span className="max-w-prose text-sm text-ink-2">{info.purpose}</span>
         </div>
         {tool.installed ? (
-          <StatusPill tone="pass">
+          <StatusPill tone="pass" className="shrink-0">
             {tool.version === undefined ? 'Found' : `Found ${tool.version}`}
           </StatusPill>
         ) : (
-          <StatusPill tone="warn">{info.needed ? 'Needed' : 'Not found'}</StatusPill>
+          <StatusPill tone="warn" className="shrink-0">
+            {info.needed ? 'Needed' : 'Not found'}
+          </StatusPill>
         )}
       </div>
       {tool.installed ? null : (

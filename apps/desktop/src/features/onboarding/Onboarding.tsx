@@ -172,7 +172,7 @@ function OnboardingSteps({ client, settings, update, onFinish, onSetPath }: Onbo
 
   const later = !info.built;
   return (
-    <div className="mx-auto grid w-full max-w-[64rem] items-start gap-4 pt-8 sm:pt-12 lg:grid-cols-[17rem_minmax(0,1fr)]">
+    <div className="mx-auto grid w-full max-w-[64rem] items-start grid-cols-[minmax(0,1fr)] gap-4 pt-8 sm:pt-12 lg:grid-cols-[19rem_minmax(0,1fr)]">
       <Stepper current={step} />
       <div className="flex min-w-0 flex-col gap-4">
         <p role="status" className="sr-only">
