@@ -20,15 +20,18 @@ export function isScreenChange(
   return previous !== next;
 }
 
-/** Whether `heading` can take focus: an h1 only does with a tabindex (an unfocusable one ignores focus()). */
+/**
+ * Whether `heading` can take focus: an h1 only does with a tabindex (an unfocusable one ignores
+ * focus()).
+ */
 function canFocus(heading: HTMLElement | null): heading is HTMLElement {
   return heading?.hasAttribute('tabindex') === true;
 }
 
 /**
  * Moves focus to the new screen's h1, or to the main landmark when it has none or cannot take
- * focus, and returns the title to announce. Leaves focus alone while a modal dialog is open: the dialog owns it, and
- * gives it back on close.
+ * focus, and returns the title to announce. Leaves focus alone while a modal dialog is open: the
+ * dialog owns it, and gives it back on close.
  */
 export function focusScreen(doc: Document = document): string {
   const main = doc.querySelector<HTMLElement>('main#main');
