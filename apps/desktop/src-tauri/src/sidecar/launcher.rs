@@ -141,13 +141,21 @@ impl SidecarLaunch {
 
 impl Launcher for SidecarLaunch {
     fn launch(&self) -> std::io::Result<Launched> {
-        let mut command = self.launcher.command()?;
+        self.spawn(self.launcher.command()?)
+    }
+}
+
+impl SidecarLaunch {
+    /// Adds the shell's environment to `command` and spawns it.
+    fn spawn(&self, mut command: Command) -> std::io::Result<Launched> {
         if let Some(dir) = &self.templates_dir {
             command.env(TEMPLATES_DIR_ENV, dir);
         }
-        if let Some(origin) = &self.studio_origin {
-            command.env(STUDIO_ORIGIN_ENV, origin);
-        }
+        // An inherited value (say from `launchctl setenv`) never reaches a packaged app's proofs.
+        match &self.studio_origin {
+            Some(origin) => command.env(STUDIO_ORIGIN_ENV, origin),
+            None => command.env_remove(STUDIO_ORIGIN_ENV),
+        };
         spawn_command(command)
     }
 }
@@ -303,6 +311,38 @@ mod tests {
             .expect("read its stdout");
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(printed, dir.join("templates").display().to_string());
+    }
+
+    /// A packaged sidecar gets no studio origin, even when the shell inherited one.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_inherited_studio_origin_never_reaches_a_packaged_sidecar() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::AsyncReadExt;
+
+        let dir = std::env::temp_dir().join(format!("frisket-origin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        let script = dir.join("frisket-sidecar");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s' \"${FRISKET_STUDIO_ORIGIN-unset}\"\n",
+        )
+        .expect("write the stand-in");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("make it executable");
+        let launch = SidecarLaunch::new(ProcessLauncher::Bundled(script), Some(dir.clone()), None);
+        let mut command = launch.launcher.command().expect("a command");
+        // Stand in for an inherited value: set it on the command before the launch adds its own.
+        command.env(STUDIO_ORIGIN_ENV, "http://127.0.0.1:9");
+        let mut launched = launch.spawn(command).expect("the stand-in starts");
+        let mut printed = String::new();
+        launched
+            .stdout
+            .read_to_string(&mut printed)
+            .await
+            .expect("read its stdout");
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(printed, "unset");
     }
 
     #[cfg(not(debug_assertions))]
