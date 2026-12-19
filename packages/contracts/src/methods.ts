@@ -8,6 +8,8 @@ import {
 } from './devserver.ts';
 import { GrantIdSchema, GrantsIssueParamsSchema, GrantsIssueResultSchema } from './grants.ts';
 import { AbsolutePathSchema } from './paths.ts';
+import { pngSize } from './png.ts';
+import { SelectionContextSchema, TURN_IMAGES_MAX, TurnImageSchema } from './selection-request.ts';
 import {
   ModelDescriptorSchema,
   ProviderDetectionSchema,
@@ -93,10 +95,26 @@ export const SessionStartResultSchema = z.object({
 });
 
 /** Starts one turn. The reply arrives as `session.event` events, not in the result. */
-export const SessionSendParamsSchema = z.object({
-  sessionId: z.string(),
-  text: z.string().min(1),
-});
+export const SessionSendParamsSchema = z
+  .object({
+    sessionId: z.string(),
+    /** What the person asked. With `selection`, the sidecar builds the prompt around it. */
+    text: z.string().min(1),
+    /** The element the request is about, from the inspector's command field. */
+    selection: SelectionContextSchema.optional(),
+    /** Images sent with the turn; today only a selection's crop. */
+    images: z.array(TurnImageSchema).max(TURN_IMAGES_MAX).optional(),
+  })
+  .refine(
+    ({ selection, images }) => {
+      // A crop names an image of this turn, and has that image's size.
+      if (selection?.crop == null) return true;
+      const image = images?.[selection.crop.image - 1];
+      const size = image === undefined ? null : pngSize(image.data);
+      return size?.width === selection.crop.width && size.height === selection.crop.height;
+    },
+    { error: 'the crop must name an image of this turn with its size', path: ['selection'] },
+  );
 export const SessionSendResultSchema = z.object({ turnId: z.number().int().min(1) });
 
 /**

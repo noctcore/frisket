@@ -32,6 +32,36 @@ describe('wire samples', () => {
     },
   );
 
+  it('reads a command about a selection, whose crop must name an image of the turn', () => {
+    const sample = WIRE_SAMPLES.requests.find((request) => request.method === 'session.send');
+    const schema = METHODS['session.send'].params;
+    const params = schema.parse(sample?.params);
+    expect(params.selection?.crop?.image).toBe(1);
+    const crop = params.selection?.crop ?? null;
+    const refused = [
+      { ...params, images: [] },
+      { ...params, images: undefined },
+      {
+        ...params,
+        selection: params.selection && { ...params.selection, crop: crop && { ...crop, width: 2 } },
+      },
+      { ...params, images: [{ mediaType: 'image/png', data: 'R0lGODlhAQABAAAAACw=' }] },
+    ];
+    expect(refused.map((value) => schema.safeParse(value).success)).toEqual(
+      refused.map(() => false),
+    );
+    // Without a crop no image is needed, and a plain text turn still reads.
+    const plain = { sessionId: 's1', text: 'hi' };
+    expect(schema.safeParse(plain).success).toBe(true);
+    expect(
+      schema.safeParse({
+        ...params,
+        images: undefined,
+        selection: { ...params.selection, crop: null },
+      }).success,
+    ).toBe(true);
+  });
+
   it('validates every sample response against its method result schema', () => {
     const detect = WIRE_SAMPLES.outbound.find((sample) => sample.kind === 'response');
     expect(detect?.kind).toBe('response');

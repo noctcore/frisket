@@ -476,9 +476,69 @@ pub struct SessionStartResult {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsSelectionStylesItem {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsSelectionCrop {
+    pub image: u64,
+    pub width: u64,
+    pub height: u64,
+    pub thumbnail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionSendParamsSelectionTrimmedItem {
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "html")]
+    Html,
+    #[serde(rename = "styles")]
+    Styles,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsSelection {
+    pub stamp: String,
+    pub file: String,
+    pub line: u64,
+    pub column: u64,
+    pub tag: String,
+    pub component: Option<String>,
+    pub text: String,
+    pub html: Option<String>,
+    pub styles: Vec<SessionSendParamsSelectionStylesItem>,
+    pub crop: Option<SessionSendParamsSelectionCrop>,
+    pub crop_note: Option<String>,
+    pub trimmed: Vec<SessionSendParamsSelectionTrimmedItem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionSendParamsImagesItemMediaType {
+    #[serde(rename = "image/png")]
+    ImagePng,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSendParamsImagesItem {
+    pub media_type: SessionSendParamsImagesItemMediaType,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionSendParams {
     pub session_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<SessionSendParamsSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<SessionSendParamsImagesItem>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
