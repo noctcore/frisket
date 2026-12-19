@@ -12,7 +12,12 @@ function emit() {
 }
 
 export function pushModal(dialog: HTMLDialogElement): void {
-  stack = [...stack.filter((entry) => entry !== dialog), dialog];
+  const rest = stack.filter((entry) => entry !== dialog);
+  // Child effects run before parent effects, so a dialog nested in this one may already be
+  // here: this one goes below the first it contains, keeping the stack in document order.
+  const inner = rest.findIndex((entry) => dialog.contains(entry));
+  stack =
+    inner === -1 ? [...rest, dialog] : [...rest.slice(0, inner), dialog, ...rest.slice(inner)];
   emit();
 }
 

@@ -96,6 +96,8 @@ export function useModalDialog(
   const onCancel = useCallback(
     (event: SyntheticEvent<HTMLDialogElement>) => {
       event.preventDefault();
+      // React bubbles the synthetic cancel through React ancestors: keep an outer dialog open.
+      event.stopPropagation();
       onClose();
     },
     [onClose],

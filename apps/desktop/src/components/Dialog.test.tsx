@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { Dialog } from './Dialog.tsx';
+import { useTopModal } from './modal-stack.ts';
 
 interface SceneOptions {
   readonly open: boolean;
@@ -155,5 +156,44 @@ describe('Dialog focus fallback', () => {
     view.rerender(<WithFallback open trigger={false} />);
     view.rerender(<WithFallback open={false} trigger={false} />);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add row' }));
+  });
+});
+
+describe('nested dialogs', () => {
+  function nested(onOuter: () => void, onInner: () => void) {
+    return (
+      <Dialog open onClose={onOuter} title="Outer">
+        <Dialog open onClose={onInner} title="Inner" />
+      </Dialog>
+    );
+  }
+
+  it('closes only the inner dialog on a native cancel', () => {
+    const onOuter = vi.fn();
+    const onInner = vi.fn();
+    render(nested(onOuter, onInner));
+    fireEvent(
+      screen.getByRole('dialog', { name: 'Inner', hidden: true }),
+      new Event('cancel', { cancelable: true }),
+    );
+    expect(onInner).toHaveBeenCalledTimes(1);
+    expect(onOuter).not.toHaveBeenCalled();
+  });
+
+  it('stacks dialogs that open on the same render in document order', () => {
+    function Probe() {
+      const top = useTopModal();
+      return <output>{top?.getAttribute('aria-labelledby') ?? 'none'}</output>;
+    }
+    render(
+      <>
+        {nested(vi.fn(), vi.fn())}
+        <Probe />
+      </>,
+    );
+    const inner = screen.getByRole('dialog', { name: 'Inner', hidden: true });
+    expect(screen.getByRole('status', { hidden: true }).textContent).toBe(
+      inner.getAttribute('aria-labelledby'),
+    );
   });
 });
