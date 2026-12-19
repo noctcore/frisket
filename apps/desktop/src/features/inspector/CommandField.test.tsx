@@ -75,6 +75,7 @@ const PROPOSAL: Proposal = {
 };
 
 function mount(options: { proposals?: Proposal[]; refuse?: boolean } = {}) {
+  let waiting = options.proposals ?? [];
   const calls: [MethodName, unknown][] = [];
   const listeners = new Set<(signal: SidecarSignal) => void>();
   const answers: Partial<Record<MethodName, () => unknown>> = {
@@ -82,7 +83,11 @@ function mount(options: { proposals?: Proposal[]; refuse?: boolean } = {}) {
     'devserver.status': () => ({ status: RUNNING }),
     'devserver.stop': () => ({ status: RUNNING }),
     'settings.get': () => ({ settings: DEFAULT_SETTINGS, recovery: null }),
-    'proposals.list': () => ({ proposals: options.proposals ?? [] }),
+    'proposals.list': () => ({ proposals: waiting }),
+    'proposals.discard': () => {
+      waiting = [];
+      return {};
+    },
     'session.start': () => ({ sessionId: 'live-1', resumed: false }),
     'session.send': () => {
       if (options.refuse === true) {
@@ -286,7 +291,7 @@ describe('the inspector command field', () => {
     expect(sent('session.send')[0]?.[1]).not.toHaveProperty('images');
   });
 
-  it('waits with a reason while a proposal waits, and sends nothing', async () => {
+  it('waits with a reason while a proposal waits, and sends once it is discarded', async () => {
     const { emit, sent, user } = mount({ proposals: [PROPOSAL] });
     const windows = await selected(emit);
     await screen.findByText(COMMAND_BLOCKED.proposal);
@@ -294,6 +299,12 @@ describe('the inspector command field', () => {
     expect((sendButton() as HTMLButtonElement).disabled).toBe(true);
     expect(windows.flatMap(capturesTo)).toEqual([]);
     expect(sent('session.send')).toHaveLength(0);
+    // Discard in the proposal panel frees the field at once, without another look.
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => {
+      expect(screen.queryByText(COMMAND_BLOCKED.proposal)).toBeNull();
+    });
+    expect((sendButton() as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('keeps the draft and shows why when the agent refuses the command', async () => {

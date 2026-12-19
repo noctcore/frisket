@@ -1106,10 +1106,11 @@ select; while a turn runs, while a proposal waits, or while the project folder o
 open and the button waits, with the reason shown under the field and read with it
 (`aria-describedby`). The command goes to the project's agent conversation, the same session the
 agent panel shows (`useAgentChat` on the shared session store, without the panel's history load),
-so the request and its answer appear there. Whether a proposal waits comes from `proposals.list`,
-read when the project opens, after each turn ends (and twice more over three seconds, since the
-change is captured just after the turn) and after a refused send; the sidecar's own refusal of a
-turn while a proposal waits stays the rule, the field only says it first.
+so the request and its answer appear there. Whether a proposal waits comes from the shared
+proposal store the proposal panel uses (`useProposals`): it follows every turn through
+`proposals.changed` and clears on Apply and Discard, and a refused send lists the proposals again.
+The sidecar's own refusal of a turn while a proposal waits stays the rule; the field only says it
+first.
 
 On send the shell asks the proof that was clicked (or any shown proof that has the element) for a
 `capture` with an id, the stamp and the instance index, and waits at most 4 seconds for the
