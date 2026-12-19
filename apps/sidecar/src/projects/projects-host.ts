@@ -17,6 +17,7 @@ import {
   PROJECT_LAYOUT,
   type ProjectManifest,
   renameProject,
+  setProjectSession,
 } from '@frisket/core';
 
 import { writeFileAtomic } from '../fs/atomic-write.ts';
@@ -73,6 +74,8 @@ export interface ProjectsHostDeps {
   };
   /** Reads a folder's manifest; injected so a test can see which folders are read. */
   readonly readManifest?: (root: string) => Promise<ReadManifestResult>;
+  /** Deletes a project's stored transcripts; called when the project is removed. */
+  readonly removeTranscripts?: (root: string) => Promise<void>;
 }
 
 /**
@@ -103,9 +106,19 @@ export interface ProjectsHost {
    */
   rootOf(projectId: string): Promise<string>;
   rename(projectId: string, name: string): Promise<OpenedProject>;
+  /**
+   * Forget a project and delete its stored transcripts. The project folder and its files stay
+   * where they are: they are the person's.
+   */
   remove(projectId: string): Promise<void>;
   /** Check the saved projects folder again (it can be deleted or locked after it was chosen). */
   checkSavedProjectsFolder(): Promise<void>;
+  /** The folder and manifest of a project that can be opened, without counting as an open. */
+  locate(
+    projectId: string,
+  ): Promise<{ readonly rootPath: string; readonly manifest: ProjectManifest }>;
+  /** Save the provider session the next turn of the project resumes, in its manifest. */
+  saveSession(projectId: string, sessionId: string): Promise<void>;
   /**
    * Refuse a projects folder that new projects could not safely be created in: a network or
    * foreign path, or one at or inside a known project. Called before the setting is saved.
@@ -833,6 +846,14 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         if (!described.has(projectId)) {
           throw new ProjectOperationError('unknown-project', 'No project with this id is known.');
         }
+        // A transcript that cannot be deleted (a link in place of its folder, a lock) is logged
+        // and never keeps the project in the list.
+        const root = described.get(projectId)?.entry.rootPath;
+        if (root !== undefined) {
+          await deps.removeTranscripts?.(root).catch((error: unknown) => {
+            log(`sidecar: transcripts of a removed project were not deleted: ${String(error)}`);
+          });
+        }
         await deps.recents.save({
           ...recents,
           projects: recents.projects.filter((entry) => entry.id !== projectId),
@@ -857,6 +878,23 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         const target = await realTarget(folder);
         await refuseInsideProject(target);
         await requireWritableFolder(target);
+      });
+    },
+
+    locate(projectId) {
+      return exclusive(async () => {
+        const { item } = await resolve(projectId);
+        return { rootPath: item.entry.rootPath, manifest: item.manifest };
+      });
+    },
+
+    saveSession(projectId, sessionId) {
+      return exclusive(async () => {
+        const { item } = await resolve(projectId);
+        if (item.manifest.sessionId === sessionId) return;
+        const saved = setProjectSession(item.manifest, sessionId, nowIso());
+        if (!saved.ok) throw new ProjectOperationError('invalid-input', saved.error.message);
+        await writeFileAtomic(manifestPath(item.entry.rootPath), manifestJson(saved.manifest));
       });
     },
 

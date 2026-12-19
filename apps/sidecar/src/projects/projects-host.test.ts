@@ -816,6 +816,44 @@ describe('projects.remove', () => {
   it('fails with unknown-project for an id it never saw', async () => {
     expect((await failure(host().remove('nope'))).code).toBe('unknown-project');
   });
+
+  it('deletes the project transcripts and still forgets it when that fails', async () => {
+    const removed: string[] = [];
+    const projects = host({
+      removeTranscripts: (root) => {
+        removed.push(root);
+        return Promise.resolve();
+      },
+    });
+    const { project } = await projects.create({ name: 'A', templateId: 'landing' });
+    await projects.remove(project.id);
+    expect(removed).toEqual([project.rootPath]);
+
+    const failing = host({ removeTranscripts: () => Promise.reject(new Error('locked')) });
+    const { project: other } = await failing.create({ name: 'B', templateId: 'landing' });
+    await failing.remove(other.id);
+    expect(await failing.list()).toEqual([]);
+  });
+});
+
+describe('projects.locate and projects.saveSession', () => {
+  it('finds a project folder and saves the provider session in its manifest', async () => {
+    const projects = host();
+    const { project } = await projects.create({ name: 'A', templateId: 'landing' });
+    const located = await projects.locate(project.id);
+    expect(located.rootPath).toBe(project.rootPath);
+    expect(located.manifest.sessionId).toBeNull();
+
+    await projects.saveSession(project.id, 'sdk-session-1');
+    const read = await readProjectManifest(project.rootPath);
+    expect(read.ok && read.manifest.sessionId).toBe('sdk-session-1');
+    expect((await projects.locate(project.id)).manifest.sessionId).toBe('sdk-session-1');
+  });
+
+  it('fails with unknown-project for an id it never saw', async () => {
+    expect((await failure(host().locate('nope'))).code).toBe('unknown-project');
+    expect((await failure(host().saveSession('nope', 'x'))).code).toBe('unknown-project');
+  });
 });
 
 describe('projects the index does not know', () => {

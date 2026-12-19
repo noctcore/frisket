@@ -16,6 +16,8 @@ import { createGrantStore, GrantError, type GrantStore } from './grants/grant-st
 import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
 import { ProjectOperationError } from './projects/errors.ts';
 import type { ProjectsHost } from './projects/projects-host.ts';
+import { createProjectSessions } from './transcripts/project-sessions.ts';
+import { createTranscriptStore, type TranscriptStore } from './transcripts/transcript-store.ts';
 import { SettingsFileBlockedError } from './settings/settings-store.ts';
 import { SIDECAR_VERSION } from './version.ts';
 
@@ -86,6 +88,7 @@ export function createSidecar(
       projectRoot: (projectId) => projects.rootOf(projectId),
       emit,
     }),
+  transcriptStore: TranscriptStore = createTranscriptStore({ log: io.log }),
 ): Sidecar {
   const send = (message: SidecarOutbound): void => {
     io.write(encodeLine(message));
@@ -106,6 +109,15 @@ export function createSidecar(
     projects,
     grants,
     devServers,
+    {
+      store: transcriptStore,
+      sessions: createProjectSessions({
+        projects,
+        transcripts: transcriptStore,
+        now,
+        log: io.log,
+      }),
+    },
   );
 
   const fail = (id: string | null, error: WireError): void => {
@@ -166,6 +178,7 @@ export function createSidecar(
       const open = [...sessions.values()];
       sessions.clear();
       await Promise.allSettled([...open.map((session) => session.close()), devServers.stopAll()]);
+      await transcriptStore.settled();
     },
   };
 }
