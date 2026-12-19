@@ -1215,7 +1215,7 @@ when the element is gone.
   name the opened file) of at most 2 MiB, and written whole through `writeFileAtomic`, never
   through a link; `.frisket` itself must be a real folder. A file that fails any check is left as it
   is and the methods answer `comments-unavailable`, a sentence with no path; a full project answers
-  `comments-full`. Changes to one project run one after another, so two quick adds both land.
+  `comments-full`. Changes to one project run one after another inside one sidecar, so two quick adds both land there; the queue is per sidecar, so two app instances open on one project can lose an add (there is no lock file).
   `.frisket` stays out of proposals (the tree snapshot and the diff pathspec leave it out) and out
   of `projects.readFile` (no dot-prefixed segment).
 - **Pins.** The shell posts `pins` (the stamp and index of each open comment, at most 200) to every
