@@ -15,9 +15,12 @@ import { createDevServers, type DevServers } from './devserver/dev-servers.ts';
 import { createGrantStore, GrantError, type GrantStore } from './grants/grant-store.ts';
 import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
 import { ProjectOperationError } from './projects/errors.ts';
+import { createGitCommand, GitError } from './projects/git.ts';
 import type { ProjectsHost } from './projects/projects-host.ts';
 import { createProjectSessions } from './transcripts/project-sessions.ts';
 import { createTranscriptStore, type TranscriptStore } from './transcripts/transcript-store.ts';
+import { createProposalStore } from './proposals/proposal-store.ts';
+import { createTurnProposals } from './proposals/turn-proposals.ts';
 import { SettingsFileBlockedError } from './settings/settings-store.ts';
 import { SIDECAR_VERSION } from './version.ts';
 
@@ -51,6 +54,9 @@ function wireErrorOf(error: unknown): WireError {
     return { code: 'settings-error', message: error.message, settingsCode: error.code };
   }
   if (error instanceof ProjectOperationError) {
+    return { code: 'project-error', message: error.message, projectCode: error.code };
+  }
+  if (error instanceof GitError) {
     return { code: 'project-error', message: error.message, projectCode: error.code };
   }
   if (error instanceof GrantError) {
@@ -118,6 +124,11 @@ export function createSidecar(
         log: io.log,
       }),
     },
+    createTurnProposals({
+      projects,
+      store: createProposalStore({ git: createGitCommand(), now, log: io.log }),
+      log: io.log,
+    }),
   );
 
   const fail = (id: string | null, error: WireError): void => {
