@@ -2,6 +2,7 @@ import type { SessionEvent, TranscriptLine } from '@frisket/contracts';
 import { isTerminalEvent } from '@frisket/contracts';
 import type { ProviderSession } from '@frisket/providers';
 import { ProviderError } from '@frisket/providers';
+import type { SelectionContext } from '@frisket/core';
 
 import { identityOf } from '../projects/identity.ts';
 import type { ProjectsHost } from '../projects/projects-host.ts';
@@ -53,7 +54,13 @@ export interface ProjectSessions {
   /** Stop recording prompts for a closed session. */
   forget(sessionId: string): void;
   /** Record what the person sent in a turn of an attached session. */
-  recordPrompt(sessionId: string, turnId: number, text: string): void;
+  /** Record what the person sent, with the selection a command from the inspector was about. */
+  recordPrompt(
+    sessionId: string,
+    turnId: number,
+    text: string,
+    selection?: SelectionContext | null,
+  ): void;
 }
 
 export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSessions {
@@ -149,8 +156,23 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
       for (const ids of byProject.values()) ids.delete(sessionId);
     },
 
-    recordPrompt(sessionId, turnId, text) {
-      writers.get(sessionId)?.({ kind: 'prompt', at: at(), sessionId, turnId, text });
+    recordPrompt(sessionId, turnId, text, selection = null) {
+      writers.get(sessionId)?.({
+        kind: 'prompt',
+        at: at(),
+        sessionId,
+        turnId,
+        text,
+        ...(selection === null
+          ? {}
+          : {
+              selection: {
+                ...selection,
+                styles: [...selection.styles],
+                trimmed: [...selection.trimmed],
+              },
+            }),
+      });
     },
   };
 }

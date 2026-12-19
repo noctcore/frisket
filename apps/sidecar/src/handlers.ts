@@ -23,6 +23,7 @@ import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 import { readProjectFile } from './projects/read-file.ts';
 import { createProposalStore } from './proposals/proposal-store.ts';
 import { createTurnProposals, type TurnProposals } from './proposals/turn-proposals.ts';
+import { selectionTurn } from './selection-turn.ts';
 
 type ParsedParams<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
 type Handler<M extends MethodName> = (params: ParsedParams<M>) => Promise<MethodResult<M>>;
@@ -133,9 +134,14 @@ export function createHandlers(
     },
 
     // A turn in a project folder is refused while a proposal waits, and ends as a proposal.
-    'session.send': async ({ sessionId, text }) => {
-      const { turnId } = await turns.send(sessionId, sessionOf(host, sessionId), text);
-      transcripts?.sessions.recordPrompt(sessionId, turnId, text);
+    // A command about a selected element carries its context; the prompt is built here, while
+    // the proposal and the transcript keep the command as the person wrote it.
+    'session.send': async ({ sessionId, text, selection, images }) => {
+      const session = sessionOf(host, sessionId);
+      const canTakeImages = host.registry.get(session.providerId).capabilities().images;
+      const turn = selectionTurn(text, selection, images, canTakeImages);
+      const { turnId } = await turns.send(sessionId, session, text, turn.input);
+      transcripts?.sessions.recordPrompt(sessionId, turnId, text, turn.selection);
       return { turnId };
     },
 
