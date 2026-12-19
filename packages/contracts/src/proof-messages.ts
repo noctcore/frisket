@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { pngDataUrlData, pngSize } from './png.ts';
+
 /**
  * The messages between the shell and the selection overlay inside a proof frame. The overlay is a
  * script the project template's dev server injects into the page (`app/frisket/overlay.ts`); it
@@ -28,6 +30,24 @@ export const PROOF_MESSAGE_MAX_STYLE_VALUE = 200;
 export const PROOF_MESSAGE_MAX_INDEX = 10_000;
 /** The largest coordinate or size of a rect, in CSS pixels. */
 export const PROOF_MESSAGE_MAX_COORDINATE = 1_000_000;
+
+/** The longest element text a capture answer may carry; the overlay cuts it and says so. */
+export const PROOF_MESSAGE_MAX_DETAIL_TEXT = 2_000;
+/** The longest outer HTML a capture answer may carry; the overlay cuts it and says so. */
+export const PROOF_MESSAGE_MAX_HTML = 8_000;
+/** The longest side of a crop, in pixels. */
+export const PROOF_CROP_MAX_EDGE = 768;
+/** The longest crop data URL, in characters (about 512 KiB of PNG). */
+export const PROOF_CROP_MAX_CHARS = 700_000;
+/** The longest side of a crop's thumbnail, in pixels. */
+export const PROOF_THUMBNAIL_MAX_EDGE = 120;
+/**
+ * The longest thumbnail data URL, in characters. It is kept in the transcript, so it stays under
+ * the transcript's cut for one string (32 KiB).
+ */
+export const PROOF_THUMBNAIL_MAX_CHARS = 24_000;
+/** The longest reason a frame gives for a crop it could not take. */
+export const PROOF_MESSAGE_MAX_FAILURE = 200;
 
 const coordinate = z.number().min(-PROOF_MESSAGE_MAX_COORDINATE).max(PROOF_MESSAGE_MAX_COORDINATE);
 const size = z.number().min(0).max(PROOF_MESSAGE_MAX_COORDINATE);
@@ -84,6 +104,71 @@ export const ProofRectMessageSchema = z.strictObject({
 });
 export type ProofRectMessage = z.infer<typeof ProofRectMessageSchema>;
 
+/** Names one capture request, so its answer can be matched to it. */
+export const ProofCaptureIdSchema = z.string().regex(/^[A-Za-z0-9-]{1,64}$/);
+
+/**
+ * A PNG data URL of at most `maxChars` characters whose header says it is at most `maxEdge`
+ * pixels on each side. Anything else (another format, text, a bigger image) is refused.
+ */
+function pngDataUrl(maxChars: number, maxEdge: number) {
+  return z
+    .string()
+    .max(maxChars)
+    .refine(
+      (value) => {
+        const data = pngDataUrlData(value);
+        const size = data === null ? null : pngSize(data);
+        return size !== null && size.width <= maxEdge && size.height <= maxEdge;
+      },
+      `must be a PNG data URL of at most ${String(maxEdge)} pixels a side`,
+    );
+}
+
+const pixels = (max: number) => z.number().int().min(1).max(max);
+
+/** A crop of the selected element as the frame painted it, with a small thumbnail. */
+export const ProofCropSchema = z
+  .strictObject({
+    png: pngDataUrl(PROOF_CROP_MAX_CHARS, PROOF_CROP_MAX_EDGE),
+    width: pixels(PROOF_CROP_MAX_EDGE),
+    height: pixels(PROOF_CROP_MAX_EDGE),
+    thumbnail: pngDataUrl(PROOF_THUMBNAIL_MAX_CHARS, PROOF_THUMBNAIL_MAX_EDGE),
+  })
+  .refine((crop) => {
+    const data = pngDataUrlData(crop.png);
+    const size = data === null ? null : pngSize(data);
+    return size?.width === crop.width && size.height === crop.height;
+  }, 'width and height must be the PNG size');
+export type ProofCrop = z.infer<typeof ProofCropSchema>;
+
+/** The selected element's text, outer HTML and styles as a capture found them. */
+export const ProofElementDetailSchema = z.strictObject({
+  text: z.string().max(PROOF_MESSAGE_MAX_DETAIL_TEXT),
+  /** The overlay cut the text to the cap. */
+  textCut: z.boolean(),
+  html: z.string().max(PROOF_MESSAGE_MAX_HTML),
+  htmlCut: z.boolean(),
+  styles: z.array(ProofStyleSchema).max(PROOF_MESSAGE_MAX_STYLES),
+});
+export type ProofElementDetail = z.infer<typeof ProofElementDetailSchema>;
+
+/**
+ * The answer to a `capture`: the element's detail (null when the frame has no element with the
+ * stamp) and its crop, or why the crop could not be taken.
+ */
+export const ProofCapturedMessageSchema = z.strictObject({
+  frisket: z.literal(PROOF_MESSAGE_VERSION),
+  type: z.literal('captured'),
+  id: ProofCaptureIdSchema,
+  stamp: StampSchema,
+  index: IndexSchema,
+  element: ProofElementDetailSchema.nullable(),
+  crop: ProofCropSchema.nullable(),
+  cropFailure: z.string().max(PROOF_MESSAGE_MAX_FAILURE).nullable(),
+});
+export type ProofCapturedMessage = z.infer<typeof ProofCapturedMessageSchema>;
+
 /** The person pressed Escape inside the frame. */
 export const ProofClearMessageSchema = z.strictObject({
   frisket: z.literal(PROOF_MESSAGE_VERSION),
@@ -95,6 +180,7 @@ export const ProofFrameMessageSchema = z.discriminatedUnion('type', [
   ProofSelectMessageSchema,
   ProofRectMessageSchema,
   ProofClearMessageSchema,
+  ProofCapturedMessageSchema,
 ]);
 export type ProofFrameMessage = z.infer<typeof ProofFrameMessageSchema>;
 
@@ -105,7 +191,8 @@ export const PROOF_MESSAGE_MAX_SCALE = 8;
 /**
  * A message from the shell to a frame. `hello` tells the overlay the shell's origin (the overlay
  * answers only to the origin that said hello from its parent window); `show` outlines the element
- * with that stamp and instance, or nothing when `stamp` is null; `view` says how much the shell
+ * with that stamp and instance, or nothing when `stamp` is null; `capture` asks for that element's
+ * detail and crop, answered by one `captured` with the same id; `view` says how much the shell
  * scales the frame's paint, so the overlay can draw its hover outline at a visible width. The
  * shell always posts with the proof origin as the target origin, never `*`.
  */
@@ -115,6 +202,13 @@ export const ProofShellMessageSchema = z.discriminatedUnion('type', [
     frisket: z.literal(PROOF_MESSAGE_VERSION),
     type: z.literal('show'),
     stamp: StampSchema.nullable(),
+    index: IndexSchema,
+  }),
+  z.strictObject({
+    frisket: z.literal(PROOF_MESSAGE_VERSION),
+    type: z.literal('capture'),
+    id: ProofCaptureIdSchema,
+    stamp: StampSchema,
     index: IndexSchema,
   }),
   z.strictObject({

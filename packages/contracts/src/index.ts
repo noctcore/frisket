@@ -236,7 +236,31 @@ export {
   TranscriptsReadParamsSchema,
   TranscriptsReadResultSchema,
 } from './transcripts.ts';
+export { PNG_DATA_URL_PREFIX, pngDataUrlData, pngSize } from './png.ts';
 export {
+  SelectionContextSchema,
+  type SelectionContextWire,
+  SelectionCropSchema,
+  SelectionTrimPartSchema,
+  TURN_IMAGES_MAX,
+  type TurnImage,
+  TurnImageSchema,
+} from './selection-request.ts';
+export {
+  PROOF_CROP_MAX_CHARS,
+  PROOF_CROP_MAX_EDGE,
+  PROOF_MESSAGE_MAX_DETAIL_TEXT,
+  PROOF_MESSAGE_MAX_FAILURE,
+  PROOF_MESSAGE_MAX_HTML,
+  PROOF_THUMBNAIL_MAX_CHARS,
+  PROOF_THUMBNAIL_MAX_EDGE,
+  type ProofCapturedMessage,
+  ProofCapturedMessageSchema,
+  ProofCaptureIdSchema,
+  type ProofCrop,
+  ProofCropSchema,
+  type ProofElementDetail,
+  ProofElementDetailSchema,
   PROOF_MESSAGE_MAX_COORDINATE,
   PROOF_MESSAGE_MAX_INDEX,
   PROOF_MESSAGE_MAX_SCALE,

@@ -1,5 +1,9 @@
 import type { RequestEnvelope, SidecarOutbound } from './protocol.ts';
 
+/** A whole 1 x 1 PNG, as base64. */
+const ONE_PIXEL_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
 /**
  * Representative wire messages. The TypeScript tests parse each one with zod, and the codegen
  * writes them to a fixture the Rust tests deserialize and re-serialize, so both sides are held to
@@ -24,6 +28,31 @@ export const WIRE_SAMPLES: {
       id: 'r2',
       method: 'session.start',
       params: { providerId: 'claude', cwd: '/tmp/project' },
+    },
+    {
+      v: 1,
+      kind: 'request',
+      id: 'r3',
+      method: 'session.send',
+      params: {
+        sessionId: 's1',
+        text: 'Make this bolder',
+        selection: {
+          stamp: 'src/sections/Hero.tsx:42:7',
+          file: 'app/src/sections/Hero.tsx',
+          line: 42,
+          column: 7,
+          tag: 'a',
+          component: null,
+          text: 'Open an account',
+          html: '<a href="#next">Open an account</a>',
+          styles: [{ name: 'font-weight', value: '500' }],
+          crop: { image: 1, width: 1, height: 1, thumbnail: null },
+          cropNote: null,
+          trimmed: [],
+        },
+        images: [{ mediaType: 'image/png', data: ONE_PIXEL_PNG }],
+      },
     },
     {
       v: 1,

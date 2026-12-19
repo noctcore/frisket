@@ -30,6 +30,46 @@
     {
       "v": 1,
       "kind": "request",
+      "id": "r3",
+      "method": "session.send",
+      "params": {
+        "sessionId": "s1",
+        "text": "Make this bolder",
+        "selection": {
+          "stamp": "src/sections/Hero.tsx:42:7",
+          "file": "app/src/sections/Hero.tsx",
+          "line": 42,
+          "column": 7,
+          "tag": "a",
+          "component": null,
+          "text": "Open an account",
+          "html": "<a href=\"#next\">Open an account</a>",
+          "styles": [
+            {
+              "name": "font-weight",
+              "value": "500"
+            }
+          ],
+          "crop": {
+            "image": 1,
+            "width": 1,
+            "height": 1,
+            "thumbnail": null
+          },
+          "cropNote": null,
+          "trimmed": []
+        },
+        "images": [
+          {
+            "mediaType": "image/png",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+          }
+        ]
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
       "id": "r4",
       "method": "settings.update",
       "params": {
