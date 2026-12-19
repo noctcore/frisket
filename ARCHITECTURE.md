@@ -266,14 +266,18 @@ identity), or the call fails with `invalid-input`. The sidecar then:
   first file that does not fit, so history never has a hole in the middle. A line that is not
   valid JSON or does not match `TranscriptLineSchema` is skipped and counted (`skippedLines`),
   never fatal. A failed write is logged and dropped: a lost line never stops the conversation.
-- keeps transcripts out of git: the first write creates `.frisket/transcripts/.gitignore`
-  containing `*`, so `git add .` never commits prompts, files the agent wrote or what its tools
-  read, even in a project whose own `.gitignore` says nothing about it.
+- keeps transcripts out of git: every write ensures `.frisket/transcripts/.gitignore` holds
+  exactly `*` (it creates it, rewrites an empty or different regular file, and refuses a link,
+  which git would ignore), so `git add .` never commits prompts, files the agent wrote or what
+  its tools read, even in a project whose own `.gitignore` says nothing about it.
 - does not follow links: a link or junction in place of `.frisket`, `transcripts` or a transcript
-  file is refused on write (`lstat`, regular files only) and skipped on read, so writes and the
-  delete on removal cannot leave the project.
+  file is refused on write and skipped on read, so writes and the delete on removal cannot leave
+  the project. On POSIX the open itself refuses a symlink (`O_NOFOLLOW`); Windows has no such
+  flag, so there a short race remains between the `lstat` check and the open. On every OS the
+  open handle is checked (`fstat`): a file with more than one hard link is refused.
 - stops writing when the project is removed: `projects.remove` detaches the project's open
-  sessions first, and the store writes nothing for a root while its removal runs. Removal deletes
+  sessions first and refuses a session that starts while the removal runs, and the store writes
+  nothing for a root while its removal runs. Removal deletes
   transcripts only for a folder whose manifest was read and carries the removed id (never a
   missing or network folder, never a folder that now holds another project).
 - saves the provider's own session id in the manifest's `sessionId` as soon as the provider
@@ -292,8 +296,10 @@ skippedLines }`, oldest first). The chat panel reads it once when a project open
   UI already holds live are left out, so coming back to a running chat never doubles it. New chat
   hides the stored turns and the next session starts a new conversation; the session store keeps
   that choice per folder, so leaving the screen before the first prompt does not undo it. After a
-  sidecar restart the new session continues the saved conversation (the start result says
-  `resumed`), and the chat divider says so.
+  sidecar restart the new session tries to continue the saved conversation (the start result says
+  `resumed` when a resume was attempted); the chat divider then says only "Started again", since
+  a miss is announced by the notice below it, and a start without a saved session says "Started
+  again, without the earlier messages".
 
 **The recents index** is `projects.json` in the app config dir: the known projects (id, root path,
 last name seen, last opened time) and the forgotten ids. It is a cache, not the source of truth.
