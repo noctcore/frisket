@@ -390,8 +390,11 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       const next = { ...state, sidecar: action.status };
       return action.status.state === 'ready' ? next : loseLiveSessions(next);
     }
-    case 'conversation-set':
-      return setConversation(state, action.key, action.sessionId);
+    case 'conversation-set': {
+      const next = setConversation(state, action.key, action.sessionId);
+      // A session that came up (a start or a resume) ends the failed start's report.
+      return action.sessionId === null ? next : setStartFailure(next, action.key, null);
+    }
     case 'start-pending':
       return setPendingStart(state, action.key, action.pending);
     case 'start-failed':

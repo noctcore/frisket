@@ -26,7 +26,9 @@ function setup(
   folderProblem: string | null = null,
   refuseSend: string | null = null,
   holdStart = false,
+  failStarts: readonly number[] = [],
 ) {
+  let startCalls = 0;
   let releaseStart: () => void = () => undefined;
   let failStart: (message: string) => void = () => undefined;
   const startGate = holdStart
@@ -45,6 +47,8 @@ function setup(
     'providers.models': () => ({ models: MODELS }),
     'settings.get': () => ({ settings: DEFAULT_SETTINGS, recovery: null }),
     'session.start': async () => {
+      startCalls += 1;
+      if (failStarts.includes(startCalls)) throw new Error('The agent could not start.');
       sessions += 1;
       const sessionId = sessions === 1 ? RECORDED_SESSION : `session-${String(sessions)}`;
       if (startGate !== null) await startGate;
@@ -296,6 +300,22 @@ describe('AgentPanel', () => {
     ).toBeTruthy();
     expect(within(conversation()).getByText('Make the')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull();
+  });
+
+  it('drops a failed start report once Start again brings the conversation back', async () => {
+    const { ask, status, user, sent, field } = setup(CWD, null, null, false, [2]);
+    await ask('Make the header calmer');
+    status({ state: 'restarting', attempt: 1 });
+    await user.type(field(), 'Try once more');
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('The agent could not start.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Start again' }));
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(3);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('The agent could not start.')).toBeNull();
+    });
   });
 
   it('locks the model once a conversation starts and frees it on a new chat', async () => {

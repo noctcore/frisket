@@ -132,6 +132,8 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
       if (id === null) {
         try {
           // After a restart the next prompt continues the same conversation on a new session.
+          // A failure keeps the prompt in the store; it goes back to the composer only when that
+          // is empty (useReturnedStartPrompt), and the next start for this folder clears it.
           id = await store.startConversation(
             cwd,
             () =>
