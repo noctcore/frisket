@@ -49,6 +49,7 @@ export function useSavedFolderCheck(
   client: SidecarClient,
   folder: string | null,
   active: boolean,
+  saves: number,
 ): FolderCheckState {
   const [state, setState] = useState<FolderCheckState>({ status: 'idle' });
   useEffect(() => {
@@ -69,6 +70,6 @@ export function useSavedFolderCheck(
     return () => {
       controller.abort();
     };
-  }, [client, folder, active]);
+  }, [client, folder, active, saves]);
   return state;
 }

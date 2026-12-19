@@ -29,8 +29,11 @@ export type FolderPickState =
 export function useProjectsFolderPick(update: (patch: SettingsPatch) => Promise<Settings>): {
   state: FolderPickState;
   choose: () => Promise<void>;
+  /** Counts the folders saved so far, so a re-pick of the same path is checked again. */
+  saves: number;
 } {
   const [state, setState] = useState<FolderPickState>({ status: 'idle' });
+  const [saves, setSaves] = useState(0);
   const choose = useCallback(async () => {
     setState({ status: 'picking' });
     try {
@@ -42,11 +45,12 @@ export function useProjectsFolderPick(update: (patch: SettingsPatch) => Promise<
       setState({ status: 'saving' });
       await update({ projectsFolder: { grantId: picked.grantId } });
       setState({ status: 'saved', path: picked.path });
+      setSaves((count) => count + 1);
     } catch (error) {
       setState({ status: 'failed', message: messageOf(error) });
     }
   }, [update]);
-  return { state, choose };
+  return { state, choose, saves };
 }
 
 /** Moves focus to `ref` each time `step` changes, but not when the screen first opens. */
@@ -90,6 +94,7 @@ export function useOnboardingFlow({ client, settings, update, onFinish }: Onboar
     client,
     settings.projectsFolder,
     step === 'projects-folder',
+    folder.saves,
   );
 
   const goTo = useCallback(
