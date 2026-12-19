@@ -448,11 +448,23 @@ pre-commit) runs, from `.git/hooks` or from a configured hooks folder. No call r
 filters or textconv: hashing uses `--no-filters`, diffs use `--no-textconv --no-ext-diff`, nothing
 checks files out, refreshes the index or runs `diff-files`. Writing the person's index after
 Apply makes git recheck entries it cannot trust by timestamp, through the attributes' filters, so
-that one write reads attributes from the empty tree (`GIT_ATTR_SOURCE`, git 2.40 or later; older
-git ignores the variable). Apply refuses with a clear error when the project's local or worktree
-config names a signing program (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
-`gpg.ssh.program`, `gpg.ssh.defaultKeyCommand`); a signing setup in the person's global config
-still applies.
+that one write reads attributes from the empty tree (`GIT_ATTR_SOURCE`). Apply refuses with a
+clear error when the project's local or worktree config (an included file counts as the scope of
+the file that includes it) names a signing program (`gpg.program`, `gpg.openpgp.program`,
+`gpg.x509.program`, `gpg.ssh.program`, `gpg.ssh.defaultKeyCommand`), and, on git older than
+2.40, when it defines a filter driver program (`filter.<name>.clean`, `.smudge` or `.process`),
+telling the person to update git to 2.40 or later or remove the filter from the project's git
+settings. Signing and filters in the person's global or system config (git-lfs, for example) are
+their own and still apply.
+
+**Git versions.** `GIT_ATTR_SOURCE` needs git 2.40; older git ignores it, which is why the filter
+refusal above exists (Apple's git on a Mac without Homebrew is 2.39, Ubuntu 22.04 ships 2.34).
+The version is read once per sidecar (`git --version`); one Frisket cannot read counts as old.
+Everything else the proposals use works on git 2.34: `config --show-scope` (2.26),
+`core.hooksPath` (2.9), `hash-object --no-filters`, `check-ignore --no-index`, `cat-file
+--batch`, `diff-tree --no-textconv --no-ext-diff` and the rest are older still. Before 2.36
+`core.fsmonitor` names a hook program, so `core.fsmonitor=false` runs the system `false`, which
+fails, and git falls back to a full scan: nothing from the project runs.
 
 **Bounded requests.** Each request that can snapshot, capture or restore a project folder
 (`session.send`, `projects.open` with its recovery, every `proposals.*` method) runs under one
