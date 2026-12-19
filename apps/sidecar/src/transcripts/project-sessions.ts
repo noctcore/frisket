@@ -2,7 +2,7 @@ import type { SessionEvent, TranscriptLine } from '@frisket/contracts';
 import { isTerminalEvent } from '@frisket/contracts';
 import type { ProviderSession } from '@frisket/providers';
 import { ProviderError } from '@frisket/providers';
-import type { SelectionContext } from '@frisket/core';
+import type { CommentRequest, SelectionContext } from '@frisket/core';
 
 import { identityOf } from '../projects/identity.ts';
 import type { ProjectsHost } from '../projects/projects-host.ts';
@@ -60,8 +60,16 @@ export interface ProjectSessions {
     turnId: number,
     text: string,
     selection?: SelectionContext | null,
+    comments?: readonly CommentRequest[] | null,
   ): void;
 }
+
+/** A context as the transcript line holds it (its lists copied out of the read-only type). */
+const wireContext = (selection: SelectionContext) => ({
+  ...selection,
+  styles: [...selection.styles],
+  trimmed: [...selection.trimmed],
+});
 
 export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSessions {
   const { projects, transcripts, log } = deps;
@@ -156,7 +164,7 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
       for (const ids of byProject.values()) ids.delete(sessionId);
     },
 
-    recordPrompt(sessionId, turnId, text, selection = null) {
+    recordPrompt(sessionId, turnId, text, selection = null, comments = null) {
       writers.get(sessionId)?.({
         kind: 'prompt',
         at: at(),
@@ -166,11 +174,15 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
         ...(selection === null
           ? {}
           : {
-              selection: {
-                ...selection,
-                styles: [...selection.styles],
-                trimmed: [...selection.trimmed],
-              },
+              selection: wireContext(selection),
+            }),
+        ...(comments === null || comments.length === 0
+          ? {}
+          : {
+              comments: comments.map((comment) => ({
+                comment: comment.comment,
+                selection: wireContext(comment.selection),
+              })),
             }),
       });
     },
