@@ -34,7 +34,7 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
   return (
     <div className="mt-4 flex flex-col gap-1.5 border-t border-line pt-4">
       <label htmlFor={fieldId} className="text-sm font-medium text-ink-2">
-        Change this element
+        {command.target === null ? 'Change this element' : `Change ${command.target}`}
       </label>
       <span id={hintId} className="sr-only">
         Enter sends, Shift+Enter adds a line.
@@ -43,12 +43,12 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
         className={
           noSelection
             ? 'rounded-node border border-line bg-surface-2'
-            : 'rounded-node border border-ctl bg-surface focus-within:border-ink'
+            : 'rounded-node border border-ctl bg-surface focus-within:border-ink focus-within:ring-1 focus-within:ring-ink'
         }
       >
         <textarea
           id={fieldId}
-          rows={2}
+          rows={noSelection ? 1 : 2}
           value={draft}
           disabled={noSelection}
           placeholder={noSelection ? 'Nothing selected' : 'Make it bolder, tighten the spacing…'}
@@ -57,23 +57,29 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
             setDraft(event.target.value);
           }}
           onKeyDown={onKeyDown}
-          className="block max-h-40 min-h-16 w-full resize-none bg-transparent px-3 pt-2.5 text-md text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
+          className={
+            noSelection
+              ? 'block min-h-10 w-full resize-none bg-transparent px-3 py-2.5 text-md outline-none placeholder:text-ink-3 disabled:cursor-not-allowed'
+              : 'block max-h-40 min-h-16 w-full resize-none bg-transparent px-3 pt-2.5 text-md text-ink outline-none placeholder:text-ink-3'
+          }
         />
-        <div className="flex items-center gap-2 px-2.5 pb-2">
-          <span aria-hidden="true" className="text-sm text-ink-3">
-            {noSelection ? '' : 'Enter to send'}
-          </span>
-          <span className="ml-auto" />
-          <IconButton
-            label="Send to the agent"
-            icon={busy ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
-            size="sm"
-            disabled={!canSend}
-            aria-busy={busy || undefined}
-            onClick={submit}
-            className={SEND_BUTTON}
-          />
-        </div>
+        {noSelection ? null : (
+          <div className="flex items-center gap-2 px-2.5 pb-2">
+            <span aria-hidden="true" className="text-sm text-ink-3">
+              {blocked === null && !busy ? 'Enter to send' : ''}
+            </span>
+            <span className="ml-auto" />
+            <IconButton
+              label="Send to the agent"
+              icon={busy ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
+              size="sm"
+              disabled={!canSend}
+              aria-busy={busy || undefined}
+              onClick={submit}
+              className={SEND_BUTTON}
+            />
+          </div>
+        )}
       </div>
       {/* Sending and a refusal are announced; the standing reasons are read with the field. */}
       <span aria-live="polite" className="sr-only">

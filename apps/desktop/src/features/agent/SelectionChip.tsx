@@ -28,7 +28,9 @@ function notes(context: SelectionContext): string[] {
   const trimmed = trimmedPartsText(context);
   return [
     ...(context.crop === null ? ['No crop'] : []),
-    ...(trimmed === null ? [] : [`Trimmed: ${trimmed}`]),
+    ...(trimmed === null
+      ? []
+      : [`${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)} shortened`]),
   ];
 }
 

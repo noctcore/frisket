@@ -308,7 +308,7 @@ describe('AgentPanel with a stored conversation', () => {
     if (chip == null) throw new Error('no chip');
     const seen = [
       within(chip).queryByText('src/sections/Hero.tsx:42') !== null,
-      within(chip).queryByText('Trimmed: HTML') !== null,
+      within(chip).queryByText('HTML shortened') !== null,
       chip.querySelector('img')?.getAttribute('src'),
     ];
     expect(seen).toEqual([true, true, SELECTION.crop.thumbnail]);
