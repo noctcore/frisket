@@ -342,7 +342,7 @@ mod job_tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        let grandchild = std::process::Command::new("ping")
+        let mut grandchild = std::process::Command::new("ping")
             .args(["-n", "120", "127.0.0.1"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -353,7 +353,8 @@ mod job_tests {
         let pending = dir.join("grandchild.pid.tmp");
         std::fs::write(&pending, grandchild.id().to_string()).expect("the pid file is written");
         std::fs::rename(&pending, dir.join("grandchild.pid")).expect("the pid file is renamed");
-        std::thread::sleep(Duration::from_secs(120));
+        // Stays alive as long as the grandchild does (about two minutes unless the job kills it).
+        let _ = grandchild.wait();
     }
 
     fn pid_is_running(pid: u32) -> bool {
