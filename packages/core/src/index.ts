@@ -32,6 +32,18 @@ export {
   TIMESTAMP_PATTERN,
   validateManifest,
 } from './project.ts';
+export {
+  buildSelectionPrompt,
+  SELECTION_CONTEXT_LIMITS,
+  SELECTION_TRIM_PARTS,
+  type SelectionContext,
+  type SelectionCrop,
+  type SelectionStyle,
+  type SelectionTrimPart,
+  selectionWhere,
+  trimmedPartsText,
+  trimSelectionContext,
+} from './selection-context.ts';
 export { gateChecks, type Skill, type SkillKind } from './skill.ts';
 export {
   findStampedElement,
