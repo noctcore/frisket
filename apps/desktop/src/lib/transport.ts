@@ -20,13 +20,18 @@ export interface SidecarTransport {
   subscribe?(listener: (signal: SidecarSignal) => void): () => void;
 }
 
-/** A failed request, carrying the wire error code when the sidecar sent one. */
+/**
+ * A failed request, carrying the wire error code when the sidecar sent one, and for a
+ * `project-error` the project code that says which (such as `proposal-conflict`).
+ */
 export class SidecarRequestError extends Error {
   readonly code: string;
+  readonly projectCode: string | null;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, projectCode: string | null = null) {
     super(message);
     this.name = 'SidecarRequestError';
     this.code = code;
+    this.projectCode = projectCode;
   }
 }

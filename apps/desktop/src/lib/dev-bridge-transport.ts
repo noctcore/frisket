@@ -48,7 +48,8 @@ export const devBridgeTransport: SidecarTransport = {
     const body: unknown = await response.json();
     const error = ErrorEnvelopeSchema.safeParse(body);
     if (error.success) {
-      throw new SidecarRequestError(error.data.error.code, error.data.error.message);
+      const { code, message, projectCode } = error.data.error;
+      throw new SidecarRequestError(code, message, projectCode ?? null);
     }
     return ResponseEnvelopeSchema.parse(body).result;
   },
