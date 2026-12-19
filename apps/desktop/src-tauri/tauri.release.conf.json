@@ -7,6 +7,7 @@
     "externalBin": ["binaries/frisket-sidecar"],
     "resources": {
       "../../../templates/landing/.gitignore": "templates/landing/.gitignore",
+      "../../../templates/landing/frisket/overlay.ts": "templates/landing/frisket/overlay.ts",
       "../../../templates/landing/frisket/plugins.ts": "templates/landing/frisket/plugins.ts",
       "../../../templates/landing/index.html": "templates/landing/index.html",
       "../../../templates/landing/package.json": "templates/landing/package.json",
