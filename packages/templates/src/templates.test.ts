@@ -60,6 +60,17 @@ describe('the landing template manifest', () => {
     expect(manifest.engines.node).toBe(LANDING_TEMPLATE.nodeVersion);
   });
 
+  it('tests the stamp plugin against the same vite and magic-string as the template', async () => {
+    const read = async (path: string) =>
+      (JSON.parse(await readFile(path, 'utf8')) as { devDependencies: Record<string, string> })
+        .devDependencies;
+    const template = await read(join(templateSourceRoot(LANDING_TEMPLATE), 'package.json'));
+    const own = await read(join(import.meta.dirname, '..', 'package.json'));
+    for (const name of ['vite', 'magic-string']) {
+      expect(own[name], name).toBe(template[name]);
+    }
+  });
+
   it('has an id the project manifest accepts', () => {
     for (const template of TEMPLATES) expect(template.id).toMatch(TEMPLATE_ID_PATTERN);
   });
