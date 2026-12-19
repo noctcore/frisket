@@ -113,6 +113,53 @@ describe('selection overlay', () => {
     expect(posted).toEqual([]);
   });
 
+  it('reports where pinned elements are, again after a hot reload, and only to the studio', async () => {
+    frame();
+    const body = page();
+    const pins = {
+      frisket: 1,
+      type: 'pins',
+      pins: [
+        { stamp: 'src/sections/Hero.tsx:42:7', index: 1 },
+        { stamp: 'src/Missing.tsx:1:1', index: 0 },
+      ],
+    };
+    // Before hello, and from another origin, a pins list gets no answer.
+    fromParent(pins);
+    fromParent({ frisket: 1, type: 'hello' });
+    fromParent(pins, 'https://elsewhere.test');
+    await flush();
+    expect(posted).toEqual([]);
+    fromParent(pins);
+    await flush();
+    const first = ProofFrameMessageSchema.parse(posted.at(-1)?.message);
+    expect(first).toMatchObject({
+      type: 'pinRects',
+      pins: [
+        { stamp: 'src/sections/Hero.tsx:42:7', index: 1, rect: expect.any(Object) as unknown },
+        { stamp: 'src/Missing.tsx:1:1', index: 0, rect: null },
+      ],
+    });
+    // A hot reload that removes the element reports it gone; nothing changed sends nothing.
+    const count = posted.length;
+    await flush();
+    expect(posted).toHaveLength(count);
+    body.querySelectorAll('a')[1]?.remove();
+    await flush();
+    const after = ProofFrameMessageSchema.parse(posted.at(-1)?.message);
+    expect(after).toMatchObject({ type: 'pinRects', pins: [{ rect: null }, { rect: null }] });
+    // An empty list stops the reports; a malformed list is ignored.
+    fromParent({ frisket: 1, type: 'pins', pins: [] });
+    expect(ProofFrameMessageSchema.parse(posted.at(-1)?.message)).toEqual({
+      frisket: 1,
+      type: 'pinRects',
+      pins: [],
+    });
+    fromParent({ frisket: 1, type: 'pins', pins: [{ stamp: 7, index: 0 }] });
+    await flush();
+    expect(posted.at(-1)?.message).toEqual({ frisket: 1, type: 'pinRects', pins: [] });
+  });
+
   it('sends an SVG element tag in lower case so the studio can read it', () => {
     frame();
     document.body.innerHTML = `<svg data-src="src/A.tsx:1:1"><foreignObject data-src="src/A.tsx:2:3"><p>Hi</p></foreignObject></svg>`;

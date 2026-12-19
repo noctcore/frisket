@@ -19,6 +19,10 @@
  * most 768 pixels a side. That copy has no pseudo-elements, no images from another origin, no
  * CSS background images and only the fonts installed on the machine, so the crop is close to the
  * proof, not exact. When it cannot be taken the answer says why and the request goes without it.
+ *
+ * The studio also pins comments to elements. It sends the stamps with `pins`; the overlay then
+ * reports where each of those elements is (or that it is gone) in one `pinRects` message, again
+ * after every scroll, resize or hot reload that moves one.
  */
 
 const VERSION = 1;
@@ -53,6 +57,8 @@ const CROP_MAX_MARKUP = 4_000_000;
 /** How long the crop's image may take to load. */
 const CROP_LOAD_MS = 3_000;
 const CAPTURE_ID = /^[A-Za-z0-9-]{1,64}$/;
+/** The most elements the studio pins comments to; a longer list is ignored. */
+const MAX_PINS = 200;
 
 /** The computed styles sent with a selection, so the studio and its agent see how it renders. */
 const STYLES = [
@@ -392,6 +398,8 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
   let target: Target | null = null;
   let lastReport = '';
   let frame: number | null = null;
+  let pins: Target[] = [];
+  let lastPins = '';
 
   const host = document.createElement('frisket-overlay');
   const shadow = host.attachShadow({ mode: 'closed' });
@@ -405,8 +413,21 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
     if (studio !== null) parent.postMessage({ frisket: VERSION, ...message }, studio);
   };
 
+  const reportPins = (): void => {
+    if (pins.length === 0) return;
+    const rects = pins.map(({ stamp, index }) => {
+      const element = withStamp(document, stamp)[index] ?? null;
+      return { stamp, index, rect: element === null ? null : rectOf(element) };
+    });
+    const key = JSON.stringify(rects);
+    if (key === lastPins) return;
+    lastPins = key;
+    post({ type: 'pinRects', pins: rects });
+  };
+
   const report = (): void => {
     frame = null;
+    reportPins();
     if (target === null) return;
     const element = withStamp(document, target.stamp)[target.index] ?? null;
     const rect = element === null ? null : rectOf(element);
@@ -436,7 +457,7 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
     });
   };
   const schedule = (): void => {
-    if (target === null || frame !== null) return;
+    if ((target === null && pins.length === 0) || frame !== null) return;
     frame = window.requestAnimationFrame(report);
   };
 
@@ -482,6 +503,32 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
       ) {
         void capture(id, stamp, index);
       }
+      return;
+    }
+    if (message.type === 'pins') {
+      const list = (message as { pins?: unknown }).pins;
+      if (!Array.isArray(list) || list.length > MAX_PINS) return;
+      const next: Target[] = [];
+      for (const item of list as unknown[]) {
+        const { stamp, index } = (item ?? {}) as { stamp?: unknown; index?: unknown };
+        if (
+          typeof stamp !== 'string' ||
+          stamp.length === 0 ||
+          stamp.length > MAX_STAMP ||
+          typeof index !== 'number' ||
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index > MAX_INDEX
+        ) {
+          return;
+        }
+        next.push({ stamp, index });
+      }
+      pins = next;
+      // A new list is always answered, even when the rects are the same as before.
+      lastPins = '';
+      if (pins.length === 0) post({ type: 'pinRects', pins: [] });
+      else if (frame === null) frame = window.requestAnimationFrame(report);
       return;
     }
     if (message.type !== 'show') return;
