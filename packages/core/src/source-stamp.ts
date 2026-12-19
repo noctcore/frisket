@@ -44,9 +44,20 @@ export function formatSourceStamp(stamp: SourceStamp): string {
   return `${stamp.file}:${String(stamp.line)}:${String(stamp.column)}`;
 }
 
-/** The stamp's file as path segments from the project root (`app/src/App.tsx`). */
-export function stampProjectPath(stamp: SourceStamp): string[] {
-  return [...PROJECT_LAYOUT.app, ...stamp.file.split('/').filter((segment) => segment !== '')];
+/**
+ * The stamp's file as path segments from the project root (`app/src/App.tsx`), or null when the
+ * file could point anywhere but a plain path inside the app folder. A stamp is untrusted (a page
+ * script can set the attribute, and a hand written one is kept), so every consumer that turns a
+ * stamp into a file goes through here: a leading `/`, an empty, `.` or `..` segment, and a segment
+ * with `\`, `:` or NUL (a Windows path, a drive, a stream) are refused.
+ */
+export function stampProjectPath(stamp: SourceStamp): string[] | null {
+  if (stamp.file.startsWith('/')) return null;
+  const segments = stamp.file.split('/');
+  const safe = segments.every(
+    (segment) => segment !== '' && segment !== '.' && segment !== '..' && !/[\\:\0]/.test(segment),
+  );
+  return safe ? [...PROJECT_LAYOUT.app, ...segments] : null;
 }
 
 /** The part of a DOM element the lookup needs, so core stays free of the DOM types. */

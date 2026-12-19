@@ -58,13 +58,28 @@ describe('parseSourceStamp', () => {
 });
 
 describe('stampProjectPath', () => {
+  const at = (file: string) => stampProjectPath({ file, line: 1, column: 1 });
+
   it('places the file inside the app folder', () => {
-    expect(stampProjectPath({ file: 'src/sections/Hero.tsx', line: 1, column: 1 })).toEqual([
-      'app',
-      'src',
-      'sections',
-      'Hero.tsx',
-    ]);
+    expect(at('src/sections/Hero.tsx')).toEqual(['app', 'src', 'sections', 'Hero.tsx']);
+    expect(at('src/My Section.tsx')).toEqual(['app', 'src', 'My Section.tsx']);
+  });
+
+  it.each([
+    ['a leading slash', '/etc/passwd'],
+    ['a parent segment', '../../../.ssh/id_rsa'],
+    ['a parent segment inside', 'src/../../secret.tsx'],
+    ['a current segment', 'src/./App.tsx'],
+    ['an empty segment', 'src//App.tsx'],
+    ['a trailing slash', 'src/'],
+    ['an empty file', ''],
+    ['a backslash', 'src\\..\\..\\secret.tsx'],
+    ['a Windows path', 'C:\\Users\\Ann\\App.tsx'],
+    ['a drive', 'C:/Users/App.tsx'],
+    ['a colon', 'src/App.tsx:stream'],
+    ['a NUL', 'src/App\0.tsx'],
+  ])('refuses %s', (_label, file) => {
+    expect(at(file)).toBeNull();
   });
 });
 
