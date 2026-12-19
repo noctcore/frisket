@@ -418,30 +418,66 @@ project's folder (compared by folder identity, as everywhere else), every `sessi
 session first snapshots the folder, then runs the turn, then snapshots it again. A turn that
 changed nothing leaves nothing behind; any other turn ends as a pending proposal: the changed
 files and a unified diff (git's binary format for binary files). Sessions outside a project run
-turns as before.
+turns as before. A folder on a file system with no inodes cannot be matched to a project, so
+`session.start` refuses it (`unsafe-location`) rather than run turns there without proposals.
+The session is linked to its project before it is registered, and closed if that fails.
 
 **Snapshots, not HEAD.** The folder may already hold uncommitted work, so the pre-turn state is
 captured as it is on disk: every tracked file and every untracked file git does not ignore is
 hashed with `git hash-object --no-filters` (exact bytes, no line ending or filter conversion)
-into a tree built in a private index file, never in the person's own index. `.frisket/` is never
-captured. Files git ignores (`node_modules/`, `dist/`) are not part of a proposal. Both trees are
-held by refs under `refs/frisket/proposals/<id>/`, so `git gc` keeps them while the proposal
-waits. On disk the proposal lives in `.frisket/proposals/<id>/`: `proposal.json` (prompt, state,
-both tree ids, the file list) and `changes.patch`; the repository's local `info/exclude` keeps
-that folder out of the person's `git status`. Every git call goes through the sidecar's git
-runner: `execFile` with no shell, the filtered environment, a timeout and an output cap.
+into a tree built in a private index file, never in the person's own index. Names `--stdin-paths`
+would misread (a leading `"`, a line break) are hashed one by one. Nothing under a folder that is
+a link is read: the link itself is the entry, as git does it. `.frisket/` is never captured.
+Both trees are held by refs under `refs/frisket/proposals/<id>/`, so `git gc` keeps them while
+the proposal waits. On disk the proposal lives in `.frisket/proposals/<id>/`: `proposal.json`
+(prompt, state, both tree ids, HEAD at the start, the file list) and `changes.patch`, streamed
+to disk and cut at 8 MiB (the wire carries at most 512 KiB; `patchTruncated` says so). The
+repository's local `info/exclude` keeps that folder out of the person's `git status`; when the
+git folder is shared and outside the project (a linked worktree), it is left alone. `.frisket`
+and `.frisket/proposals` must be real folders inside the project: a link there refuses every
+proposal operation. Every git call goes through the sidecar's git plumbing: no shell, the
+filtered environment, a timeout (longer, still bounded, for hashing a whole folder) and an
+output cap.
+
+**Ignore rules are the pre-turn ones.** A turn can edit `.gitignore`. The after-turn snapshot
+keeps every pre-turn path that is still on disk (so ignoring a folder cannot make its files look
+deleted), and judges every new path by the pre-turn rules, rebuilt from the pre-turn tree's
+`.gitignore` files and the pre-turn local exclude file in a scratch repository inside the
+proposal's folder. A file the pre-turn rules ignore (`.env`, `node_modules/`) therefore never
+enters a patch, the wire or a commit, even when the turn un-ignores it, and a restore never
+removes one. A proposal that changes `.gitignore` or the local exclude file carries
+`changesIgnoreRules`, so the UI can point it out.
 
 **Apply, Discard, Compare.** `proposals.apply` makes exactly one commit on top of HEAD (or the
-first commit of an empty repository) holding the turn's change, and only it: other uncommitted
-work stays uncommitted. The subject is `Apply proposal: <first line of the prompt>`, the body
-quotes the prompt and lists the files; it uses the person's git identity, falling back to
-`Frisket <frisket@localhost>` for any part they have not set. `proposals.discard` writes the
-pre-turn bytes and modes back for every changed path and removes files the turn created, so the
-tree is byte for byte what it was before the turn. `proposals.compare` switches the working tree
-between the proposed and the pre-turn state; asking for the state already shown does nothing, so
-it is safe to repeat, and Apply first switches back to the proposed state. Every write and delete
-checks that its path stays inside the project folder (no `..`, no drive letters, no parent that
-is a link) and replaces a link instead of writing through it.
+first commit of an empty repository) holding the changed paths as they were on disk after the
+turn. Said plainly: when the person had uncommitted edits in a file before the turn and the turn
+changed that file too, the commit holds both; uncommitted work in files the turn did not touch
+stays uncommitted. Apply is refused with `proposal-conflict` (naming the files) when a commit
+after the turn changed one of those paths, or when the index has staged changes on them. The
+subject is `Apply proposal: <first line of the prompt>`, the body quotes the prompt and lists
+the files; it uses the person's git identity, falling back to `Frisket <frisket@localhost>` for
+any part they have not set. The commit is made with `git commit-tree`, so the person's
+`pre-commit` and `commit-msg` hooks do not run: a proposal is reviewed in Frisket, and a hook
+that edits files or waits for input would break the one-commit promise. `commit-tree` honours
+`commit.gpgSign`, so a signing prompt can wait; the commit step gets two minutes and then fails
+with an error that names signing. Apply records the new commit before it moves HEAD, so an
+Apply cut short (a crash between moving HEAD and cleaning up) finishes on the next try instead
+of committing twice. `proposals.discard` writes the pre-turn bytes and modes back for every
+changed path, removes files the turn created and only the folders the turn created, so the tree
+is byte for byte what it was before the turn. `proposals.compare` switches the working tree
+between the proposed and the pre-turn state; asking for the state already shown does nothing.
+
+**Never overwrite later edits.** Before Discard, Compare or Apply rewrites anything, the current
+bytes of each changed path are hashed (without writing objects) and compared with the side the
+proposal shows; if the person changed a file after the turn, the call fails with
+`proposal-conflict` and names the files, and nothing is touched. While Compare or Discard
+rewrites files the proposal's view is `switching`; a call cut short leaves it there, and the next
+Compare or Discard accepts either side per file and finishes the switch. Every write and delete
+checks, right before it runs, that every folder above the path is a real folder inside the
+project, and a new file is opened with `wx`, so a link put in its place is never written
+through. A link Windows will not let Frisket create (no Developer Mode) is written as a plain
+file holding its target, as git does with `core.symlinks` off, and the index's link mode is kept
+for such files.
 
 **A pending proposal refuses the next turn.** While a proposal waits, or another turn runs in the
 same project, `session.send` fails with `project-error` / `proposal-pending`; the person applies
@@ -452,10 +488,12 @@ without a contract change.
 
 **A crash mid turn keeps the change.** `proposal.json` with state `running` is the in-flight
 marker, written with the pre-turn tree before the turn starts. If the sidecar dies mid turn,
-`projects.open` finds the marker and captures the folder as it is now as a pending proposal
-(turns still running in this process are left alone). Keeping it rather than restoring the tree
-loses nothing: the person sees what the agent got done and can still Discard back to the exact
-pre-turn tree, or Apply it.
+`projects.open` (and every proposals method) finds the marker and captures the folder as it is
+now as a pending proposal (turns still running in this process are left alone). Keeping it
+rather than restoring the tree loses nothing: the person sees what the agent got done and can
+still Discard back to the exact pre-turn tree, or Apply it. A capture that fails (a git error,
+a timeout) leaves a `failed` proposal instead of a stuck marker: it blocks the next turn, shows
+in the list, and Discard captures again and restores the pre-turn tree.
 
 ## Settings
 
