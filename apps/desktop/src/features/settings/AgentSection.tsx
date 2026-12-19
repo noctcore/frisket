@@ -7,6 +7,7 @@ import { ApiKeyField } from './ApiKeyField.tsx';
 import { ClaudePathField } from './ClaudePathField.tsx';
 import { ModelField } from './ModelField.tsx';
 import { PermissionModeField } from './PermissionModeField.tsx';
+import { ProposalModeField } from './ProposalModeField.tsx';
 import { ProviderField } from './ProviderField.tsx';
 import { type SaveState, usePathTest } from './Settings.hooks.ts';
 import { useModels, useProviders } from './SettingsQueries.hooks.ts';
@@ -83,6 +84,14 @@ export function AgentSection({
           value={settings.permissionMode}
           onChange={(permissionMode) => {
             void save({ permissionMode });
+          }}
+        />
+      </SettingsGroup>
+      <SettingsGroup title="Proposals">
+        <ProposalModeField
+          value={settings.proposalMode}
+          onChange={(proposalMode) => {
+            void save({ proposalMode });
           }}
         />
       </SettingsGroup>

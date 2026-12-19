@@ -1,4 +1,4 @@
-import type { PathOverrideIssue, PermissionMode } from '@frisket/contracts';
+import type { PathOverrideIssue, PermissionMode, ProposalMode } from '@frisket/contracts';
 
 import type { DesktopOs } from '../first-boot/install-commands.ts';
 
@@ -25,6 +25,22 @@ export const PERMISSION_ORDER: readonly PermissionMode[] = [
   'ask-before-shell',
   'trust-project',
 ];
+
+/** Each proposal mode in plain words: whether a change waits for review before it is committed. */
+export const PROPOSAL_MODE_COPY: Record<ProposalMode, { label: string; description: string }> = {
+  'propose-first': {
+    label: 'Propose first',
+    description:
+      'The change waits as a proposal with its diff. The proofs show it, and nothing is committed until you apply it.',
+  },
+  'apply-directly': {
+    label: 'Apply directly',
+    description:
+      'The change is committed as soon as the turn ends. If the commit is refused, it waits as a proposal instead.',
+  },
+};
+
+export const PROPOSAL_MODE_ORDER: readonly ProposalMode[] = ['propose-first', 'apply-directly'];
 
 /** Why a Claude CLI path was not used, said so the person knows what to change. */
 export const PATH_ISSUE_COPY: Record<PathOverrideIssue, string> = {
