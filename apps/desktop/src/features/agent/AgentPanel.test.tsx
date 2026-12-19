@@ -180,7 +180,7 @@ describe('AgentPanel', () => {
 
   it('puts a refused first message back in the composer and keeps it for the project', async () => {
     setFirstMessage('refused', 'A bakery site');
-    const { field } = setup(CWD, null, 'The agent is busy.', 'refused');
+    const { field } = setup(CWD, null, 'The agent is busy.', false, [], 'refused');
     expect(await screen.findByText('The agent is busy.')).toBeTruthy();
     await waitFor(() => {
       expect(field().value).toBe('A bakery site');
@@ -191,7 +191,7 @@ describe('AgentPanel', () => {
 
   it('waits for the project folder, then sends the first message exactly once', async () => {
     setFirstMessage('waiting', 'A docs site');
-    const { sent, moveTo } = setup(null, null, null, 'waiting');
+    const { sent, moveTo } = setup(null, null, null, false, [], 'waiting');
     expect(sent('session.send')).toHaveLength(0);
     moveTo(CWD);
     await waitFor(() => {
