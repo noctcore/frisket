@@ -146,44 +146,47 @@ function CommentRow({
             <span className="sr-only">{isOpen ? 'Show on the proof: ' : ''}</span>
             {name}
           </button>
-          <span className="mono ml-auto shrink-0 text-ink-2" title={where}>
-            {commentFileLine(comment)}
-          </span>
-          <div className="-my-1 -mr-1 flex shrink-0 items-center">
-            {isOpen ? (
-              <Button
+          {/* The source line and the actions wrap as one right-aligned group, inside the row. */}
+          <div className="-my-1 -mr-1 ml-auto flex min-w-0 flex-wrap items-center justify-end">
+            <span className="mono mr-2 text-ink-2" title={where}>
+              {commentFileLine(comment)}
+            </span>
+            <div className="flex shrink-0 items-center">
+              {isOpen ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Check />}
+                  aria-label={`Resolve ${spoken.toLowerCase()}`}
+                  onClick={() => {
+                    view.resolve(comment.id, true, after);
+                  }}
+                >
+                  Resolve
+                </Button>
+              ) : (
+                <Button
+                  data-row-focus=""
+                  size="sm"
+                  variant="ghost"
+                  icon={<RotateCcw />}
+                  aria-label={`Reopen ${spoken.toLowerCase()}`}
+                  onClick={() => {
+                    view.resolve(comment.id, false, after);
+                  }}
+                >
+                  Reopen
+                </Button>
+              )}
+              <IconButton
+                ref={triggerRef}
                 size="sm"
-                variant="ghost"
-                icon={<Check />}
-                aria-label={`Resolve ${spoken.toLowerCase()}`}
-                onClick={() => {
-                  view.resolve(comment.id, true, after);
-                }}
-              >
-                Resolve
-              </Button>
-            ) : (
-              <Button
-                data-row-focus=""
-                size="sm"
-                variant="ghost"
-                icon={<RotateCcw />}
-                aria-label={`Reopen ${spoken.toLowerCase()}`}
-                onClick={() => {
-                  view.resolve(comment.id, false, after);
-                }}
-              >
-                Reopen
-              </Button>
-            )}
-            <IconButton
-              ref={triggerRef}
-              size="sm"
-              label={`Remove ${spoken.toLowerCase()}`}
-              icon={<Trash2 />}
-              aria-expanded={asking}
-              onClick={asking ? keep : ask}
-            />
+                label={`Remove ${spoken.toLowerCase()}`}
+                icon={<Trash2 />}
+                aria-expanded={asking}
+                onClick={asking ? keep : ask}
+              />
+            </div>
           </div>
         </div>
         <p
