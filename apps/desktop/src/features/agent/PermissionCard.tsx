@@ -207,7 +207,7 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
       </p>
       {offerSession ? (
         // The wider approval sits apart, with its scope right under it.
-        <div className="flex flex-col items-start gap-0.5 border-t border-line pt-2">
+        <div className="flex flex-col items-start gap-1.5 border-t border-line pt-2.5">
           <Button
             size="sm"
             busy={pending === 'allow-session'}
