@@ -1,3 +1,4 @@
+import type { ProofDevice } from '@frisket/core';
 import { useEffect, useState } from 'react';
 
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
@@ -13,7 +14,12 @@ export function useRememberRoute(projectId: string, route: ProjectRoute): void {
 
 export type ProjectFolder =
   | { readonly status: 'opening' }
-  | { readonly status: 'open'; readonly rootPath: string }
+  | {
+      readonly status: 'open';
+      readonly rootPath: string;
+      /** The viewports the project's proofs render at, from its manifest. */
+      readonly devices: readonly ProofDevice[];
+    }
   | { readonly status: 'failed'; readonly message: string };
 
 /** Opens the project through the sidecar, for the folder the agent works in. */
@@ -23,9 +29,13 @@ export function useProjectFolder(client: SidecarClient, projectId: string): Proj
     let live = true;
     client
       .request('projects.open', { projectId })
-      .then(({ project }) => {
-        if (live)
-          setFolder({ id: projectId, folder: { status: 'open', rootPath: project.rootPath } });
+      .then(({ project, manifest }) => {
+        if (live) {
+          setFolder({
+            id: projectId,
+            folder: { status: 'open', rootPath: project.rootPath, devices: manifest.devices },
+          });
+        }
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
