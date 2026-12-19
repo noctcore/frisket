@@ -66,6 +66,17 @@ describe('stampProjectPath', () => {
     // Names that only start like a device are ordinary files.
     expect(at('src/Console.tsx')).toEqual(['app', 'src', 'Console.tsx']);
     expect(at('src/COM10/aux-panel.tsx')).toEqual(['app', 'src', 'COM10', 'aux-panel.tsx']);
+    expect(at('src/conference.tsx')).toEqual(['app', 'src', 'conference.tsx']);
+    expect(at('src/nul-safe.ts')).toEqual(['app', 'src', 'nul-safe.ts']);
+    expect(at('src/COM⁴.tsx')).toEqual(['app', 'src', 'COM⁴.tsx']);
+    expect(at('src/con x.tsx')).toEqual(['app', 'src', 'con x.tsx']);
+  });
+
+  it('handles a long segment of dots and spaces in linear time', () => {
+    const segment = `${'. '.repeat(50_000)}x`;
+    expect(segment).toHaveLength(100_001);
+    expect(at(`src/${segment}`)).toEqual(['app', 'src', segment]);
+    expect(at(`src/CON${'. '.repeat(50_000)}`)).toBeNull();
   });
 
   it.each([
@@ -89,6 +100,15 @@ describe('stampProjectPath', () => {
     ['a device with trailing dots and spaces', 'src/PRN. .'],
     ['a device with an extension and a trailing space', 'src/con.tsx '],
     ['a device with trailing spaces', 'src/NUL  '],
+    ['COM0', 'src/COM0'],
+    ['LPT0 with an extension', 'src/lpt0.log'],
+    ['a superscript COM port', 'src/COM¹'],
+    ['a superscript COM port with an extension', 'src/com².tsx'],
+    ['a superscript LPT port', 'src/LPT³.txt'],
+    ['CONIN$', 'src/CONIN$'],
+    ['CONOUT$ with an extension', 'src/conout$.tsx'],
+    ['a device with a space before the extension', 'src/CON .txt'],
+    ['a device with spaces before the extension', 'src/aux  .tsx'],
   ])('refuses %s', (_label, file) => {
     expect(at(file)).toBeNull();
   });
