@@ -10,7 +10,7 @@ use crate::contracts::{
     MethodName, ProviderErrorCode, WireErrorProjectCode, WireErrorSettingsCode,
 };
 use crate::grants::{is_shell_only, shell_only_error};
-use crate::sidecar::{SidecarError, SidecarStatus, Supervisor, REQUEST_TIMEOUT};
+use crate::sidecar::{request_timeout, SidecarError, SidecarStatus, Supervisor};
 
 /// The error shape the UI receives from a failed command: the wire code and message, plus the
 /// typed detail code a sidecar error carries (which provider, settings or project failure), so
@@ -66,7 +66,7 @@ async fn webview_request(
     method: MethodName,
     params: Value,
 ) -> Result<Value, CommandError> {
-    relay(supervisor, method, params, REQUEST_TIMEOUT).await
+    relay(supervisor, method, params, request_timeout(method)).await
 }
 
 async fn relay(
@@ -92,9 +92,39 @@ mod tests {
 
     use super::CommandError;
     use crate::contracts::{
-        ProviderErrorCode, WireError, WireErrorCode, WireErrorProjectCode, WireErrorSettingsCode,
+        MethodName, ProviderErrorCode, WireError, WireErrorCode, WireErrorProjectCode,
+        WireErrorSettingsCode,
     };
     use crate::sidecar::SidecarError;
+
+    #[test]
+    fn gives_project_tree_methods_the_longer_relay_timeout() {
+        use crate::sidecar::{request_timeout, PROJECT_TREE_REQUEST_TIMEOUT, REQUEST_TIMEOUT};
+        for method in [
+            MethodName::SessionSend,
+            MethodName::ProjectsOpen,
+            MethodName::ProposalsList,
+            MethodName::ProposalsApply,
+            MethodName::ProposalsDiscard,
+            MethodName::ProposalsCompare,
+        ] {
+            assert_eq!(
+                request_timeout(method),
+                PROJECT_TREE_REQUEST_TIMEOUT,
+                "{method:?}"
+            );
+        }
+        for method in [
+            MethodName::SessionStart,
+            MethodName::SettingsGet,
+            MethodName::ProjectsList,
+            MethodName::ProvidersDetect,
+        ] {
+            assert_eq!(request_timeout(method), REQUEST_TIMEOUT, "{method:?}");
+        }
+        // The sidecar's own 240 s bound must fit inside the relay's.
+        assert!(PROJECT_TREE_REQUEST_TIMEOUT.as_secs() > 240);
+    }
 
     fn relayed(error: SidecarError) -> serde_json::Value {
         serde_json::to_value(CommandError::from(error)).expect("a command error serializes")

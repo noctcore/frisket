@@ -12,8 +12,8 @@ pub use framing::{read_capped_line, WireLine, MAX_LINE_BYTES};
 pub use launcher::dev_entry;
 pub use launcher::{Launched, Launcher, ProcessLauncher, SidecarLaunch, TEMPLATES_DIR_ENV};
 pub use supervisor::{
-    RestartPolicy, SidecarError, SidecarStatus, Supervisor, SupervisorEvent, REQUEST_TIMEOUT,
-    SHUTDOWN_GRACE,
+    request_timeout, RestartPolicy, SidecarError, SidecarStatus, Supervisor, SupervisorEvent,
+    PROJECT_TREE_REQUEST_TIMEOUT, REQUEST_TIMEOUT, SHUTDOWN_GRACE,
 };
 
 #[cfg(test)]
