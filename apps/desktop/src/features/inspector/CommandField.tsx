@@ -3,7 +3,7 @@ import { type KeyboardEvent, useId } from 'react';
 
 import { IconButton } from '../../components/index.ts';
 import { SEND_BUTTON } from '../agent/Composer.tsx';
-import type { SelectionCommand } from './CommandField.hooks.ts';
+import { type SelectionCommand, useBlockedNudge } from './CommandField.hooks.ts';
 
 const PHASE_TEXT = {
   capturing: 'Taking a crop of the element',
@@ -26,10 +26,12 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
   const noSelection = !command.selected;
   const busy = phase !== 'idle';
   const canSend = blocked === null && !busy && draft.trim().length > 0;
+  const nudge = useBlockedNudge(blocked);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (canSend) submit();
+    else if (!busy) nudge.again();
   };
   const status = busy ? PHASE_TEXT[phase] : (error ?? blocked);
   return (
@@ -82,9 +84,9 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
           </div>
         )}
       </div>
-      {/* Sending and a refusal are announced; the standing reasons are read with the field. */}
+      {/* Sending, a refusal and Enter while waiting are announced; the standing reasons are read with the field. */}
       <span aria-live="polite" className="sr-only">
-        {busy ? PHASE_TEXT[phase] : (error ?? '')}
+        <span key={nudge.key}>{busy ? PHASE_TEXT[phase] : (error ?? nudge.text)}</span>
       </span>
       {status === null ? null : (
         <p

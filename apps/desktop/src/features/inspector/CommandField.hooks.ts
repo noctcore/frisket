@@ -107,3 +107,26 @@ export function useSelectionCommand(
 function targetName(selection: Selection): string {
   return selection.component ?? `this ${elementKind(selection.tag).toLowerCase()}`;
 }
+
+/**
+ * Says the reason sending waits again when Enter is pressed anyway: `again()` puts the reason in
+ * the live region under a new key, so a screen reader reads it even when the text is the same.
+ */
+export function useBlockedNudge(blocked: string | null): {
+  readonly key: number;
+  readonly text: string;
+  readonly again: () => void;
+} {
+  const [nudge, setNudge] = useState<{ reason: string | null; key: number }>({
+    reason: null,
+    key: 0,
+  });
+  const again = useCallback(() => {
+    if (blocked !== null) setNudge((last) => ({ reason: blocked, key: last.key + 1 }));
+  }, [blocked]);
+  return {
+    key: nudge.key,
+    text: blocked !== null && nudge.reason === blocked ? blocked : '',
+    again,
+  };
+}
