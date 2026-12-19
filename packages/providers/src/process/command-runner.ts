@@ -28,13 +28,32 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
 
 /**
+ * Escape the inside of a quoted argument in one linear pass: a run of backslashes is doubled when
+ * a double quote follows it (the quote then becomes `\"`) or when it ends the argument, and kept
+ * as it is anywhere else. Regex backtracking on long backslash runs is avoided on purpose.
+ */
+function quoteForProgram(arg: string): string {
+  let out = '';
+  let run = 0;
+  for (const char of arg) {
+    if (char === '\\') {
+      run += 1;
+      continue;
+    }
+    out += char === '"' ? `${'\\'.repeat(run * 2)}\\"` : `${'\\'.repeat(run)}${char}`;
+    run = 0;
+  }
+  return out + '\\'.repeat(run * 2);
+}
+
+/**
  * Quote one argument for a program run through cmd.exe. Quotes and the backslashes before them
  * are escaped for the program's own parser, then every cmd metacharacter is escaped twice: once
  * for the cmd.exe line Frisket builds, and once more because a `.cmd` shim expands `%*` and cmd
  * parses that line again.
  */
 export function escapeCmdArgument(arg: string): string {
-  const forProgram = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+  const forProgram = `"${quoteForProgram(arg)}"`;
   return forProgram.replace(CMD_META, '^$1').replace(CMD_META, '^$1');
 }
 
