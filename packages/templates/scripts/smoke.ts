@@ -91,7 +91,6 @@ interface DevServer {
   close(): Promise<void>;
 }
 type CreateServer = (config: Record<string, unknown>) => Promise<DevServer>;
-type StampSource = (code: string, filename: string, path: string) => { toString(): string } | null;
 
 /** A rendered element: its tag, its attributes and the element that holds it. */
 class RenderedElement implements StampableElement<RenderedElement> {
@@ -148,8 +147,8 @@ function renderedElements(markup: string): RenderedElement[] {
 
 /**
  * Starts the app's own dev server, renders the page and checks that every element carries a stamp
- * that points at the line and column where its tag is written. Then runs the stamp transform on a
- * few shapes the template does not use.
+ * that points at the line and column where its tag is written. The transform's edge cases are
+ * unit tested in `src/source-stamps.test.ts`.
  */
 async function checkDevStamps(appRoot: string): Promise<void> {
   const require = createRequire(join(appRoot, 'package.json'));
@@ -218,36 +217,6 @@ async function checkDevStamps(appRoot: string): Promise<void> {
     console.log(
       `dev stamps: ${String(elements.length)} elements stamped, ${String(roots.length)} component roots, ${String(counts.size)} distinct stamps`,
     );
-
-    const { stampSource } = (await server.ssrLoadModule('/frisket/plugins.ts')) as {
-      stampSource: StampSource;
-    };
-    const stamp = (code: string) =>
-      stampSource(code, '/app/src/Sample.tsx', 'src/Sample.tsx')?.toString() ?? null;
-    const sample = stamp(
-      [
-        "const label = 'Żółć';",
-        'export const Card = memo(function ({ on }) {',
-        '  return on ? <article><motion.div><b /></motion.div><Icon /></article> : <p data-src="kept" />;',
-        '});',
-        'const Row = forwardRef((props, ref) => <>{[1].map((n) => <li key={n} />)}<hr /></>);',
-        'function helper() { return <span title={<i />} />; }',
-      ].join('\n'),
-    );
-    const expected = [
-      '<article data-src={"src/Sample.tsx:3:15"} data-component={"Card"}>',
-      '<motion.div>',
-      '<b data-src={"src/Sample.tsx:3:36"} />',
-      '<Icon />',
-      '<p data-component={"Card"} data-src="kept" />',
-      '<li data-src={"src/Sample.tsx:5:58"} key={n} />',
-      '<hr data-src={"src/Sample.tsx:5:74"} data-component={"Row"} />',
-      '<span data-src={"src/Sample.tsx:6:28"} title={<i data-src={"src/Sample.tsx:6:41"} />} />',
-    ];
-    for (const part of expected)
-      check(sample?.includes(part) === true, `the transform writes ${part}`);
-    check(stamp('export const x = 1;') === null, 'a module without JSX is left alone');
-    console.log('stamp transform: memo, forwardRef, fragments, lists and member tags checked');
   } finally {
     await server.close();
   }
