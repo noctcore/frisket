@@ -21,6 +21,18 @@ const status = (patch: Partial<DevServerStatus>): DevServerStatus => ({
 });
 
 const RUNNING = status({ state: 'running', url: 'http://127.0.0.1:5199/', port: 5199 });
+const ORIGIN = 'http://127.0.0.1:5199';
+const SELECT = {
+  frisket: 1,
+  type: 'select',
+  stamp: 'src/sections/Hero.tsx:42:7',
+  index: 0,
+  tag: 'a',
+  component: 'Hero',
+  rect: { x: 10, y: 20, width: 120, height: 40 },
+  text: 'Open an account',
+  styles: [],
+};
 
 function mount(initial: DevServerStatus = status({})) {
   const calls: [MethodName, unknown][] = [];
@@ -51,6 +63,29 @@ function mount(initial: DevServerStatus = status({})) {
 }
 
 const frames = () => document.querySelectorAll('iframe');
+/** The text of the live regions: the canvas's state and the inspector's selection. */
+const statusText = () =>
+  screen
+    .getAllByRole('status')
+    .map((region) => region.textContent)
+    .join('\n');
+
+/** A `message` event as a frame's window would send it. */
+function post(data: unknown, source: unknown, origin = ORIGIN): void {
+  window.dispatchEvent(new MessageEvent('message', { data, origin, source: source as Window }));
+}
+
+/**
+ * The test DOM does not load frame pages, so each frame gets a stand-in window that records what
+ * the shell posts to it; the gate compares a message's source with these.
+ */
+function frameWindows() {
+  return [...frames()].map((frame) => {
+    const target = { postMessage: vi.fn<(message: unknown, origin: string) => void>() };
+    Object.defineProperty(frame, 'contentWindow', { value: target, configurable: true });
+    return target;
+  });
+}
 
 const realError = console.error.bind(console);
 
@@ -72,9 +107,9 @@ describe('Workspace', () => {
     await waitFor(() => {
       expect(methods()).toContain('devserver.start');
     });
-    expect(screen.getByRole('status').textContent).toContain('Starting the dev server');
+    expect(statusText()).toContain('Starting the dev server');
     emit({ type: 'devserver.status', status: status({ state: 'installing' }) });
-    expect(screen.getByRole('status').textContent).toContain('Installing the dependencies');
+    expect(statusText()).toContain('Installing the dependencies');
     expect(frames()).toHaveLength(0);
   });
 
@@ -182,6 +217,61 @@ describe('Workspace', () => {
     await waitFor(() => {
       expect(methods()).toContain('devserver.stop');
     });
+  });
+
+  it('selects an element clicked in a proof, shows it in the others and opens its source', async () => {
+    const { calls } = mount(RUNNING);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const windows = frameWindows();
+    const mobile = windows[2];
+    const posts = windows.map((target) => target.postMessage);
+    act(() => {
+      post(SELECT, mobile);
+    });
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    expect(inspector.textContent).toContain('Hero');
+    expect(inspector.textContent).toContain('src/sections/Hero.tsx:42');
+    expect(inspector.textContent).toContain('120 by 40 pixels');
+    const show = { frisket: 1, type: 'show', stamp: SELECT.stamp, index: 0 };
+    for (const post of posts) expect(post).toHaveBeenCalledWith(show, ORIGIN);
+
+    const user = userEvent.setup();
+    await user.keyboard('{Escape}');
+    expect(inspector.textContent).toContain('Click an element in any proof');
+    expect(posts[0]).toHaveBeenLastCalledWith({ ...show, stamp: null }, ORIGIN);
+    act(() => {
+      post(SELECT, mobile);
+    });
+    await user.click(screen.getByRole('button', { name: /Show in Code/ }));
+    const code = await screen.findByRole('region', {
+      name: 'Contents of app/src/sections/Hero.tsx',
+    });
+    expect(code).toBeTruthy();
+    expect(calls).toContainEqual([
+      'projects.readFile',
+      { projectId: 'ledgerly', path: 'app/src/sections/Hero.tsx' },
+    ]);
+
+    // Never a wildcard target.
+    const targets = posts.flatMap((post) => post.mock.calls.map((call) => call[1]));
+    expect(targets.filter((target) => target !== ORIGIN)).toEqual([]);
+  });
+
+  it('ignores selection messages from another origin or window', async () => {
+    mount(RUNNING);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const mobile = frameWindows()[2];
+    act(() => {
+      post(SELECT, mobile, 'http://127.0.0.1:5200');
+      post(SELECT, window);
+      post({ ...SELECT, frisket: 2 }, mobile);
+    });
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    expect(inspector.textContent).toContain('Click an element in any proof');
   });
 
   it('shows the entry component read only in the Code view', async () => {

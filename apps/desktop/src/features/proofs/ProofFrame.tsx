@@ -1,10 +1,13 @@
+import type { ProofRect } from '@frisket/contracts';
 import type { ProofDevice } from '@frisket/core';
 import { ArrowLeft, ArrowRight, EyeOff, Monitor, Smartphone, Tablet } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cx } from '../../components/cx.ts';
 import { IconButton } from '../../components/index.ts';
+import { SelectionRing } from '../selection/SelectionRing.tsx';
 import { useElementWidth } from './element-width.hooks.ts';
+import { useReportScale } from './ProofFrame.hooks.ts';
 import { PROOF_SANDBOX } from './proof-origin.ts';
 import { PROOF_ZOOMS, type ProofZoom, zoomLabel } from './proof-layout.ts';
 
@@ -28,6 +31,13 @@ export interface ProofFrameProps {
   readonly onMoveEarlier: (() => void) | null;
   readonly onMoveLater: (() => void) | null;
   readonly onHide: () => void;
+  /** Where this proof shows the selected element, or null when it shows none. */
+  readonly selected: ProofRect | null;
+  /** Hands the frame element to the selection, which talks to its page. */
+  readonly frameRef: (frame: HTMLIFrameElement | null) => void;
+  readonly onLoad: () => void;
+  /** The frame's paint scale changed. */
+  readonly onScale: (scale: number) => void;
 }
 
 /**
@@ -43,10 +53,15 @@ export function ProofFrame({
   onMoveEarlier,
   onMoveLater,
   onHide,
+  selected,
+  frameRef,
+  onLoad,
+  onScale,
 }: ProofFrameProps) {
   const [cell, width] = useElementWidth<HTMLDivElement>();
   const scale = zoom === 'fit' ? (width === null ? null : width / device.width) : zoom;
   const zoomId = `zoom-${device.id}`;
+  useReportScale(scale, onScale);
   const options = [
     { value: 'fit', label: 'Fit' },
     ...PROOF_ZOOMS.map((level) => ({ value: String(level), label: zoomLabel(level) })),
@@ -108,7 +123,7 @@ export function ProofFrame({
       </div>
       <div ref={cell} className="min-w-0">
         <div
-          className="overflow-hidden rounded-node border border-line bg-surface shadow-panel"
+          className="relative overflow-hidden rounded-node border border-line bg-surface shadow-panel"
           style={
             scale === null
               ? { aspectRatio: `${String(device.width)} / ${String(device.height)}` }
@@ -117,6 +132,8 @@ export function ProofFrame({
         >
           {/* Loads at once; shown when the cell is measured, so it never flashes at full size. */}
           <iframe
+            ref={frameRef}
+            onLoad={onLoad}
             src={src}
             title={`${device.label} proof, ${String(device.width)} px wide`}
             sandbox={PROOF_SANDBOX}
@@ -129,6 +146,14 @@ export function ProofFrame({
             )}
             style={scale === null ? undefined : { transform: `scale(${String(scale)})` }}
           />
+          {scale === null || selected === null ? null : (
+            <SelectionRing
+              rect={selected}
+              scale={scale}
+              frameWidth={device.width * scale}
+              frameHeight={device.height * scale}
+            />
+          )}
         </div>
       </div>
     </figure>

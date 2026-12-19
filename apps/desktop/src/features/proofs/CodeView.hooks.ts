@@ -34,14 +34,21 @@ export function useProjectFile(
   return file?.key === key ? file.file : { status: 'loading' };
 }
 
-/** The marked line's element; scrolled to the middle once the file is shown. */
+/**
+ * The marked line's element; once the file is shown, its scrolling region scrolls the line to the
+ * middle. Only that region moves, never the window around it.
+ */
 export function useMarkedLine(
   ready: boolean,
   line: number | undefined,
 ): RefObject<HTMLDivElement | null> {
   const marked = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (ready) marked.current?.scrollIntoView({ block: 'center' });
+    const row = marked.current;
+    const region = row?.parentElement;
+    if (!ready || row === null || region === null || region === undefined) return;
+    const offset = row.getBoundingClientRect().top - region.getBoundingClientRect().top;
+    region.scrollTop += offset - (region.clientHeight - row.clientHeight) / 2;
   }, [ready, line]);
   return marked;
 }
