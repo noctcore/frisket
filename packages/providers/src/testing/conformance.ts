@@ -30,6 +30,12 @@ export interface ConformanceTarget {
     readonly createProvider: () => AgentProvider;
     /** Upper bound for `close()` after the forced stop (the provider's dispose bound). */
     readonly closeWithinMs: number;
+    /**
+     * True while any work of the stuck turn is still running (its CLI child alive, its loop
+     * stepping). Checked once the forced stop has reported, so a provider whose stop hook does
+     * not really stop the work fails the suite.
+     */
+    readonly workRunning: () => boolean | Promise<boolean>;
   };
   /** Required when the provider's `permissions` capability is true. */
   readonly permissions?: {
@@ -187,6 +193,8 @@ export function describeProviderConformance(name: string, target: ConformanceTar
         const terminal = await handle.finished;
         expect(terminal).toMatchObject({ type: 'error', code: 'interrupt-timeout' });
         expect(session.state).toBe('idle');
+        // Idle means the old work is gone: a new turn must never overlap a survivor.
+        expect(await target.abortIgnoring.workRunning()).toBe(false);
         for (const event of events) SessionEventSchema.parse(event);
         const terminals = events.filter((event) => event.type === 'done' || event.type === 'error');
         expect(terminals).toEqual([terminal]);
