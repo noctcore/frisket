@@ -100,14 +100,25 @@ describe('selection overlay injection', () => {
     }
   });
 
-  it('takes only exact http origins from the environment', () => {
+  it('takes only exact loopback http origins from the environment', () => {
     expect(studioOrigins({})).toEqual(APP_ORIGINS);
     expect(
       studioOrigins({
-        FRISKET_STUDIO_ORIGIN:
-          ' http://127.0.0.1:5403  http://localhost:5403 http://*.test https://a.test/path http://127.0.0.1:5403/ * ftp://b.test javascript:alert(1) https://a.test',
+        FRISKET_STUDIO_ORIGIN: [
+          ' http://127.0.0.1:5403 ',
+          'http://localhost:5403',
+          'http://*.test',
+          'https://a.test',
+          'http://a.test:5403',
+          'https://127.0.0.1:5403',
+          'http://127.0.0.1:5403/path',
+          'http://127.0.0.1:5403/',
+          'http://user@localhost:1',
+          '*',
+          'javascript:alert(1)',
+        ].join(' '),
       }),
-    ).toEqual([...APP_ORIGINS, 'http://127.0.0.1:5403', 'http://localhost:5403', 'https://a.test']);
+    ).toEqual([...APP_ORIGINS, 'http://127.0.0.1:5403', 'http://localhost:5403']);
   });
 
   it('leaves the overlay out of a production build', async () => {

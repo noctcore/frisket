@@ -34,16 +34,17 @@ export const APP_ORIGINS: readonly string[] = [
   'https://tauri.localhost',
 ];
 
-/** A plain host name or address; `URL` would keep a `*` in a host. */
-const HOST_NAME_PATTERN = /^(?:[a-z0-9-]+\.)*[a-z0-9-]+$|^\[[0-9a-f:.]+\]$/;
+/** The dev shells always run on the loopback address. */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
-/** One exact http(s) origin, as `URL` writes it: no path, wildcard, credentials or trailing slash. */
+/**
+ * One exact loopback origin (`http://127.0.0.1:<port>` or `http://localhost:<port>`), as `URL`
+ * writes it: no other host or scheme, path, credentials or trailing slash.
+ */
 function exactOrigin(value: string): string | null {
   try {
     const url = new URL(value);
-    return (url.protocol === 'http:' || url.protocol === 'https:') &&
-      url.origin === value &&
-      HOST_NAME_PATTERN.test(url.hostname)
+    return url.protocol === 'http:' && url.origin === value && LOOPBACK_HOSTS.has(url.hostname)
       ? value
       : null;
   } catch {
@@ -53,7 +54,7 @@ function exactOrigin(value: string): string | null {
 
 /**
  * The origins that may frame this app and talk to its overlay: the desktop app's own, plus each
- * exact origin named in `FRISKET_STUDIO_ORIGIN`. Anything else in that value is dropped; with no
+ * exact loopback origin named in `FRISKET_STUDIO_ORIGIN`. Anything else in that value is dropped; with no
  * value there is no extra origin.
  */
 export function studioOrigins(values: Values): string[] {
