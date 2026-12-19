@@ -223,3 +223,188 @@ describe('selection overlay', () => {
     expect(document.querySelector('frisket-overlay')).toBeNull();
   });
 });
+
+/** The start of a PNG file of this size, as a data URL: the signature and the IHDR header. */
+function pngDataUrl(width: number, height: number): string {
+  const word = (value: number) => [
+    value >>> 24,
+    (value >>> 16) & 255,
+    (value >>> 8) & 255,
+    value & 255,
+  ];
+  const bytes = [
+    ...[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82],
+    ...word(width),
+    ...word(height),
+    ...[8, 6, 0, 0, 0, 0, 0, 0, 0],
+  ];
+  return `data:image/png;base64,${btoa(String.fromCharCode(...bytes))}`;
+}
+
+/**
+ * Stands in for the browser's painting, which the test DOM does not do: an image that loads at
+ * once (recording what it was asked to load) and a canvas whose PNG has the canvas's size.
+ */
+function paintable(
+  options: { readonly toDataURL?: (canvas: HTMLCanvasElement) => string; context?: boolean } = {},
+) {
+  const sources: string[] = [];
+  class LoadingImage {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(value: string) {
+      sources.push(value);
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  vi.stubGlobal('Image', LoadingImage);
+  const context = { fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn() };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    () => (options.context === false ? null : context) as never,
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(function (
+    this: HTMLCanvasElement,
+  ) {
+    return options.toDataURL?.(this) ?? pngDataUrl(this.width, this.height);
+  });
+  return { sources, context };
+}
+
+/** Gives the element a box, which the test DOM does not lay out. */
+function sized(element: Element, width: number, height: number): void {
+  vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    width,
+    height,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    toJSON: () => ({}),
+  });
+}
+
+const CAPTURE = {
+  frisket: 1,
+  type: 'capture',
+  id: 'capture-1',
+  stamp: 'src/sections/Hero.tsx:42:7',
+  index: 0,
+};
+
+/** Waits for the overlay's capture answer. */
+async function captured(): Promise<unknown> {
+  for (let tries = 0; tries < 50; tries += 1) {
+    const answer = posted.find(({ message }) => (message as { type?: string }).type === 'captured');
+    if (answer !== undefined) return answer.message;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error('no capture answer');
+}
+
+describe('selection overlay captures', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('answers a capture with the detail and a crop the shell accepts', async () => {
+    frame();
+    page();
+    const link = document.querySelector('a');
+    if (link === null) throw new Error('fixture');
+    link.insertAdjacentHTML('beforeend', '<script>window.bad = 1</script>');
+    sized(link, 900, 120);
+    const { sources, context } = paintable();
+    fromParent({ frisket: 1, type: 'hello' });
+    fromParent(CAPTURE);
+    const message = ProofFrameMessageSchema.parse(await captured());
+    if (message.type !== 'captured') throw new Error('not a capture answer');
+    expect(posted.every(({ origin }) => origin === STUDIO)).toBe(true);
+    expect(message).toMatchObject({ id: 'capture-1', cropFailure: null });
+    expect(message.element).toMatchObject({
+      text: 'Open an account',
+      textCut: false,
+      htmlCut: false,
+    });
+    expect(message.element?.html).toContain('data-src="src/sections/Hero.tsx:42:7"');
+    // Fitted into 768 px a side, keeping the shape, with a thumbnail of at most 120.
+    expect(message.crop).toMatchObject({ width: 768, height: 102 });
+    // The page painted a copy of the element, with its styles inline and without scripts.
+    const svg = decodeURIComponent(sources[0]?.split(',').slice(1).join(',') ?? '');
+    expect(svg).toContain('<foreignObject');
+    expect(svg).toContain('xmlns="http://www.w3.org/1999/xhtml"');
+    expect(svg).toContain('Open an account');
+    expect(svg).not.toContain('window.bad');
+    expect(svg).toContain('width: 900px');
+    expect(context.drawImage).toHaveBeenCalled();
+  });
+
+  it('cuts long detail and says so', async () => {
+    frame();
+    document.body.innerHTML = `<p data-src="src/A.tsx:1:1" title="${'t'.repeat(9_000)}">${'word '.repeat(600)}</p>`;
+    const paragraph = document.querySelector('p');
+    if (paragraph === null) throw new Error('fixture');
+    sized(paragraph, 40, 20);
+    paintable();
+    fromParent({ frisket: 1, type: 'hello' });
+    fromParent({ ...CAPTURE, stamp: 'src/A.tsx:1:1' });
+    const message = ProofFrameMessageSchema.parse(await captured());
+    expect(message).toMatchObject({ element: { textCut: true, htmlCut: true } });
+  });
+
+  it('says why there is no crop: no size, no canvas, a tainted canvas, or a PNG too large', async () => {
+    const reasons: (string | null)[] = [];
+    const cases = [
+      { size: 0 },
+      { size: 50, context: false },
+      {
+        size: 50,
+        toDataURL: () => {
+          throw new DOMException('insecure', 'SecurityError');
+        },
+      },
+      { size: 50, toDataURL: () => `${pngDataUrl(1, 1)}${'A'.repeat(700_000)}` },
+    ];
+    for (const { size, ...options } of cases) {
+      posted = [];
+      frame();
+      page();
+      const link = document.querySelector('a');
+      if (link === null) throw new Error('fixture');
+      sized(link, size, size);
+      paintable(options);
+      fromParent({ frisket: 1, type: 'hello' });
+      fromParent(CAPTURE);
+      const message = ProofFrameMessageSchema.parse(await captured());
+      reasons.push(
+        message.type === 'captured' && message.crop === null ? message.cropFailure : null,
+      );
+      uninstall();
+      uninstall = noop;
+      vi.restoreAllMocks();
+    }
+    expect(reasons).toEqual([
+      'The element has no size on this page.',
+      'This page cannot draw the crop.',
+      'This browser does not let the page read its own crop.',
+      'The crop is too large to send.',
+    ]);
+  });
+
+  it('answers a stamp it does not have with no element, and ignores other origins and bad ids', async () => {
+    frame();
+    page();
+    paintable();
+    fromParent(CAPTURE);
+    fromParent({ frisket: 1, type: 'hello' });
+    fromParent(CAPTURE, 'http://elsewhere.test');
+    fromParent({ ...CAPTURE, id: 'bad id' });
+    fromParent({ ...CAPTURE, id: 'missing', stamp: 'src/Missing.tsx:1:1' });
+    const message = ProofFrameMessageSchema.parse(await captured());
+    expect(message).toMatchObject({ id: 'missing', element: null, crop: null, cropFailure: null });
+    await flush();
+    expect(posted).toHaveLength(1);
+  });
+});

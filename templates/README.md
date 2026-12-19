@@ -63,3 +63,10 @@ only for a dev build of the studio), and the overlay talks only to a parent wind
 from one of them. Its messages follow `packages/contracts/src/proof-messages.ts`, and the desktop
 tests run it against that schema. How the studio trusts those messages: ARCHITECTURE.md, The
 workspace and its proofs, Selection.
+
+When a command about the selection is sent, the studio asks the overlay for a `capture`: the
+element's text, outer HTML and styles as they are now, and a crop the page paints itself (a copy of
+the element with its computed styles inline, drawn through an SVG image onto a canvas, at most 768
+pixels a side). The crop is close to the proof, not exact: pseudo-elements, images from another
+origin, CSS background images and web fonts are missing from it. ARCHITECTURE.md, Command field,
+says why and what the studio checks.
