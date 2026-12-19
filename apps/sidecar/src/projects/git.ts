@@ -1,4 +1,5 @@
-import { type ExecFileException, execFile } from 'node:child_process';
+import { type ExecFileException, execFile, spawn } from 'node:child_process';
+import { createWriteStream, type WriteStream } from 'node:fs';
 
 /** Runs `git init` in a new project folder. Injected so tests never need git installed. */
 export interface GitRunner {
@@ -135,7 +136,7 @@ export function createGitRunner(options: GitRunnerOptions = {}): GitRunner {
   };
 }
 
-/** The most output one git command may return, so a huge diff cannot exhaust memory. */
+/** The most output one buffered git command may return, so a huge diff cannot exhaust memory. */
 export const GIT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 export interface GitCommandOptions {
@@ -143,57 +144,162 @@ export interface GitCommandOptions {
   readonly input?: Buffer | string;
   /** Extra variables on top of the filtered environment (`GIT_INDEX_FILE`, an identity). */
   readonly env?: Readonly<Record<string, string>>;
+  /** Overrides the runner's timeout for a step known to take longer (hashing a whole folder). */
+  readonly timeoutMs?: number;
+  /** Exit codes that still count as success (`check-ignore` exits 1 when nothing is ignored). */
+  readonly allowExitCodes?: readonly number[];
 }
 
-/** Runs one git command in a folder and returns its stdout as bytes. */
-export type GitCommand = (
-  cwd: string,
+export interface GitToFileOptions {
+  /** Stop writing after this many bytes and report the output as truncated. */
+  readonly maxBytes: number;
+  /** `wx` refuses to open an existing path (or a link someone put there). */
+  readonly flags: 'w' | 'wx';
+  readonly env?: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number;
+}
+
+/** The git plumbing the proposals run: buffered commands, and commands streamed into a file. */
+export interface GitPlumbing {
+  run(cwd: string, args: readonly string[], options?: GitCommandOptions): Promise<Buffer>;
+  /** Stream stdout into `file`, bounded by `maxBytes`; never holds the whole output in memory. */
+  toFile(
+    cwd: string,
+    args: readonly string[],
+    file: string,
+    options: GitToFileOptions,
+  ): Promise<{ truncated: boolean }>;
+}
+
+const subcommandOf = (args: readonly string[]): string =>
+  args.find((arg) => !arg.startsWith('-')) ?? 'git';
+
+function failureOf(
   args: readonly string[],
-  options?: GitCommandOptions,
-) => Promise<Buffer>;
+  error: { code?: unknown; killed?: boolean | undefined; message: string },
+  timeout: number,
+): GitError {
+  if (error.code === 'ENOENT')
+    return new GitError('git-missing', 'git is not installed or not on PATH');
+  const subcommand = subcommandOf(args);
+  const failure =
+    error.killed === true
+      ? new GitError('git-failed', `git ${subcommand} did not finish in ${String(timeout)} ms`)
+      : new GitError('git-failed', `git ${subcommand} failed`);
+  Object.assign(failure, {
+    exitCode: error.code,
+    stderr: error.message,
+    timedOut: error.killed === true,
+  });
+  return failure;
+}
 
 /**
- * A git command runner for the proposal plumbing: no shell (`execFile` hands the program and its
+ * The git plumbing for proposals: no shell (`execFile` and `spawn` hand the program and its
  * arguments to the OS as they are), the same filtered environment as `init`, a timeout and a cap
  * on the output. Failures become a {@link GitError} whose message names the git subcommand only,
  * never a path.
  */
-export function createGitCommand(options: Omit<GitRunnerOptions, 'execFile'> = {}): GitCommand {
+export function createGitPlumbing(options: Omit<GitRunnerOptions, 'execFile'> = {}): GitPlumbing {
   const base = gitEnvironment(options.env ?? process.env);
-  const timeout = options.timeoutMs ?? GIT_TIMEOUT_MS;
-  return (cwd, args, commandOptions = {}) =>
-    new Promise((resolve, reject) => {
-      const child = execFile(
-        'git',
-        [...args],
-        {
+  const defaultTimeout = options.timeoutMs ?? GIT_TIMEOUT_MS;
+  return {
+    run: (cwd, args, commandOptions = {}) =>
+      new Promise((resolve, reject) => {
+        const timeout = commandOptions.timeoutMs ?? defaultTimeout;
+        const child = execFile(
+          'git',
+          [...args],
+          {
+            cwd,
+            env: { ...base, ...commandOptions.env },
+            timeout,
+            windowsHide: true,
+            shell: false,
+            encoding: 'buffer',
+            maxBuffer: GIT_MAX_OUTPUT_BYTES,
+          },
+          (error, stdout) => {
+            if (error === null) {
+              resolve(stdout);
+              return;
+            }
+            if (
+              typeof error.code === 'number' &&
+              error.killed !== true &&
+              (commandOptions.allowExitCodes ?? []).includes(error.code)
+            ) {
+              resolve(stdout);
+              return;
+            }
+            reject(failureOf(args, error, timeout));
+          },
+        );
+        // A command that exits before reading its input closes the pipe; that is not a failure.
+        child.stdin?.on('error', () => undefined);
+        child.stdin?.end(commandOptions.input);
+      }),
+
+    toFile: (cwd, args, file, fileOptions) =>
+      new Promise((resolve, reject) => {
+        const timeout = fileOptions.timeoutMs ?? defaultTimeout;
+        let output: WriteStream;
+        try {
+          output = createWriteStream(file, { flags: fileOptions.flags });
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+          return;
+        }
+        const child = spawn('git', [...args], {
           cwd,
-          env: { ...base, ...commandOptions.env },
-          timeout,
+          env: { ...base, ...fileOptions.env },
           windowsHide: true,
           shell: false,
-          encoding: 'buffer',
-          maxBuffer: GIT_MAX_OUTPUT_BYTES,
-        },
-        (error, stdout) => {
-          if (error === null) {
-            resolve(stdout);
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        let written = 0;
+        let truncated = false;
+        let killed = false;
+        let settled = false;
+        const finish = (error: Error | null): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          output.end(() => {
+            if (error === null) resolve({ truncated });
+            else reject(error);
+          });
+        };
+        const timer = setTimeout(() => {
+          killed = true;
+          child.kill();
+        }, timeout);
+        output.on('error', (error) => {
+          child.kill();
+          finish(error);
+        });
+        child.stdout.on('data', (chunk: Buffer) => {
+          if (truncated) return;
+          const room = fileOptions.maxBytes - written;
+          if (chunk.length > room) {
+            output.write(chunk.subarray(0, room));
+            written = fileOptions.maxBytes;
+            truncated = true;
+            child.kill();
             return;
           }
-          const subcommand = args.find((arg) => !arg.startsWith('-')) ?? 'git';
-          if (error.code === 'ENOENT') {
-            reject(new GitError('git-missing', 'git is not installed or not on PATH'));
-            return;
-          }
-          const failure = new GitError('git-failed', `git ${subcommand} failed`);
-          Object.assign(failure, { exitCode: error.code, stderr: error.message });
-          reject(failure);
-        },
-      );
-      if (commandOptions.input === undefined) {
-        child.stdin?.end();
-      } else {
-        child.stdin?.end(commandOptions.input);
-      }
-    });
+          written += chunk.length;
+          output.write(chunk);
+        });
+        child.on('error', (error: NodeJS.ErrnoException) => {
+          finish(failureOf(args, { code: error.code, message: error.message }, timeout));
+        });
+        child.on('close', (code) => {
+          if (truncated) finish(null);
+          else if (killed) finish(failureOf(args, { killed: true, message: 'timeout' }, timeout));
+          else if (code === 0) finish(null);
+          else finish(failureOf(args, { code, message: `exit ${String(code)}` }, timeout));
+        });
+      }),
+  };
 }
