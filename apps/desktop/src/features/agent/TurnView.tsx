@@ -3,10 +3,11 @@ import { ArrowUpRight, LoaderCircle, RotateCcw, Square, TriangleAlert, Unplug } 
 import type { PermissionDecision } from '@frisket/contracts';
 
 import { Button, StatusPill } from '../../components/index.ts';
-import type { Turn } from '../../lib/session-state.ts';
+import type { CommandRequest, Turn } from '../../lib/session-state.ts';
 import { failureText } from './announce.ts';
 import { ChangesPill } from './ChangesPill.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
+import { SelectionChip } from './SelectionChip.tsx';
 import { splitReply } from './next-prompts.ts';
 import { groupBlocks } from './steps.ts';
 import { StepsGroup } from './StepsGroup.tsx';
@@ -26,7 +27,8 @@ export interface TurnViewProps {
   readonly isOpen: (key: string) => boolean;
   readonly onToggle: (key: string) => void;
   readonly onSuggest: (prompt: string) => void;
-  readonly onRetry: (prompt: string) => void;
+  /** Sends the prompt again, with the selection it was about. */
+  readonly onRetry: (prompt: string, request: CommandRequest | null) => void;
   readonly retryDisabled: boolean;
   readonly permission: PermissionControls;
 }
@@ -71,7 +73,7 @@ function Ending({
               icon={<RotateCcw />}
               disabled={retryDisabled}
               onClick={() => {
-                onRetry(prompt);
+                onRetry(prompt, turn.request);
               }}
             >
               Try again
@@ -157,6 +159,7 @@ export function TurnView({
       {turn.prompt === null ? null : (
         <div className="ml-6 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5">
           <h3 className="sr-only">You</h3>
+          {turn.request === null ? null : <SelectionChip context={turn.request.selection} />}
           <p className="max-w-[72ch] whitespace-pre-wrap text-md text-ink">{turn.prompt}</p>
         </div>
       )}

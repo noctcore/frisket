@@ -1,4 +1,5 @@
 import {
+  type ProofCapturedMessage,
   PROOF_MESSAGE_MAX_SCALE,
   PROOF_MESSAGE_MIN_SCALE,
   PROOF_MESSAGE_VERSION,
@@ -7,7 +8,12 @@ import {
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { acceptProofMessage, HELLO, postToFrame } from './proof-message-gate.ts';
-import { type SelectionState, type SelectionStore, selectionStore } from './selection-store.ts';
+import {
+  type Selection,
+  type SelectionState,
+  type SelectionStore,
+  selectionStore,
+} from './selection-store.ts';
 
 /** What is selected and where each proof shows it. */
 export function useSelection(store: SelectionStore = selectionStore): SelectionState {
@@ -34,6 +40,21 @@ export interface ProofSelection {
   /** A frame's paint scale changed; its overlay draws the hover outline to match. */
   readonly frameScaled: (device: string, scale: number) => void;
 }
+
+/** How long a proof has to answer a capture before the request goes without it. */
+export const CAPTURE_TIMEOUT_MS = 4_000;
+
+/** Why a command goes without what a capture would have given, in the words the chip shows. */
+export const CAPTURE_NOTES = {
+  closed: 'The preview was closed, so no crop was taken.',
+  hidden: 'No shown proof had the element, so no crop was taken.',
+  timeout: 'The proof did not answer in time, so no crop was taken.',
+} as const;
+
+/** What a capture found: the proof's answer, or why there is none. */
+export type CaptureOutcome =
+  | { readonly kind: 'captured'; readonly message: ProofCapturedMessage }
+  | { readonly kind: 'none'; readonly note: string };
 
 /** What the proofs canvas needs from the selection. */
 export interface CanvasSelection extends ProofSelection {
@@ -70,19 +91,33 @@ export function useProofSelection(
   projectId: string,
   shown: readonly string[] | null,
   store: SelectionStore = selectionStore,
-): ProofSelection {
+): ProofSelection & {
+  /**
+   * Asks the proof that shows the selection for its detail and crop. Resolves with the answer,
+   * or with why there is none (the preview is closed, no proof shows it, no answer in time);
+   * never rejects.
+   */
+  readonly capture: (selection: Selection) => Promise<CaptureOutcome>;
+} {
   const frames = useRef(new Map<string, HTMLIFrameElement>());
   const refs = useRef(new Map<string, (frame: HTMLIFrameElement | null) => void>());
   const scales = useRef(new Map<string, number>());
+  /** Captures waiting for their answer, by id; each takes only an answer from its own proof. */
+  const captures = useRef(
+    new Map<string, (device: string, message: ProofCapturedMessage) => void>(),
+  );
+  const captureCount = useRef(0);
 
   useEffect(() => {
     if (src === null) return undefined;
+    const waiting = captures.current;
     const onMessage = (event: MessageEvent) => {
       const accepted = acceptProofMessage(event, src, frames.current);
       if (accepted === null) return;
       const { device, message } = accepted;
       if (message.type === 'select') store.select(device, message);
       else if (message.type === 'rect') store.reportRect(device, message);
+      else if (message.type === 'captured') waiting.get(message.id)?.(device, message);
       else store.clear();
     };
     window.addEventListener('message', onMessage);
@@ -172,5 +207,44 @@ export function useProofSelection(
     [src],
   );
 
-  return { frameRef, frameLoaded, frameScaled };
+  const capture = useCallback(
+    (selection: Selection): Promise<CaptureOutcome> => {
+      const none = (note: string) => Promise.resolve<CaptureOutcome>({ kind: 'none', note });
+      if (src === null || frames.current.size === 0) return none(CAPTURE_NOTES.closed);
+      // The proof that was clicked, else any proof that shows the element now.
+      const { rects } = store.getSnapshot();
+      const device = [selection.device, ...frames.current.keys()].find(
+        (id) => frames.current.has(id) && rects.get(id) != null,
+      );
+      const frame = device === undefined ? undefined : frames.current.get(device);
+      if (device === undefined || frame === undefined) return none(CAPTURE_NOTES.hidden);
+      captureCount.current += 1;
+      const id = `capture-${String(captureCount.current)}`;
+      const waiting = captures.current;
+      return new Promise((resolve) => {
+        const timer = window.setTimeout(() => {
+          waiting.delete(id);
+          resolve({ kind: 'none', note: CAPTURE_NOTES.timeout });
+        }, CAPTURE_TIMEOUT_MS);
+        waiting.set(id, (from, message) => {
+          // Only the asked proof's answer about the asked element counts.
+          if (from !== device || message.stamp !== selection.stamp) return;
+          if (message.index !== selection.index) return;
+          window.clearTimeout(timer);
+          waiting.delete(id);
+          resolve({ kind: 'captured', message });
+        });
+        postToFrame(frame, src, {
+          frisket: PROOF_MESSAGE_VERSION,
+          type: 'capture',
+          id,
+          stamp: selection.stamp,
+          index: selection.index,
+        });
+      });
+    },
+    [src, store],
+  );
+
+  return { frameRef, frameLoaded, frameScaled, capture };
 }

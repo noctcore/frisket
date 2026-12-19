@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   canResume,
+  type CommandRequest,
   type PermissionBlock,
   type SessionView,
   type Turn,
@@ -57,17 +58,21 @@ export interface AgentChat {
   readonly allowSession: boolean;
   /** Answer a permission request of the current session; rejects when the sidecar refused. */
   replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>;
-  /** Resolves false when the prompt was refused and belongs back in the composer. */
-  send: (text: string) => Promise<boolean>;
+  /**
+   * Resolves false when the prompt was refused and belongs back where it was typed. A command
+   * about a selected element carries its request; it is never handed to the agent composer.
+   */
+  send: (text: string, request?: CommandRequest) => Promise<boolean>;
   interrupt: () => void;
   resume: () => void;
   newChat: () => void;
 }
 
-/** The provider's models, asked once per panel. */
-function useModels(client: SidecarClient): readonly ModelDescriptor[] {
+/** The provider's models, asked once per panel (never when `enabled` is false). */
+function useModels(client: SidecarClient, enabled: boolean): readonly ModelDescriptor[] {
   const [models, setModels] = useState<readonly ModelDescriptor[]>([]);
   useEffect(() => {
+    if (!enabled) return undefined;
     let live = true;
     client
       .request('providers.models', { providerId: AGENT_PROVIDER })
@@ -80,7 +85,7 @@ function useModels(client: SidecarClient): readonly ModelDescriptor[] {
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, enabled]);
   return models;
 }
 
@@ -147,16 +152,28 @@ export function useAgentChat(
   client: SidecarClient,
   cwd: string | null,
   projectId: string | null = null,
+  /**
+   * False for a part of the screen that only sends (the inspector's command field): it reads no
+   * stored history and no model list, and shares the conversation the agent panel shows.
+   */
+  full = true,
 ): AgentChat {
   const { state, store } = useSessions(client);
   const { state: settings } = useSettings(client);
-  const models = useModels(client);
+  const models = useModels(client, full);
   const sessionId = cwd === null ? null : (state.conversations[cwd] ?? null);
   const starting = cwd !== null && state.pendingStarts[cwd] === true;
   const startFailure = cwd === null ? undefined : state.startFailures[cwd];
   const [startError, setStartError] = useState<string | null>(null);
-  const [chosenModel, setChosenModel] = useState<string | null>(null);
-  const storedHistory = useStoredHistory(client, projectId, state.sessions);
+  // Kept in the store per folder, so the inspector's first command starts with the same model.
+  const chosenModel = cwd === null ? null : (state.modelChoices[cwd] ?? null);
+  const setChosenModel = useCallback(
+    (chosen: string) => {
+      if (cwd !== null) store.chooseModel(cwd, chosen);
+    },
+    [cwd, store],
+  );
+  const storedHistory = useStoredHistory(client, full ? projectId : null, state.sessions);
   // After New chat the stored conversation is hidden and the next session starts a new one. The
   // store keeps that per folder, so leaving before the first prompt does not undo it.
   const startedOver = cwd !== null && state.startedOver[cwd] === true;
@@ -189,7 +206,7 @@ export function useAgentChat(
   const model = current?.startParams.model ?? chosenModel ?? defaultModel;
 
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, request?: CommandRequest): Promise<boolean> => {
       if (cwd === null) return false;
       setStartError(null);
       let id = current !== null && current.status !== 'closed' ? current.sessionId : null;
@@ -211,16 +228,17 @@ export function useAgentChat(
                     ...(projectId !== null && startedOver ? { fresh: true } : {}),
                     ...(model === null ? {} : { model }),
                   }),
-            text,
+            // A command keeps its own draft; only the composer's prompt is handed back.
+            request === undefined ? text : undefined,
           );
         } catch {
           // The store keeps the reason and the prompt for this folder and hands them to the panel
           // showing it (useReturnedStartPrompt), so the caller has nothing to give back.
-          return true;
+          return request === undefined;
         }
       }
       try {
-        await store.send(id, text);
+        await store.send(id, text, request);
         return true;
       } catch {
         // The store keeps the reason on the session as sendError.

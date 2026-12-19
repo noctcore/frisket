@@ -29,7 +29,8 @@ export interface ModelChoice {
   readonly onChange: (model: string) => void;
 }
 
-const SEND_BUTTON =
+/** The ink send button, shared with the inspector's command field. */
+export const SEND_BUTTON =
   'size-8 rounded-ctl border-transparent bg-ink text-surface hover:bg-ink-2 hover:text-surface disabled:not-aria-busy:bg-surface-3 disabled:not-aria-busy:text-ink-3 disabled:not-aria-busy:opacity-100';
 
 const HINT_ID = 'agent-composer-hint';

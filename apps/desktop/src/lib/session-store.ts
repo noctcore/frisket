@@ -4,6 +4,7 @@ import { nowMs } from './clock.ts';
 import { SessionClient, type SessionStartParams } from './session-client.ts';
 import {
   canResume,
+  type CommandRequest,
   INITIAL_SESSIONS_STATE,
   type SessionAction,
   sessionsReducer,
@@ -62,11 +63,11 @@ export class SessionStore {
    * Send a prompt; resolves with the turn id. A refused prompt shows on the session as
    * `sendError` and also rejects, so the caller can keep the draft.
    */
-  async send(sessionId: string, text: string): Promise<number> {
+  async send(sessionId: string, text: string, request?: CommandRequest | null): Promise<number> {
     this.dispatch({ type: 'send-requested', sessionId });
     try {
-      const turnId = await this.client.send(sessionId, text);
-      this.dispatch({ type: 'send-accepted', sessionId, turnId, text });
+      const turnId = await this.client.send(sessionId, text, request);
+      this.dispatch({ type: 'send-accepted', sessionId, turnId, text, request: request ?? null });
       return turnId;
     } catch (error) {
       this.dispatch({ type: 'send-failed', sessionId, message: messageOf(error) });
@@ -100,6 +101,11 @@ export class SessionStore {
   /** Remember `sessionId` as the newest session of the conversation at `key`; null forgets it. */
   setConversation(key: string, sessionId: string | null): void {
     this.dispatch({ type: 'conversation-set', key, sessionId });
+  }
+
+  /** Choose the model the next conversation at `key` starts with. */
+  chooseModel(key: string, model: string): void {
+    this.dispatch({ type: 'model-chosen', key, model });
   }
 
   /** New chat for the conversation at `key`: hide what was stored and start a new one next. */

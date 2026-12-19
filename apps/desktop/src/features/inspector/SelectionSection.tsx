@@ -14,7 +14,10 @@ export interface SelectionSectionProps {
   /** Opens the Code view on the selection's file and line. */
   readonly onShowCode: () => void;
   readonly onClear: () => void;
-  /** Later parts of the section about the selection, such as the command field and live checks. */
+  /**
+   * Later parts of the section about the selection, such as the command field and live checks.
+   * They show with and without a selection, so the command field can say how to pick one.
+   */
   readonly children?: ReactNode;
 }
 
@@ -67,6 +70,7 @@ export function SelectionSection({
             clears it.
           </p>
         </div>
+        {children}
       </SelectionPanel>
     );
   }

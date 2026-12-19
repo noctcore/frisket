@@ -42,6 +42,7 @@ export function ProjectStageScreen({ projectId, stage, panel }: ProjectStageScre
           <Workspace
             client={client}
             projectId={projectId}
+            cwd={folder.status === 'open' ? folder.rootPath : null}
             devices={
               folder.status === 'open'
                 ? folder.devices

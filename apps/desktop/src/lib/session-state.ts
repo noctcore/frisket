@@ -6,7 +6,9 @@ import type {
   ProviderErrorCode,
   SessionEvent,
   SessionEventOf,
+  TurnImage,
 } from '@frisket/contracts';
+import type { SelectionContext } from '@frisket/core';
 
 import type { SessionStartParams } from './session-client.ts';
 import type { SidecarStatus } from './sidecar-status.ts';
@@ -77,10 +79,19 @@ export type TurnUsage = Omit<SessionEventOf<'usage'>, 'type' | 'sessionId' | 'tu
 export type TurnStatus =
   'running' | 'completed' | 'interrupted' | 'max-turns' | 'failed' | 'cut-off';
 
+/** A command about a selected element: its context, and the images sent with it. */
+export interface CommandRequest {
+  readonly selection: SelectionContext;
+  /** Kept in memory only, so Try again can send the crop again; a stored turn has none. */
+  readonly images: readonly TurnImage[];
+}
+
 export interface Turn {
   readonly turnId: number;
   /** What the user sent, when this store sent it. */
   readonly prompt: string | null;
+  /** The selected element a command from the inspector was about, shown as a chip. */
+  readonly request: CommandRequest | null;
   readonly model: string | null;
   readonly status: TurnStatus;
   /** Text and tool calls in the order they happened. */
@@ -147,6 +158,11 @@ export interface SessionsState {
    * next session there starts a new conversation instead of continuing the saved one.
    */
   readonly startedOver: Readonly<Record<string, true>>;
+  /**
+   * The model chosen for each place's next conversation, so the agent panel and the inspector's
+   * command field start it the same way.
+   */
+  readonly modelChoices: Readonly<Record<string, string>>;
 }
 
 export interface StartFailure {
@@ -168,6 +184,7 @@ export type SessionAction =
       readonly sessionId: string;
       readonly turnId: number;
       readonly text: string;
+      readonly request?: CommandRequest | null;
     }
   | { readonly type: 'send-failed'; readonly sessionId: string; readonly message: string }
   | {
@@ -196,7 +213,9 @@ export type SessionAction =
   /** Forget a place's failed start. */
   | { readonly type: 'start-failure-cleared'; readonly key: string }
   /** New chat was pressed for a place. */
-  | { readonly type: 'started-over'; readonly key: string };
+  | { readonly type: 'started-over'; readonly key: string }
+  /** The model chosen for a place's next conversation. */
+  | { readonly type: 'model-chosen'; readonly key: string; readonly model: string };
 
 export const INITIAL_SESSIONS_STATE: SessionsState = {
   sidecar: null,
@@ -206,6 +225,7 @@ export const INITIAL_SESSIONS_STATE: SessionsState = {
   pendingStarts: {},
   startFailures: {},
   startedOver: {},
+  modelChoices: {},
 };
 
 /** True when a closed session can be started again with the same settings. */
@@ -221,6 +241,7 @@ function newTurn(turnId: number): Turn {
   return {
     turnId,
     prompt: null,
+    request: null,
     model: null,
     status: 'running',
     blocks: [],
@@ -462,7 +483,11 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       return updateSession(state, action.sessionId, (session) =>
         withTurns(
           session,
-          updateTurn(session.turns, action.turnId, (turn) => ({ ...turn, prompt: action.text })),
+          updateTurn(session.turns, action.turnId, (turn) => ({
+            ...turn,
+            prompt: action.text,
+            request: action.request ?? null,
+          })),
           true,
         ),
       );
@@ -514,6 +539,10 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       return state.startedOver[action.key] === true
         ? state
         : { ...state, startedOver: { ...state.startedOver, [action.key]: true } };
+    case 'model-chosen':
+      return state.modelChoices[action.key] === action.model
+        ? state
+        : { ...state, modelChoices: { ...state.modelChoices, [action.key]: action.model } };
   }
 }
 
