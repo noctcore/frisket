@@ -161,6 +161,9 @@ async function checkDevStamps(appRoot: string): Promise<void> {
     logLevel: 'error',
     appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false },
+    // No dependency pre-bundling: it writes into node_modules/.vite in the background and can
+    // still be writing when the temp folder is removed.
+    optimizeDeps: { noDiscovery: true, include: [] },
   });
   try {
     const { App } = await server.ssrLoadModule('/src/App.tsx');
@@ -228,5 +231,5 @@ try {
   for (const template of TEMPLATES) await smoke(template, root);
 } finally {
   if (keep) console.log(`kept ${root}`);
-  else await rm(root, { recursive: true, force: true });
+  else await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
