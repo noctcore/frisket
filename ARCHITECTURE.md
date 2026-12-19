@@ -241,10 +241,42 @@ interleave index writes.
   watches the options handed to `child_process.execFile` and fails if `shell` is not off. A
   missing git is `git-missing`; create fails rather than leaving a project without history.
 - **Remove forgets.** It drops the project from the recent list and records its id as forgotten so
-  a scan does not bring it back; the folder is never touched. Moving a folder to the trash is a
+  a scan does not bring it back, and deletes the project's stored transcripts
+  (`.frisket/transcripts/`, see below), so removing a project leaves no conversation behind. The
+  rest of the folder is never touched. A transcript that cannot be deleted is logged and does not
+  keep the project listed. Moving a folder to the trash is a
   destructive act the person can do in their file manager, and forgetting is safe to undo by
   opening the folder again later.
 - **Rename** changes the manifest's name and the index, never the folder.
+
+**Transcripts and resume.** A project reopens with its conversation. A `session.start` that names
+a `projectId` is a project session; its `cwd` must be that project's folder (compared by folder
+identity), or the call fails with `invalid-input`. The sidecar then:
+
+- appends every session event of the session, and every prompt the person sent (events carry only
+  the agent's side), as one JSON line each to `.frisket/transcripts/<provider session id>.ndjson`
+  (`apps/sidecar/src/transcripts/`). Lines wait in memory until the provider reports its session
+  id, which names the file; a turn that ends before that is written under Frisket's own session id.
+  Nothing is uploaded: the files never leave the project folder, and removing the project deletes
+  them.
+- keeps the file bounded: at 2 MiB the file rotates to `<id>.1.ndjson`, `.2` and `.3` (older ones
+  shift up and the oldest is deleted), so one session keeps at most about 8 MiB. A read loads the
+  newest files first up to 8 MiB in all. A line that is not valid JSON or does not match
+  `TranscriptLineSchema` is skipped and counted (`skippedLines`), never fatal. A link in place of
+  `.frisket` or `transcripts` is refused, so writes and the delete on removal cannot leave the
+  project. A failed write is logged and dropped: a lost line never stops the conversation.
+- saves the provider's own session id in the manifest's `sessionId` as soon as the provider
+  reports it. The next project session passes it to the provider as `resumeSessionId` (unless the
+  manifest names another provider, or `fresh` was set by the New chat button, which also writes a
+  "new chat" line into the transcript). Resume is `resumed: true` in the start result. When the
+  provider cannot find the saved conversation (the Claude CLI no longer has it), the first turn
+  starts a new one and says so in the chat with a text event ("The earlier conversation could not
+  be continued, so this is a new one."), which is stored like any other.
+- serves the stored conversation through `transcripts.read` (`{ projectId }` to `{ lines,
+skippedLines }`, oldest first). The chat panel reads it once when a project opens and folds the
+  lines with the same reducer as live events, so stored turns look like live ones; sessions the
+  UI already holds live are left out, so coming back to a running chat never doubles it. New chat
+  hides the stored turns and the next session starts a new conversation.
 
 **The recents index** is `projects.json` in the app config dir: the known projects (id, root path,
 last name seen, last opened time) and the forgotten ids. It is a cache, not the source of truth.
