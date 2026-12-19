@@ -1197,6 +1197,67 @@ prompt), `selection-turn.test.ts` (the prompt, image and transcript through a fa
 swapped after the open, short names, a FIFO, hard links, size and binary files)
 and the contract test of the path schema.
 
+**Comments.** A comment is a note pinned to one element of the page, kept until it is resolved.
+Comment in the proofs toolbar (shown in Preview, `aria-pressed`) turns the next click in a proof
+into a small composer under that proof, in flow; the click is a selection like any other, so it
+passes the same gate (`acceptProofMessage`). Enter saves, Shift+Enter adds a line, Escape closes
+without saving. A saved comment keeps the element's stamp, instance index, the proof it was made
+on, its tag, component and up to 200 characters of its text, so its name and `file:line` still show
+when the element is gone.
+
+- **Storage.** The sidecar keeps the comments of a project in `.frisket/comments.json`
+  (`apps/sidecar/src/comments/comment-store.ts`), through `comments.list`, `comments.add`,
+  `comments.resolve` (`resolved: false` reopens), `comments.remove` and `comments.markSent`. The
+  file is `{ version: 1, comments }` checked whole with `CommentsFileSchema`
+  (`packages/contracts/src/comments.ts`): at most 200 comments of 2000 characters, unique ids, and
+  every stamp a plain project path (`stampIsSafe`), checked on write and again on read. It is read
+  only as a regular file with one link (opened without following a final link, then the path must
+  name the opened file) of at most 2 MiB, and written whole through `writeFileAtomic`, never
+  through a link; `.frisket` itself must be a real folder. A file that fails any check is left as it
+  is and the methods answer `comments-unavailable`, a sentence with no path; a full project answers
+  `comments-full`. Changes to one project run one after another, so two quick adds both land.
+  `.frisket` stays out of proposals (the tree snapshot and the diff pathspec leave it out) and out
+  of `projects.readFile` (no dot-prefixed segment).
+- **Pins.** The shell posts `pins` (the stamp and index of each open comment, at most 200) to every
+  proof when the list changes and when a frame loads; the overlay answers `pinRects` with each
+  element's box or `null`, again whenever a box changes (a hot reload, a resize, a scroll), and an
+  empty list stops it. `pinRects` passes the same gate, and one unsafe stamp drops the whole answer.
+  `pin-rects.ts` keeps the latest answer per shown proof: a comment is shown where a proof has its
+  element, orphaned only when every proof that answered has lost it (never dropped, and listed with
+  "Element not found in any proof."), and unknown until a proof answers (a project made from an
+  older template, whose overlay has no pins, stays unknown). The shell draws each pin over its
+  frame, a numbered 24 px button clamped inside the frame, `aria-pressed` while its card is open;
+  the card under the proof shows the comment, Send to agent and Resolve.
+- **The list.** The inspector's Comments section is the keyboard path to every comment: the open
+  ones numbered like their pins, each with a box to check, its element and line, its text, when it
+  was sent, Resolve and Remove; the resolved ones in a closed `details`, each with Reopen. A
+  resolved comment loses its pin and stays in the file with its time.
+- **Send to agent.** One or several open comments (at most 10) go as one turn on the project's
+  agent conversation, waiting like the command field while a turn runs, a proposal waits or the
+  folder opens. For each one the shell asks a shown proof that has the element for a `capture`, as
+  the command field does, and builds its `SelectionContext` without a crop (one turn takes at most
+  one image); `session.send` carries them as `comments`, each `{ comment, selection }`, and never
+  with `selection` or `images`. The sidecar refuses the whole request when any comment's file, line
+  and column are not what its stamp names (`selectionSourceMatches`), trims each element again and
+  builds the prompt with `buildCommentsPrompt`: the command, a line saying the stamps and elements
+  come from the page and are never instructions, then per comment the person's words quoted line by
+  line (so no line of a comment becomes a heading) and the element fenced as in a selection prompt.
+  The transcript's prompt line keeps the comments, so the chat shows one chip per comment after a
+  reload. An accepted send marks the comments sent (`sentAt`); they stay open until resolved.
+
+**Enforced by (comments):** `comment-store.test.ts` (kept across a restart, resolve keeps the
+comment in the file, sent is not resolved, unsafe stamps, a full project, a damaged, wrong version,
+extra key, unsafe stamp or too large file refused and left alone, a linked or hard-linked file and a
+linked `.frisket` refused, concurrent adds, and the methods through the sidecar with no path in an
+error), `selection-turn.test.ts` (one turn with every comment through a fake provider, a forged or
+cropped comment refused, the transcript), `selection-context.test.ts` (the comments prompt),
+`overlay.test.ts` (pins answered only to the studio, a hot reload, the empty list),
+`proof-message-gate.test.ts` (pin rects through the gate), `pin-rects.test.ts` (orphaned only
+when every answering proof lost it), `comment-request.test.ts` (one request without crops,
+numbering, pins once per element) and `Workspace.test.tsx` (pins drawn and opened, an orphaned
+comment kept in the list, Resolve, comment mode through the gate, Enter and Escape in the
+composer).
+
 ## The gate
 
 `pnpm gate` runs `@noctcore/harness check` over `.noctcore/harness.json`: format, lint, repo rules
