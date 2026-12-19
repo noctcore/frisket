@@ -22,6 +22,7 @@ import { createTranscriptStore, type TranscriptStore } from './transcripts/trans
 import { createProposalStore } from './proposals/proposal-store.ts';
 import { createTurnProposals } from './proposals/turn-proposals.ts';
 import { SettingsFileBlockedError } from './settings/settings-store.ts';
+import { InvalidParamsError } from './selection-turn.ts';
 import { SIDECAR_VERSION } from './version.ts';
 
 export interface SidecarIo {
@@ -46,6 +47,9 @@ function wireErrorOf(error: unknown): WireError {
       code: 'invalid-params',
       message: error.issues.map((issue) => issue.message).join('; '),
     };
+  }
+  if (error instanceof InvalidParamsError) {
+    return { code: 'invalid-params', message: error.message };
   }
   if (isProviderError(error)) {
     return { code: 'provider-error', message: error.message, providerCode: error.code };
