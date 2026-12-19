@@ -134,3 +134,66 @@ export function createGitRunner(options: GitRunnerOptions = {}): GitRunner {
     },
   };
 }
+
+/** The most output one git command may return, so a huge diff cannot exhaust memory. */
+export const GIT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+export interface GitCommandOptions {
+  /** Written to the command's stdin, then stdin is closed. */
+  readonly input?: Buffer | string;
+  /** Extra variables on top of the filtered environment (`GIT_INDEX_FILE`, an identity). */
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+/** Runs one git command in a folder and returns its stdout as bytes. */
+export type GitCommand = (
+  cwd: string,
+  args: readonly string[],
+  options?: GitCommandOptions,
+) => Promise<Buffer>;
+
+/**
+ * A git command runner for the proposal plumbing: no shell (`execFile` hands the program and its
+ * arguments to the OS as they are), the same filtered environment as `init`, a timeout and a cap
+ * on the output. Failures become a {@link GitError} whose message names the git subcommand only,
+ * never a path.
+ */
+export function createGitCommand(options: Omit<GitRunnerOptions, 'execFile'> = {}): GitCommand {
+  const base = gitEnvironment(options.env ?? process.env);
+  const timeout = options.timeoutMs ?? GIT_TIMEOUT_MS;
+  return (cwd, args, commandOptions = {}) =>
+    new Promise((resolve, reject) => {
+      const child = execFile(
+        'git',
+        [...args],
+        {
+          cwd,
+          env: { ...base, ...commandOptions.env },
+          timeout,
+          windowsHide: true,
+          shell: false,
+          encoding: 'buffer',
+          maxBuffer: GIT_MAX_OUTPUT_BYTES,
+        },
+        (error, stdout) => {
+          if (error === null) {
+            resolve(stdout);
+            return;
+          }
+          const subcommand = args.find((arg) => !arg.startsWith('-')) ?? 'git';
+          if (error.code === 'ENOENT') {
+            reject(new GitError('git-missing', 'git is not installed or not on PATH'));
+            return;
+          }
+          const failure = new GitError('git-failed', `git ${subcommand} failed`);
+          Object.assign(failure, { exitCode: error.code, stderr: error.message });
+          reject(failure);
+        },
+      );
+      if (commandOptions.input === undefined) {
+        child.stdin?.end();
+      } else {
+        child.stdin?.end(commandOptions.input);
+      }
+    });
+}
