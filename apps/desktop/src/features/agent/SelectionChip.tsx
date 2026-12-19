@@ -61,7 +61,7 @@ export function SelectionChip({ context }: { readonly context: SelectionContext 
         />
       )}
       <div className="min-w-0 flex-1 leading-snug">
-        <p className="truncate text-sm text-ink">
+        <p className="truncate text-sm text-ink" title={`${contextName(context)} <${context.tag}>`}>
           <span className="sr-only">About </span>
           <span className="font-medium">{contextName(context)}</span>
           <span className="mono ml-1.5 text-ink-3">{`<${context.tag}>`}</span>
