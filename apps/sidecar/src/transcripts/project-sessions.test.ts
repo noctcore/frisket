@@ -123,6 +123,11 @@ describe('project sessions', () => {
       projectId: 'p1',
     });
     expect(again.resumed).toBe(true);
+    // The provider got the saved id, so its conversation (and the saved id) stay the same.
+    const savedBefore = saved;
+    await second.request('session.send', { sessionId: again.sessionId, text: 'and again' });
+    await second.turnEnded();
+    expect(saved).toBe(savedBefore);
     await second.sidecar.shutdown();
   });
 
