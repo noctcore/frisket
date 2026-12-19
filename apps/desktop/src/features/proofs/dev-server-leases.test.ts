@@ -79,4 +79,23 @@ describe('DevServerLeases', () => {
     status({ state: 'ready', protocolVersion: 1, sidecarVersion: '0.0.0' });
     expect(calls).toEqual(['devserver.start', 'devserver.start']);
   });
+
+  it('does not start again after a restart when the lease is given back during the stop', async () => {
+    const { client, calls } = fakeClient();
+    const leases = new DevServerLeases(client);
+    const release = leases.acquire('ledgerly', () => undefined);
+    const restarting = leases.restart('ledgerly');
+    release();
+    await restarting;
+    vi.runAllTimers();
+    expect(calls).toEqual(['devserver.start', 'devserver.stop', 'devserver.stop']);
+  });
+
+  it('starts again after a restart while the lease is held', async () => {
+    const { client, calls } = fakeClient();
+    const leases = new DevServerLeases(client);
+    leases.acquire('ledgerly', () => undefined);
+    await leases.restart('ledgerly');
+    expect(calls).toEqual(['devserver.start', 'devserver.stop', 'devserver.start']);
+  });
 });

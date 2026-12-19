@@ -40,11 +40,18 @@ export class DevServerLeases {
     };
   }
 
-  /** Start the server again (after a failure), keeping the lease. */
+  /**
+   * Start the server again (after a failure), keeping the lease. The start is skipped when every
+   * lease was given back while the stop ran, so a server nobody holds is never left running.
+   */
   restart(projectId: string): Promise<unknown> {
     return this.client
       .request('devserver.stop', { projectId })
-      .then(() => this.client.request('devserver.start', { projectId }));
+      .then(() =>
+        this.counts.has(projectId)
+          ? this.client.request('devserver.start', { projectId })
+          : undefined,
+      );
   }
 
   private release(projectId: string): void {
