@@ -141,7 +141,7 @@ const capturesTo = (target: { postMessage: ReturnType<typeof vi.fn> }) =>
     ([message]) => (message as { type?: string }).type === 'capture',
   ) as [{ id: string; stamp: string; index: number }, string][];
 
-const field = () => screen.getByRole('textbox', { name: 'Change this element' });
+const field = () => screen.getByRole('textbox', { name: /^Change / });
 const sendButton = () => screen.getByRole('button', { name: 'Send to the agent' });
 
 /** Runs the dev server, gives the frames windows and selects the link in the mobile proof. */
@@ -185,6 +185,8 @@ describe('the inspector command field', () => {
     const { emit, sent, user } = mount();
     const windows = await selected(emit);
     expect((field() as HTMLTextAreaElement).disabled).toBe(false);
+    // The label names the element the command is about.
+    expect(screen.getByRole('textbox', { name: 'Change this link' })).toBe(field());
 
     await user.type(field(), 'Make this bolder{Enter}');
     const mobile = windows[2];

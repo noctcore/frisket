@@ -4,6 +4,7 @@ import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import { useAgentChat } from '../agent/AgentPanel.hooks.ts';
 import type { CaptureOutcome } from '../selection/selection.hooks.ts';
 import type { Selection } from '../selection/selection-store.ts';
+import { elementKind } from '../selection/selection-text.ts';
 import { commandRequest } from './command-request.ts';
 import { useProposalWaiting } from './ProposalWaiting.hooks.ts';
 
@@ -21,6 +22,8 @@ export type CommandPhase = 'idle' | 'capturing' | 'sending';
 export interface SelectionCommand {
   /** An element is selected; without one the field is disabled. */
   readonly selected: boolean;
+  /** What the field calls the selected element ("this link", "HeroCta"), or null. */
+  readonly target: string | null;
   readonly draft: string;
   setDraft: (text: string) => void;
   readonly phase: CommandPhase;
@@ -91,6 +94,7 @@ export function useSelectionCommand(
 
   return {
     selected: selection !== null,
+    target: selection === null ? null : targetName(selection),
     draft,
     setDraft,
     phase: phase === 'idle' && chat.sending ? 'sending' : phase,
@@ -98,4 +102,9 @@ export function useSelectionCommand(
     error: failed ? (chat.error ?? 'The request was not sent.') : null,
     submit,
   };
+}
+
+/** The selected element in the field's label: its component, or "this" and its kind. */
+function targetName(selection: Selection): string {
+  return selection.component ?? `this ${elementKind(selection.tag).toLowerCase()}`;
 }
