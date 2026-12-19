@@ -1011,9 +1011,28 @@ stamped element under the pointer (at 1.5 screen pixels whatever the frame's sca
 sends as `view`), turns a click into a selection instead of following the page's link or button,
 and sends Escape on. The messages are the contract in `packages/contracts/src/proof-messages.ts`:
 a version tag, a type and bounded sizes (stamp 512, text 200 characters, at most 24 computed
-styles of 200 characters, finite rects); oversize is refused, never cut. The overlay answers only
-after the shell said `hello` from its parent window, and only to that origin. The shell always
-posts with the proof origin as the target origin, never `*`.
+styles of 200 characters, finite rects); oversize is refused, never cut. The shell always posts
+with the proof origin as the target origin, never `*`.
+
+The dev server is a loopback page any site in the person's browser could try to frame, so the
+overlay talks only to the studio. `selectionOverlay` builds the studio origins once: the desktop
+app's own (`tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`) plus each
+exact http(s) origin in `FRISKET_STUDIO_ORIGIN` (anything that is not an exact origin, such as a
+wildcard or a path, is dropped; with no value there is none). The browser dev shell names its own
+origins when it starts the sidecar (`vite-plugins/sidecar-bridge.ts`), `pnpm tauri dev` names the
+dev URL's origin (`src-tauri/src/sidecar/launcher.rs`, debug launcher only), the sidecar passes
+the value on to each dev server (`devServerEnv`), and a packaged app sets none. With that list:
+
+- every dev server response carries `Content-Security-Policy: frame-ancestors <studio origins>`,
+  so a browser refuses to show the app inside any other site;
+- the list is inlined into the page's call to `installOverlay`, and the overlay pins the first
+  `hello` that comes from its parent window with one of those origins. Before that it posts
+  nothing and leaves clicks alone, and a hello from any other origin is ignored. After it, it
+  answers only to the pinned origin and takes `show` and `view` only from it. So a page that is
+  not the studio gets no answer at all: a stamp that exists and one that does not look the same.
+
+`selection-overlay-build.test.ts` checks the header, the inlined list and the origin parsing;
+`overlay.test.ts` checks that a hello from another origin gets no reply.
 
 The shell's listener (`features/selection/proof-message-gate.ts`) is a trust boundary: a message
 counts only when its `event.origin` is the current proof origin, its `event.source` is one of the
@@ -1027,11 +1046,13 @@ the same window, so the content is a claim. The file a stamp names reaches the d
 stamp, its file and line, the project path, the element's tag, component, text and styles, and
 where each proof shows it. A click in one proof shows the same stamp and instance in the others;
 after a hot reload each overlay looks the stamp up again and reports its new box and text, or none.
-The selection survives while any proof that answered still has the stamp and clears when none
-does; a stamp is a source position, so an edit that moves another element onto that line and
+The selection survives while any shown proof that answered still has the stamp and clears when
+none does (a hidden proof's last answer is dropped; an answer that changes nothing does not
+re-render); a stamp is a source position, so an edit that moves another element onto that line and
 column selects that element. The ring and its `width×height` tag are drawn by the shell above the
 scaled frame (accent with an accent-ink edge, system highlight colours in forced colors).
-Selecting is by pointer only; a keyboard path comes with the Layers panel.
+Escape clears the selection unless focus is in a field, a picker, a dialog or a menu, or a dialog
+or menu is open. Selecting is by pointer only; a keyboard path comes with the Layers panel.
 
 **Inspector.** `features/inspector/Inspector.tsx` is the column beside the proofs (below them under
 the 2xl breakpoint): a stack of sections. The Selection section names the element, opens the Code
