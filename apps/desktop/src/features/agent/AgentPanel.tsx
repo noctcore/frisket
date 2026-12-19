@@ -14,6 +14,8 @@ import { useReturnedStartPrompt } from './StartPrompt.hooks.ts';
 import { useFirstMessage } from './FirstMessage.hooks.ts';
 import { announcementFor } from './announce.ts';
 import { Composer } from './Composer.tsx';
+import { useSecondsLeft } from './PermissionCard.hooks.ts';
+import { folderName } from './permission-copy.ts';
 import { TurnView, type TurnViewProps } from './TurnView.tsx';
 
 export interface AgentPanelProps {
@@ -84,15 +86,6 @@ function SegmentView({
   );
 }
 
-function folderName(cwd: string): string {
-  return (
-    cwd
-      .replace(/[\\/]+$/, '')
-      .split(/[\\/]/)
-      .at(-1) ?? cwd
-  );
-}
-
 /**
  * The agent panel: the conversation with the agent about this project, streamed from the
  * session store, and the composer. One polite live region reads each turn's outcome once (the
@@ -113,6 +106,7 @@ export function AgentPanel({
   const scrollRef = useStickToBottom(chat.segments);
   const empty = chat.segments.every((segment) => segment.turns.length === 0);
   const latestTurn = chat.lastTurn;
+  const secondsLeft = useSecondsLeft(chat.openPermission?.deadline ?? null);
 
   useReturnedStartPrompt(chat, draft, setDraft);
 
@@ -139,6 +133,11 @@ export function AgentPanel({
         onSuggest: fill,
         onRetry: submit,
         retryDisabled: chat.running || chat.sending,
+        permission: {
+          secondsLeft,
+          allowSession: chat.allowSession,
+          onReply: chat.replyPermission,
+        },
       }}
     />
   ));
@@ -161,7 +160,7 @@ export function AgentPanel({
   const announcement =
     latestTurn === null
       ? ''
-      : `${announcementFor(latestTurn)}${latestTurn.turnId % 2 === 0 ? ' ' : ''}`;
+      : `${announcementFor(latestTurn, secondsLeft)}${latestTurn.turnId % 2 === 0 ? ' ' : ''}`;
 
   return (
     <Panel
