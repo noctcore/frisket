@@ -260,23 +260,40 @@ identity), or the call fails with `invalid-input`. The sidecar then:
   Nothing is uploaded: the files never leave the project folder, and removing the project deletes
   them.
 - keeps the file bounded: at 2 MiB the file rotates to `<id>.1.ndjson`, `.2` and `.3` (older ones
-  shift up and the oldest is deleted), so one session keeps at most about 8 MiB. A read loads the
-  newest files first up to 8 MiB in all. A line that is not valid JSON or does not match
-  `TranscriptLineSchema` is skipped and counted (`skippedLines`), never fatal. A link in place of
-  `.frisket` or `transcripts` is refused, so writes and the delete on removal cannot leave the
-  project. A failed write is logged and dropped: a lost line never stops the conversation.
+  shift up and the oldest is deleted), so one session keeps at most about 8 MiB. Strings longer
+  than 32 KiB in a line are cut before it is written, and a line that still does not fit the file
+  is dropped and logged. A read loads the newest files first up to 8 MiB in all and stops at the
+  first file that does not fit, so history never has a hole in the middle. A line that is not
+  valid JSON or does not match `TranscriptLineSchema` is skipped and counted (`skippedLines`),
+  never fatal. A failed write is logged and dropped: a lost line never stops the conversation.
+- keeps transcripts out of git: the first write creates `.frisket/transcripts/.gitignore`
+  containing `*`, so `git add .` never commits prompts, files the agent wrote or what its tools
+  read, even in a project whose own `.gitignore` says nothing about it.
+- does not follow links: a link or junction in place of `.frisket`, `transcripts` or a transcript
+  file is refused on write (`lstat`, regular files only) and skipped on read, so writes and the
+  delete on removal cannot leave the project.
+- stops writing when the project is removed: `projects.remove` detaches the project's open
+  sessions first, and the store writes nothing for a root while its removal runs. Removal deletes
+  transcripts only for a folder whose manifest was read and carries the removed id (never a
+  missing or network folder, never a folder that now holds another project).
 - saves the provider's own session id in the manifest's `sessionId` as soon as the provider
   reports it. The next project session passes it to the provider as `resumeSessionId` (unless the
   manifest names another provider, or `fresh` was set by the New chat button, which also writes a
   "new chat" line into the transcript). Resume is `resumed: true` in the start result. When the
   provider cannot find the saved conversation (the Claude CLI no longer has it), the first turn
   starts a new one and says so in the chat with a text event ("The earlier conversation could not
-  be continued, so this is a new one."), which is stored like any other.
+  be continued, so this is a new one."), which is stored like any other. Only the CLI's "No
+  conversation found" answer counts: a logged-out CLI, a crash or a missing binary on a resumed
+  session fail the turn, keep the saved id and show no notice. A resumed session reports the id
+  it got only after the turn succeeded, so a failed turn never replaces the saved one.
 - serves the stored conversation through `transcripts.read` (`{ projectId }` to `{ lines,
 skippedLines }`, oldest first). The chat panel reads it once when a project opens and folds the
   lines with the same reducer as live events, so stored turns look like live ones; sessions the
   UI already holds live are left out, so coming back to a running chat never doubles it. New chat
-  hides the stored turns and the next session starts a new conversation.
+  hides the stored turns and the next session starts a new conversation; the session store keeps
+  that choice per folder, so leaving the screen before the first prompt does not undo it. After a
+  sidecar restart the new session continues the saved conversation (the start result says
+  `resumed`), and the chat divider says so.
 
 **The recents index** is `projects.json` in the app config dir: the known projects (id, root path,
 last name seen, last opened time) and the forgotten ids. It is a cache, not the source of truth.
