@@ -26,8 +26,8 @@ function canFocus(heading: HTMLElement | null): heading is HTMLElement {
 }
 
 /**
- * Moves focus to the new screen's h1, or to the main landmark when it has none or cannot take focus, and returns the
- * title to announce. Leaves focus alone while a modal dialog is open: the dialog owns it, and
+ * Moves focus to the new screen's h1, or to the main landmark when it has none or cannot take
+ * focus, and returns the title to announce. Leaves focus alone while a modal dialog is open: the dialog owns it, and
  * gives it back on close.
  */
 export function focusScreen(doc: Document = document): string {

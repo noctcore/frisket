@@ -9,6 +9,7 @@ import { ToastProvider } from '../components/index.ts';
 import { SidecarClient } from '../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../lib/transport.ts';
 import { readLastRoute } from './last-route.ts';
+import { ANNOUNCE_DELAY_MS } from './AppRoot.hooks.ts';
 import { createAppRouter } from './router.tsx';
 import { BOOT_TIMEOUT_MS } from './screens/BootScreen.hooks.ts';
 
@@ -295,6 +296,14 @@ describe('the project shell', () => {
 
 describe('moving between screens', () => {
   const announcer = () => screen.getByTestId('route-announcer');
+  /** Waits past the announce delay, so an announcement scheduled by the last step would show. */
+  const pastAnnounceDelay = () =>
+    act(
+      () =>
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, ANNOUNCE_DELAY_MS + 50);
+        }),
+    );
 
   it('moves focus to the new screen heading and announces it, from the rail', async () => {
     const user = userEvent.setup();
@@ -321,6 +330,7 @@ describe('moving between screens', () => {
     await open('/settings');
     await screen.findByRole('heading', { level: 1, name: 'Settings' });
     expect(document.activeElement).toBe(document.body);
+    await pastAnnounceDelay();
     expect(announcer().textContent).toBe('');
   });
 
@@ -339,6 +349,7 @@ describe('moving between screens', () => {
     const router = mount(new SidecarClient(transport), '/');
     await act(() => router.load());
     await screen.findByRole('heading', { level: 1, name: 'Setting up your table' });
+    await pastAnnounceDelay();
     expect(announcer().textContent).toBe('');
     provider = CLAUDE;
     await user.click(await screen.findByRole('button', { name: /check again/i }));
@@ -388,6 +399,7 @@ describe('moving between screens', () => {
       expect(router.state.location.search).toEqual({ panel: 'tokens' });
     });
     expect(document.activeElement).toBe(tokens);
+    await pastAnnounceDelay();
     expect(announcer().textContent).toBe('');
   });
 });
