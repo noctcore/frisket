@@ -81,7 +81,7 @@ export function useProposalPanel(client: SidecarClient, projectId: string): Prop
   );
   const pending = proposal?.status === 'pending';
   const canApply = pending && action === null && overwrite === null;
-  useApplyShortcut(canApply, proposals.apply, panelRef);
+  useApplyShortcut(canApply, proposals.apply, panelRef, applyRef);
 
   // Until the person chooses, lines wrap only where the panel is wide enough for wrapped code to
   // read well; a narrow panel scrolls long lines sideways instead.
