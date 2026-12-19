@@ -104,6 +104,21 @@ export interface ProposalStoreDeps {
   readonly newId?: () => string;
   readonly platform?: NodeJS.Platform;
   readonly log?: (message: string) => void;
+  /** `git --version` output; injected so a test can stand in for an older git. */
+  readonly gitVersion?: () => Promise<string>;
+}
+
+/** The first git that reads `GIT_ATTR_SOURCE`, so writing an index never runs a filter. */
+const ATTR_SOURCE_GIT: readonly [number, number] = [2, 40];
+
+/** True when `version` (`git version 2.39.5 (Apple Git-154)`) is older than `minimum`. */
+export function isOlderGit(version: string, minimum: readonly [number, number]): boolean {
+  const match = /(\d+)\.(\d+)/.exec(version);
+  // A version Frisket cannot read is treated as old: the safe side.
+  if (match === null) return true;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  return major < minimum[0] || (major === minimum[0] && minor < minimum[1]);
 }
 
 export interface ProposalStore {
@@ -184,6 +199,14 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   const snapshot: SnapshotDeps = { git, platform: deps.platform ?? process.platform };
   const newId = deps.newId ?? randomUUID;
   const locks = new Map<string, Promise<unknown>>();
+  let versionOnce: Promise<string> | undefined;
+  /** The git version, read once per store. */
+  const gitVersionOf = (root: string): Promise<string> => {
+    versionOnce ??= (
+      deps.gitVersion ?? (async () => (await git.run(root, ['--version'])).toString('utf8'))
+    )();
+    return versionOnce;
+  };
 
   /** Run proposal work for one project folder one call at a time. */
   const locked = <T>(root: string, work: () => Promise<T>): Promise<T> => {
@@ -645,31 +668,46 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
     if (touched.length > 0) throw conflict('These files have staged changes', touched);
   }
 
-  /**
-   * Refuse to commit when the project's own git config names a signing program: Frisket never
-   * runs a program a repository's config names. The person's global signing setup still applies.
-   */
-  async function assertNoProjectSigner(root: string): Promise<void> {
-    const output = await git.run(
-      root,
-      [
-        'config',
-        '--show-scope',
-        '--get-regexp',
-        '^gpg\\.(program|openpgp\\.program|x509\\.program|ssh\\.program|ssh\\.defaultkeycommand)$',
-      ],
-      { allowExitCodes: [1] },
-    );
-    const local = output
+  /** The keys in the project's own (local or worktree) config that match `pattern`. */
+  async function projectConfigKeys(root: string, pattern: string): Promise<string[]> {
+    // With --show-scope a file pulled in by an include reports the scope of the file that
+    // includes it, so an include from .git/config counts as the project's own.
+    const output = await git.run(root, ['config', '--show-scope', '--get-regexp', pattern], {
+      allowExitCodes: [1],
+    });
+    return output
       .toString('utf8')
       .split('\n')
       .map((line) => line.split(/\s+/))
       .filter(([scope]) => scope === 'local' || scope === 'worktree')
       .map(([, key]) => String(key));
-    if (local.length > 0) {
+  }
+
+  /**
+   * Refuse to Apply when it would run a program the project's own git config names: Frisket
+   * never runs those, and the agent can write that config. A signing program is always refused.
+   * A filter driver is refused only on git older than 2.40: writing the person's index after the
+   * commit rechecks entries through the filters, and only 2.40 and later let Frisket turn that
+   * off (`GIT_ATTR_SOURCE`). Signing and filters in the person's global or system config (such as
+   * git-lfs) still apply.
+   */
+  async function assertNoProjectPrograms(root: string): Promise<void> {
+    const signers = await projectConfigKeys(
+      root,
+      '^gpg\\.(program|openpgp\\.program|x509\\.program|ssh\\.program|ssh\\.defaultkeycommand)$',
+    );
+    if (signers.length > 0) {
       throw new GitError(
         'git-failed',
-        `This project's git config names a signing program (${local.join(', ')}); Frisket does not run programs a project's own config names. Remove it from the project's config or commit by hand.`,
+        `This project's git config names a signing program (${signers.join(', ')}); Frisket does not run programs a project's own config names. Remove it from the project's config or commit by hand.`,
+      );
+    }
+    if (!isOlderGit(await gitVersionOf(root), ATTR_SOURCE_GIT)) return;
+    const filters = await projectConfigKeys(root, '^filter\\..+\\.(clean|smudge|process)$');
+    if (filters.length > 0) {
+      throw new GitError(
+        'git-failed',
+        `This project's git config defines a filter program (${filters.join(', ')}), and with git older than 2.40 Frisket cannot apply without running it. Update git to 2.40 or later, or remove the filter from the project's git settings.`,
       );
     }
   }
@@ -721,7 +759,7 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   }
 
   async function commitTree(root: string, meta: Meta, tree: string, head: string | null) {
-    await assertNoProjectSigner(root);
+    await assertNoProjectPrograms(root);
     try {
       const output = await git.run(
         root,
@@ -862,6 +900,7 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
           // An earlier Apply moved HEAD and stopped before it finished.
           const changes = await changesOf(root, meta);
           await assertOwnCommit(root, meta, head, changes);
+          await assertNoProjectPrograms(root);
           await finishApply(root, meta, changes);
           return { commit: head };
         }
