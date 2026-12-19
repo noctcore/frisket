@@ -1,4 +1,9 @@
-import type { CommentElement, ElementComment } from '@frisket/contracts';
+import {
+  COMMENT_HIDDEN_CHARACTERS_MESSAGE,
+  type CommentElement,
+  commentHasHiddenCharacters,
+  type ElementComment,
+} from '@frisket/contracts';
 
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 
@@ -66,6 +71,10 @@ export class CommentStore {
     element: CommentElement,
     text: string,
   ): Promise<ElementComment | null> {
+    if (commentHasHiddenCharacters(text)) {
+      this.patch(projectId, { error: COMMENT_HIDDEN_CHARACTERS_MESSAGE });
+      return null;
+    }
     try {
       const { comment } = await this.client.request('comments.add', { projectId, element, text });
       this.patch(projectId, {
