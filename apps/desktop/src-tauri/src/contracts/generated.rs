@@ -474,6 +474,8 @@ pub enum DevServerFailureCode {
     Crashed,
     #[serde(rename = "port-unavailable")]
     PortUnavailable,
+    #[serde(rename = "not-loopback")]
+    NotLoopback,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

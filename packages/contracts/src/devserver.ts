@@ -44,6 +44,11 @@ export const DevServerFailureCodeSchema = z.enum([
   'crashed',
   /** No free loopback port could be bound. */
   'port-unavailable',
+  /**
+   * The server also answered on one of the machine's network addresses (a config or plugin
+   * changed its host), so it was stopped.
+   */
+  'not-loopback',
 ]);
 export type DevServerFailureCode = z.infer<typeof DevServerFailureCodeSchema>;
 
@@ -64,7 +69,10 @@ export const DevServerStatusSchema = z.object({
   /** `http://127.0.0.1:<port>/` once a port is picked, else null. */
   url: z.string().nullable(),
   port: z.number().int().min(1).max(65_535).nullable(),
-  /** How many times the server restarted since it last ran stably. */
+  /**
+   * How many times the server restarted since it last ran stably, at most the restart budget:
+   * the crash after the last allowed restart reports `failed` instead of counting.
+   */
   restarts: z.number().int().min(0),
   packageManager: PackageManagerRunnerSchema.nullable(),
   /** Set when `state` is `failed`. */
