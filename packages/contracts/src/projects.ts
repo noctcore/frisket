@@ -60,6 +60,15 @@ export const ProjectErrorCodeSchema = z.enum([
    * the project, larger than the read cap, or not text.
    */
   'file-unavailable',
+  /**
+   * The project's comments file cannot be used: it is damaged, too large, of another version, a
+   * link or not a plain file. Nothing is written over it.
+   */
+  'comments-unavailable',
+  /** The project already keeps the most comments it can; remove some first. */
+  'comments-full',
+  /** No comment with this id is in the project. */
+  'unknown-comment',
 ]);
 export type ProjectErrorCode = z.infer<typeof ProjectErrorCodeSchema>;
 

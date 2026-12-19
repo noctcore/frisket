@@ -9,7 +9,23 @@ import {
 import { GrantIdSchema, GrantsIssueParamsSchema, GrantsIssueResultSchema } from './grants.ts';
 import { AbsolutePathSchema } from './paths.ts';
 import { pngSize } from './png.ts';
-import { SelectionContextSchema, TURN_IMAGES_MAX, TurnImageSchema } from './selection-request.ts';
+import {
+  CommentRequestsSchema,
+  SelectionContextSchema,
+  TURN_IMAGES_MAX,
+  TurnImageSchema,
+} from './selection-request.ts';
+import {
+  CommentResultSchema,
+  CommentsAddParamsSchema,
+  CommentsListParamsSchema,
+  CommentsListResultSchema,
+  CommentsMarkSentParamsSchema,
+  CommentsMarkSentResultSchema,
+  CommentsRemoveParamsSchema,
+  CommentsRemoveResultSchema,
+  CommentsResolveParamsSchema,
+} from './comments.ts';
 import {
   ModelDescriptorSchema,
   ProviderDetectionSchema,
@@ -104,7 +120,17 @@ export const SessionSendParamsSchema = z
     selection: SelectionContextSchema.optional(),
     /** Images sent with the turn; today only a selection's crop. */
     images: z.array(TurnImageSchema).max(TURN_IMAGES_MAX).optional(),
+    /**
+     * Comments pinned to elements, sent together as one request (Send to agent). The sidecar
+     * builds the prompt around them; a turn carries comments or a selection, never both.
+     */
+    comments: CommentRequestsSchema.optional(),
   })
+  .refine(
+    ({ selection, images, comments }) =>
+      comments === undefined || (selection === undefined && images === undefined),
+    { error: 'comments go without a selection or images', path: ['comments'] },
+  )
   .refine(
     ({ selection, images }) => {
       // A crop names an image of this turn, and has that image's size.
@@ -186,6 +212,14 @@ export const METHODS = {
   'devserver.start': { params: DevServerRefParamsSchema, result: DevServerStartResultSchema },
   'devserver.stop': { params: DevServerRefParamsSchema, result: DevServerStopResultSchema },
   'devserver.status': { params: DevServerRefParamsSchema, result: DevServerStatusResultSchema },
+  'comments.list': { params: CommentsListParamsSchema, result: CommentsListResultSchema },
+  'comments.add': { params: CommentsAddParamsSchema, result: CommentResultSchema },
+  'comments.resolve': { params: CommentsResolveParamsSchema, result: CommentResultSchema },
+  'comments.remove': { params: CommentsRemoveParamsSchema, result: CommentsRemoveResultSchema },
+  'comments.markSent': {
+    params: CommentsMarkSentParamsSchema,
+    result: CommentsMarkSentResultSchema,
+  },
 } as const;
 
 export type MethodName = keyof typeof METHODS;

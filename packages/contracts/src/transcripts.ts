@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { ProjectIdSchema } from './project-manifest.ts';
-import { SelectionContextSchema } from './selection-request.ts';
+import { CommentRequestsSchema, SelectionContextSchema } from './selection-request.ts';
 import { SessionEventSchema } from './session-events.ts';
 
 /**
@@ -20,6 +20,8 @@ export const TranscriptLineSchema = z.discriminatedUnion('kind', [
     text: z.string(),
     /** The element a command from the inspector was about; its crop keeps only the thumbnail. */
     selection: SelectionContextSchema.optional(),
+    /** The comments a Send to agent carried, each with its element. */
+    comments: CommentRequestsSchema.optional(),
   }),
   z.object({
     kind: z.literal('notice'),
