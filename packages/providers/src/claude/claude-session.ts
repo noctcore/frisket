@@ -8,6 +8,8 @@ import {
   type TurnOutcome,
 } from '../provider-session.ts';
 import { killChildren, trackChild } from '../process/child-registry.ts';
+import { appendTail, describeStderr } from '../process/redact.ts';
+import { ProviderError } from '../errors.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
 import type { Options, PermissionResult, query as sdkQuery } from './sdk.ts';
@@ -58,6 +60,10 @@ export class ClaudeSession extends ProviderSession {
   private running: { readonly turnId: number; readonly stream: ReturnType<QueryFn> } | null = null;
   /** The CLI children this session started that have not exited yet. */
   private readonly children = new Set<ChildProcess>();
+  /** The last 2 KB of stderr of the most recently started CLI child. */
+  private stderrTail = '';
+  /** Settles when the latest child's stderr is fully read (or after a short bound). */
+  private stderrClosed: Promise<void> = Promise.resolve();
 
   constructor(init: ClaudeSessionInit) {
     super(init);
@@ -126,6 +132,8 @@ export class ClaudeSession extends ProviderSession {
           }
         }
       }
+    } catch (error) {
+      throw await this.withStderr(error);
     } finally {
       if (this.running === running) this.running = null;
     }
@@ -166,12 +174,30 @@ export class ClaudeSession extends ProviderSession {
   }
 
   /** A leftover child (a CLI that outlived its turn) must not outlive the session. */
-  protected override dispose(): Promise<void> {
-    return this.stopChildren();
+  protected override async dispose(): Promise<void> {
+    await this.stopChildren();
   }
 
-  private stopChildren(): Promise<void> {
+  /**
+   * Kill every child of this session and wait for the exits. Resolves with the number of children
+   * still alive after `terminateMs`; the session then goes idle with a CLI that may still run
+   * (it stays registered, so `dispose` and the exit hook kill it again).
+   */
+  private stopChildren(): Promise<number> {
     return killChildren(this.children, this.timeouts.terminateMs);
+  }
+
+  /** The SDK's exit error names only the exit code; add the (redacted) end of the CLI's stderr. */
+  private async withStderr(error: unknown): Promise<unknown> {
+    if (error instanceof ProviderError || !(error instanceof Error)) return error;
+    if (!/^Claude Code process (exited|terminated)/.test(error.message)) return error;
+    await this.stderrClosed;
+    const detail = describeStderr(this.stderrTail);
+    if (detail.length === 0) return error;
+    return new ProviderError('provider-failure', `${error.message}. stderr: ${detail}`, {
+      cause: error,
+      providerId: this.providerId,
+    });
   }
 
   /** Starts the CLI like the SDK does, but keeps the child so it can be killed and waited for. */
@@ -180,8 +206,22 @@ export class ClaudeSession extends ProviderSession {
       ...(spawnOptions.cwd === undefined ? {} : { cwd: spawnOptions.cwd }),
       env: spawnOptions.env,
       signal: spawnOptions.signal,
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+    });
+    // Always drained (a full pipe would stall the CLI); only the end is kept.
+    this.stderrTail = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      this.stderrTail = appendTail(this.stderrTail, chunk);
+    });
+    this.stderrClosed = new Promise((resolve) => {
+      const timer = setTimeout(resolve, 500);
+      timer.unref();
+      child.once('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
     });
     this.children.add(child);
     trackChild(child);

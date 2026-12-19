@@ -168,6 +168,36 @@ describe('ProviderSession', () => {
     expect(session.state).toBe('idle');
   });
 
+  it('keeps the session busy until terminateTurn is done, even if the turn settles at once', async () => {
+    class EagerSettle extends StuckSession {
+      stopped = false;
+      private release: () => void = () => undefined;
+      protected override runTurn(): Promise<TurnOutcome> {
+        return new Promise((resolve) => {
+          this.release = () => {
+            resolve({ reason: 'completed' });
+          };
+        });
+      }
+      protected override async terminateTurn(): Promise<void> {
+        this.release();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        this.stopped = true;
+      }
+    }
+    const session = new EagerSettle({ ...stuckInit, id: 'eager' });
+    let atTerminal: { stopped: boolean; state: string } | null = null;
+    session.onEvent((event) => {
+      if (event.type === 'error' || event.type === 'done') {
+        atTerminal = { stopped: session.stopped, state: session.state };
+      }
+    });
+    const turn = session.send({ text: 'go' });
+    await session.interrupt();
+    expect(await turn.finished).toMatchObject({ type: 'error', code: 'interrupt-timeout' });
+    expect(atTerminal).toEqual({ stopped: true, state: 'idle' });
+  });
+
   it('still ends the turn when the forced stop throws', async () => {
     const session = new StuckSession({ ...stuckInit, id: 'stuck-throws' });
     session.failTerminate = true;

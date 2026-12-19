@@ -350,10 +350,8 @@ export abstract class ProviderSession {
     };
     try {
       const outcome = await this.runTurn(input, context);
-      if (turn.forceStopped) {
-        turn.end(this.forceStopEvent(turn));
-        return;
-      }
+      // A force-stopped turn is ended by `forceStop` alone, once its work is really gone.
+      if (turn.forceStopped) return;
       if (turn.failure !== null) {
         turn.end(this.errorEvent(ids, turn.failure));
         return;
@@ -366,8 +364,8 @@ export abstract class ProviderSession {
         durationMs: this.elapsed(turn.startedAt),
       });
     } catch (error) {
-      if (turn.forceStopped) turn.end(this.forceStopEvent(turn));
-      else if (turn.failure !== null) turn.end(this.errorEvent(ids, turn.failure));
+      if (turn.forceStopped) return;
+      if (turn.failure !== null) turn.end(this.errorEvent(ids, turn.failure));
       else
         turn.end(controller.signal.aborted ? this.interrupted(turn) : this.errorEvent(ids, error));
     }

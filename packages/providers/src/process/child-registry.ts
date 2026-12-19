@@ -40,11 +40,6 @@ export function trackChild(child: ChildProcess): void {
   });
 }
 
-/** How many tracked children are still alive. */
-export function trackedChildCount(): number {
-  return tracked.size;
-}
-
 /** Resolves true once the child has exited, or false if it is still alive after `withinMs`. */
 export function waitForChildExit(child: ChildProcess, withinMs: number): Promise<boolean> {
   if (hasExited(child)) return Promise.resolve(true);
@@ -61,11 +56,15 @@ export function waitForChildExit(child: ChildProcess, withinMs: number): Promise
   });
 }
 
-/** Kill the given children outright and wait (bounded) for each to be gone. */
+/**
+ * Kill the given children outright and wait (bounded) for each to be gone. Returns how many were
+ * still alive after `withinMs` (a SIGKILL that did not take). Those stay registered, so the
+ * session's dispose and the process exit hook try again.
+ */
 export async function killChildren(
   children: Iterable<ChildProcess>,
   withinMs: number,
-): Promise<void> {
+): Promise<number> {
   const alive = [...children].filter((child) => !hasExited(child));
   for (const child of alive) {
     try {
@@ -74,5 +73,6 @@ export async function killChildren(
       // The wait below reports whether it is really gone.
     }
   }
-  await Promise.all(alive.map((child) => waitForChildExit(child, withinMs)));
+  const exited = await Promise.all(alive.map((child) => waitForChildExit(child, withinMs)));
+  return exited.filter((gone) => !gone).length;
 }

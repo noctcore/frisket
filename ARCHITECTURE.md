@@ -103,7 +103,9 @@ and relays requests over one local endpoint, answering only requests whose Origi
 It is excluded from builds (`apply: 'serve'`).
 
 **Shutdown.** Closing a session aborts its turn, which ends the agent CLI process that turn
-started. The sidecar closes every session when its stdin closes or it receives SIGINT, SIGTERM or
+started. The providers package also keeps every CLI child it starts in a registry with a
+synchronous `exit` hook that kills them, so a CLI that traps SIGTERM cannot outlive the sidecar
+when it leaves through `process.exit` inside the SDK's grace window. The sidecar closes every session when its stdin closes or it receives SIGINT, SIGTERM or
 SIGHUP, and exits within four seconds even if a provider hangs (`interrupt` and `close` are
 bounded too). Killing a Windows process does not kill its children, so on Windows the launcher
 puts each sidecar into its own job object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) right after spawn.
@@ -682,7 +684,7 @@ with `started` and closes with exactly one `done` or `error`; a second turn whil
 with `session-busy`; `interrupt` aborts through an `AbortSignal` and the turn ends as
 `done { reason: "interrupted" }`; a turn that ignores the abort for `interruptMs` (10 s) is
 force-stopped through the session's `terminateTurn` hook (the Claude session closes its SDK query,
-which kills the CLI child) and ends with one `error { code: "interrupt-timeout" }`, leaving the
+kills the CLI child directly and waits for it to exit; the session stays busy until then) and ends with one `error { code: "interrupt-timeout" }`, leaving the
 session idle and closable; anything a provider throws becomes a typed `error` event via
 `ProviderError` and its `ProviderErrorCode`. A provider implements detection, capabilities, models
 and `runTurn`. Session events are `started`, `text`, `tool-use`, `tool-result`, `file-edit`,

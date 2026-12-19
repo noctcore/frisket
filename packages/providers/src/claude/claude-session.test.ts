@@ -113,14 +113,15 @@ async function runTurns(turns: SDKMessage[][], prompts: string[], deps: ClaudePr
 /** A child that survives SIGTERM and keeps its pid alive until SIGKILL. */
 const TRAP_SIGTERM = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);";
 
+/** The parts of a spawned CLI child the tests use. */
+type ChildLike = Pick<ChildProcess, 'pid' | 'kill' | 'killed' | 'exitCode' | 'signalCode'>;
+
 /**
  * A query whose CLI child ignores the abort: it starts a real child that traps SIGTERM through the
- * session's spawn hook and yields nothing. Its `close()` does nothing, like the SDK's, which only
- * signals the child after a grace period on timers that do not outlive the process.
+ * session's spawn hook and yields nothing. Its `close()` only ends the stream (the generator
+ * finishes in microtasks, like the SDK's) and does not touch the child: the SDK signals the child
+ * only after a grace period, on timers that do not outlive the process.
  */
-/** The parts of a spawned CLI child the tests use. */
-type ChildLike = Pick<ChildProcess, 'pid' | 'kill' | 'killed' | 'exitCode'>;
-
 function abortIgnoringQuery(children: ChildLike[]): QueryFn {
   return ((params: { options?: Options }) => {
     const spawnCli = params.options?.spawnClaudeCodeProcess;
@@ -131,7 +132,7 @@ function abortIgnoringQuery(children: ChildLike[]): QueryFn {
       env: {},
       signal: new AbortController().signal,
     });
-    children.push(child);
+    children.push(child as ChildLike);
     let release: () => void = () => undefined;
     const released = new Promise<void>((resolve) => {
       release = resolve;
@@ -270,11 +271,60 @@ describe('ClaudeSession', () => {
       }
       return kill(signal);
     };
-    const interrupting = session.interrupt();
-    await interrupting;
+    // At the terminal event the child must already have exited (a zombie would still answer
+    // signal 0) and the session must take a turn again.
+    let atTerminal: { exited: boolean; state: string } | null = null;
+    session.onEvent((event) => {
+      if (event.type !== 'error' && event.type !== 'done') return;
+      atTerminal = {
+        exited: child.exitCode !== null || child.signalCode !== null,
+        state: session.state,
+      };
+    });
+    await session.interrupt();
     await handle.finished;
     expect(seen).toEqual({ state: 'running', refusal: 'session-busy' });
+    expect(atTerminal).toEqual({ exited: true, state: 'idle' });
     expect(isProcessAlive(pid)).toBe(false);
+    await session.close();
+  });
+
+  it('adds the redacted end of the CLI stderr to the exit error', async () => {
+    const query = ((params: { options?: Options }) => {
+      const spawnCli = params.options?.spawnClaudeCodeProcess;
+      if (spawnCli === undefined) throw new Error('spawnClaudeCodeProcess is not set');
+      const child = spawnCli({
+        command: process.execPath,
+        args: [
+          '-e',
+          "console.error('unknown option --bogus'); console.error('api_key=sk-ant-abc123 Bearer tok.en'); process.exit(1);",
+        ],
+        env: {},
+        signal: new AbortController().signal,
+      });
+      return (async function* () {
+        await new Promise((resolve) => {
+          child.once('exit', resolve);
+        });
+        yield sdk.init();
+        throw new Error('Claude Code process exited with code 1');
+      })();
+    }) as unknown as QueryFn;
+    const session = new ClaudeSession({
+      id: 'stderr-claude',
+      providerId: 'claude',
+      options: { cwd: process.cwd() },
+      launch: { path: '/bin/claude', runtime: null },
+      query,
+      env: {},
+    });
+    const terminal = await session.send({ text: 'go' }).finished;
+    expect(terminal).toMatchObject({ type: 'error', code: 'provider-failure' });
+    const message = (terminal as { message: string }).message;
+    expect(message).toContain('exited with code 1');
+    expect(message).toContain('unknown option --bogus');
+    expect(message).not.toContain('abc123');
+    expect(message).not.toContain('tok.en');
     await session.close();
   });
 
