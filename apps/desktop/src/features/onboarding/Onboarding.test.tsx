@@ -145,7 +145,7 @@ describe('step 1, check this computer', () => {
 
   it('lists all five steps, marks the current one and says the last three come later', async () => {
     setup();
-    const steps = await screen.findByRole('navigation', { name: 'Setup steps' });
+    const steps = await screen.findByRole('complementary', { name: 'Setup steps' });
     const items = within(steps).getAllByRole('listitem');
     expect(items).toHaveLength(5);
     expect(items[0]?.getAttribute('aria-current')).toBe('step');
@@ -314,6 +314,22 @@ describe('moving through and finishing', () => {
     });
   });
 
+  it('sends the person back to choose a folder when they finish without one', async () => {
+    const { user, onFinish, current } = setup({ settings: { onboardingStep: 'default-skills' } });
+    await screen.findByRole('heading', { level: 1, name: 'Default skills' });
+    await user.click(button('Finish setup'));
+    await screen.findByRole('heading', { level: 1, name: 'Choose your projects folder' });
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(current().onboarded).toBe(false);
+  });
+
+  it('has one heading before the step heading, and no step announcement on top of focus', async () => {
+    setup({ settings: { onboardingStep: 'default-skills', projectsFolder: '/Users/ada/P' } });
+    await screen.findByRole('heading', { level: 1, name: 'Default skills' });
+    expect(screen.queryByText(/^Step \d of 5/)).toBeNull();
+    expect(screen.getAllByRole('heading').map((heading) => heading.tagName)).not.toContain('H2');
+  });
+
   it('skips a later step to the next, and the last step has no skip', async () => {
     const { user } = setup({ settings: { onboardingStep: 'default-skills' } });
     await screen.findByRole('heading', { level: 1, name: 'Default skills' });
@@ -327,7 +343,7 @@ describe('moving through and finishing', () => {
 
   it('says when the finish could not be saved and does not leave', async () => {
     const { user, onFinish } = setup({
-      settings: { onboardingStep: 'default-skills' },
+      settings: { onboardingStep: 'default-skills', projectsFolder: '/Users/ada/P' },
       failUpdate: (patch) => (patch.onboarded === true ? 'disk full' : null),
     });
     await screen.findByRole('heading', { level: 1, name: 'Default skills' });
