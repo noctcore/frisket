@@ -149,26 +149,49 @@ const SHORT_NAME = /~\d+$/;
  * spaces are dropped before comparing without case, and any 8.3 short name counts. A drive
  * letter (`C:`) is not a segment that can match.
  */
-export function isProtectedPath(path: string): boolean {
-  return path.split(/[\\/]/).some((segment) => {
+export function isProtectedPath(path: string, root?: string): boolean {
+  // Inside the project only the part below its root is judged: a project kept under a folder
+  // such as `old~2` must not make every call ask.
+  const judged =
+    root !== undefined && isInsideFolder(root, path)
+      ? relative(resolve(root), resolve(root, path))
+      : path;
+  return judged.split(/[\\/]/).some((segment) => {
     if (/^[a-z]:$/i.test(segment)) return false;
     const name = windowsName(segment);
     return PROTECTED_FOLDERS.has(name) || SHORT_NAME.test(name);
   });
 }
 
+/** Resolves links and junctions; injectable so tests can stall or fail it. */
+export type RealPath = (path: string) => Promise<string>;
+
+/** How long the link check may take before the call is treated as touching .git (it asks). */
+export const LINK_CHECK_MS = 2_000;
+
+/** Errors that mean "this part of the path does not exist yet", so the check climbs to its parent. */
+const MISSING: ReadonlySet<unknown> = new Set(['ENOENT', 'ENOTDIR']);
+
+const errorCode = (error: unknown): unknown =>
+  typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+
 /**
  * `path` with links and junctions resolved (`fs.promises.realpath` is the native realpath),
  * through its nearest ancestor that exists; `rest` is the part below it that does not exist yet.
- * Null when nothing on the path exists.
+ * Null when nothing on the path exists. Any error other than a missing part (a link loop, no
+ * access, too many open files, an I/O error) is thrown: the caller cannot tell, so it asks.
  */
-async function realNearest(path: string): Promise<{ real: string; rest: string } | null> {
+async function realNearest(
+  path: string,
+  realPath: RealPath,
+): Promise<{ real: string; rest: string } | null> {
   let current = path;
   let rest = '';
   for (;;) {
     try {
-      return { real: await realpath(current), rest };
-    } catch {
+      return { real: await realPath(current), rest };
+    } catch (error) {
+      if (!MISSING.has(errorCode(error))) throw error;
       const parent = dirname(current);
       if (parent === current) return null;
       rest = rest === '' ? relative(parent, current) : `${relative(parent, current)}${sep}${rest}`;
@@ -182,28 +205,54 @@ const isWithin = (root: string, path: string): boolean => {
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
-/**
- * True when a path reaches into the project's `.git` or `.frisket` folder through a link or
- * junction: its nearest existing ancestor, with links resolved, lies in one of their real paths.
- */
-export async function reachesProtectedFolder(
+async function linksIntoProtected(
   projectPath: string,
   paths: readonly string[],
+  realPath: RealPath,
 ): Promise<boolean> {
-  if (paths.length === 0) return false;
   const roots = (
     await Promise.all(
-      [...PROTECTED_FOLDERS].map((folder) => realNearest(resolve(projectPath, folder))),
+      [...PROTECTED_FOLDERS].map((folder) => realNearest(resolve(projectPath, folder), realPath)),
     )
   ).flatMap((found) => (found?.rest === '' ? [found.real] : []));
   if (roots.length === 0) return false;
   for (const path of paths) {
-    const found = await realNearest(resolve(projectPath, path));
+    const found = await realNearest(resolve(projectPath, path), realPath);
     if (found === null) continue;
     const real = found.rest === '' ? found.real : resolve(found.real, found.rest);
     if (roots.some((root) => isWithin(root, real))) return true;
   }
   return false;
+}
+
+/**
+ * True when a path reaches into the project's `.git` or `.frisket` folder through a link or
+ * junction: its nearest existing ancestor, with links resolved, lies in one of their real paths.
+ * When the check cannot answer (an error other than a missing part, or no answer within
+ * `limitMs`, say a link to a hung mount) it returns true, so the call asks.
+ */
+export async function reachesProtectedFolder(
+  projectPath: string,
+  paths: readonly string[],
+  realPath: RealPath = realpath,
+  limitMs = LINK_CHECK_MS,
+): Promise<boolean> {
+  if (paths.length === 0) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<boolean>((done) => {
+    timer = setTimeout(() => {
+      done(true);
+    }, limitMs);
+    if (typeof timer === 'object') timer.unref();
+  });
+  try {
+    return await Promise.race([
+      linksIntoProtected(projectPath, paths, realPath).catch(() => true),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** The text a person must read before approving: the command, or the path a file tool writes. */
@@ -238,10 +287,14 @@ export class PermissionBroker {
   private counter = 0;
   private readonly projectPath: string;
   private readonly timeoutMs: number;
+  private readonly realPath: RealPath;
+  /** Requests still running the link check, before they are pending: a close or a finished turn cancels them. */
+  private readonly checking = new Set<{ readonly turnId: number; cancelled: string | null }>();
 
-  constructor(projectPath: string, timeoutMs: number) {
+  constructor(projectPath: string, timeoutMs: number, realPath: RealPath = realpath) {
     this.projectPath = projectPath;
     this.timeoutMs = timeoutMs;
+    this.realPath = realPath;
   }
 
   request(turn: PermissionTurn, request: PermissionRequest): Promise<PermissionAnswer> {
@@ -260,8 +313,18 @@ export class PermissionBroker {
     request: PermissionRequest,
   ): Promise<PermissionAnswer> {
     const paths = request.paths ?? [];
-    const touchesProtected =
-      paths.some(isProtectedPath) || (await reachesProtectedFolder(this.projectPath, paths));
+    const check = { turnId: turn.turnId, cancelled: null as string | null };
+    this.checking.add(check);
+    let touchesProtected: boolean;
+    try {
+      touchesProtected =
+        paths.some((path) => isProtectedPath(path, this.projectPath)) ||
+        (await reachesProtectedFolder(this.projectPath, paths, this.realPath));
+    } finally {
+      this.checking.delete(check);
+    }
+    // The world may have moved on during the check: never ask for a turn that is gone.
+    if (check.cancelled !== null) return deny(check.cancelled);
     if (turn.signal.aborted || request.signal?.aborted === true) {
       return deny('the turn was interrupted');
     }
@@ -364,6 +427,7 @@ export class PermissionBroker {
 
   /** Deny whatever a finished turn still has open. */
   denyTurn(turnId: number, reason: string): void {
+    for (const check of this.checking) if (check.turnId === turnId) check.cancelled = reason;
     for (const pending of [...this.pending.values()]) {
       if (pending.turnId === turnId) pending.settle(deny(reason), 'cancelled');
     }
@@ -371,6 +435,7 @@ export class PermissionBroker {
 
   /** Deny every open request and forget the session's approvals. */
   clear(reason: string): void {
+    for (const check of this.checking) check.cancelled = reason;
     for (const pending of [...this.pending.values()]) pending.settle(deny(reason), 'cancelled');
     this.forgetApprovals();
   }
