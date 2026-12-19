@@ -1,4 +1,5 @@
-import { appendFile, lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { SessionIdSchema, type TranscriptLine, TranscriptLineSchema } from '@frisket/contracts';
@@ -77,10 +78,30 @@ const IGNORE_FILE = '.gitignore';
  */
 async function keepOutOfGit(dir: string): Promise<void> {
   const path = join(dir, IGNORE_FILE);
-  if ((await lstat(path).catch(() => null)) !== null) return;
+  // `wx` creates the file or fails when anything (a link included) is already there.
   await writeFile(path, '*\n', { flag: 'wx' }).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error;
   });
+}
+
+/**
+ * Append to a regular file, creating it. On POSIX the open itself refuses a link (`O_NOFOLLOW`),
+ * so nothing can swap one in between a check and the write; the handle is checked too. Where the
+ * flag does not exist (Windows) the caller has already refused a link with `lstat`.
+ */
+async function appendRegular(path: string, text: string): Promise<void> {
+  const flags =
+    constants.O_APPEND |
+    constants.O_CREAT |
+    constants.O_WRONLY |
+    ((constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
+  const handle = await open(path, flags, 0o600);
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`${path} is not a regular file`);
+    await handle.appendFile(text, 'utf8');
+  } finally {
+    await handle.close();
+  }
 }
 
 /** True when `path` is a regular file (not a link, junction or other reparse point). */
@@ -154,7 +175,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions = {}): Tra
       await rotate(dir, sessionId);
       size = 0;
     }
-    await appendFile(path, text, 'utf8');
+    await appendRegular(path, text);
     sizes.set(path, size + bytes);
   }
 
