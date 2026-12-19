@@ -1,6 +1,8 @@
 import type { Proposal, ProposalView } from '@frisket/contracts';
 import type { ProviderSession, TurnHandle } from '@frisket/providers';
 
+import { stat } from 'node:fs/promises';
+
 import { ProjectOperationError } from '../projects/errors.ts';
 import { identityOf } from '../projects/identity.ts';
 import type { ProjectsHost } from '../projects/projects-host.ts';
@@ -50,10 +52,30 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
     return { id: entry.id, root: entry.rootPath };
   }
 
+  async function settled(projectId: string): Promise<ProposalProject> {
+    const project = await projectOf(projectId);
+    await store.recover(project, live);
+    return project;
+  }
+
   return {
     async attachSession(sessionId, cwd) {
-      const identity = await identityOf(cwd).catch(() => null);
-      if (identity === null) return;
+      let info;
+      try {
+        info = await stat(cwd, { bigint: true });
+      } catch {
+        // A folder that does not exist is no project's folder.
+        return;
+      }
+      if (info.ino === 0n) {
+        // Without an inode the folder cannot be matched to a project, and a turn in a project
+        // must never run without a proposal: refuse instead of guessing from the spelling.
+        throw new ProjectOperationError(
+          'unsafe-location',
+          'This folder is on a file system Frisket cannot identify folders on.',
+        );
+      }
+      const identity = await identityOf(cwd);
       for (const entry of await deps.projects.list()) {
         if (entry.status !== 'available') continue;
         if ((await identityOf(entry.rootPath).catch(() => null)) === identity) {
@@ -103,10 +125,12 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
       }
     },
 
-    list: async (projectId) => store.list(await projectOf(projectId)),
-    apply: async (projectId, proposalId) => store.apply(await projectOf(projectId), proposalId),
-    discard: async (projectId, proposalId) => store.discard(await projectOf(projectId), proposalId),
+    // Each method first turns a marker no live turn owns into a proposal, so a stuck turn can
+    // always be discarded.
+    list: async (projectId) => store.list(await settled(projectId)),
+    apply: async (projectId, proposalId) => store.apply(await settled(projectId), proposalId),
+    discard: async (projectId, proposalId) => store.discard(await settled(projectId), proposalId),
     compare: async (projectId, proposalId, show) =>
-      store.compare(await projectOf(projectId), proposalId, show),
+      store.compare(await settled(projectId), proposalId, show),
   };
 }

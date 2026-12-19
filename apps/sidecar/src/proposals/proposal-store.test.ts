@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ProjectOperationError } from '../projects/errors.ts';
-import { createGitCommand } from '../projects/git.ts';
+import { createGitPlumbing } from '../projects/git.ts';
 import { commitMessageOf, createProposalStore, type ProposalProject } from './proposal-store.ts';
 import { createTurnProposals } from './turn-proposals.ts';
 
@@ -55,7 +55,7 @@ describe.runIf(hasGit)('proposals on a real git repository', () => {
   let root: string;
   let project: ProposalProject;
   const store = () =>
-    createProposalStore({ git: createGitCommand(), now: () => new Date('2026-12-19T10:00:00Z') });
+    createProposalStore({ git: createGitPlumbing(), now: () => new Date('2026-12-19T10:00:00Z') });
 
   beforeEach(async () => {
     // Spaces, a shell metacharacter and non ASCII letters in the folder name.
