@@ -1,0 +1,228 @@
+import {
+  ArrowUp,
+  CircleAlert,
+  MessageSquarePlus,
+  RotateCcw,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react';
+import { useId } from 'react';
+
+import { Button, IconButton, Panel } from '../../components/index.ts';
+import { commentName, commentWhere } from './comment-request.ts';
+import { CommentNumber } from './CommentCard.tsx';
+import type { CommentsView, ShownComment } from './Comments.hooks.ts';
+
+/** The time a comment was sent, as the list shows it: `Sent 10:42`. */
+function sentText(at: string): string {
+  const time = new Date(at);
+  return `Sent ${time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** What the list says about where a comment's element is and whether it went to the agent. */
+function CommentState({ shown }: { readonly shown: ShownComment }) {
+  const { comment, place } = shown;
+  const parts: string[] = [];
+  if (comment.sentAt !== null) parts.push(sentText(comment.sentAt));
+  if (place === 'orphaned' && comment.resolvedAt === null) {
+    return (
+      <p className="flex items-start gap-1.5 text-sm text-warn">
+        <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          Element not found in any proof.{parts.length > 0 ? ` ${parts.join(', ')}.` : ''}
+        </span>
+      </p>
+    );
+  }
+  if (parts.length === 0) return null;
+  return <p className="text-sm text-ink-2">{parts.join(', ')}</p>;
+}
+
+/** One comment in the list: its number, element, source line, text and actions. */
+function CommentRow({
+  shown,
+  view,
+}: {
+  readonly shown: ShownComment;
+  readonly view: CommentsView;
+}) {
+  const { comment, number } = shown;
+  const isOpen = comment.resolvedAt === null;
+  const name = commentName(comment);
+  const where = commentWhere(comment);
+  const spoken = isOpen ? `Comment ${String(number)} on ${name}` : `Resolved comment on ${name}`;
+  return (
+    <li className="flex min-w-0 gap-2.5 py-3">
+      {isOpen ? (
+        <input
+          type="checkbox"
+          aria-label={`Send ${spoken.toLowerCase()}`}
+          checked={view.sender.checked.has(comment.id)}
+          onChange={() => {
+            view.sender.toggle(comment.id);
+          }}
+          className="focus-ring mt-0.5 size-4 shrink-0 accent-ink"
+        />
+      ) : null}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <CommentNumber number={number} />
+          <button
+            type="button"
+            disabled={!isOpen || shown.place === 'orphaned'}
+            aria-pressed={isOpen ? view.active === comment.id : undefined}
+            onClick={() => {
+              view.setActive(view.active === comment.id ? null : comment.id);
+            }}
+            className="focus-ring -mx-1 min-w-0 truncate rounded-ctl px-1 text-left font-medium text-ink enabled:hover:bg-surface-2 disabled:cursor-default"
+          >
+            <span className="sr-only">{isOpen ? 'Show on the proof: ' : ''}</span>
+            {name}
+          </button>
+          <span className="mono ml-auto shrink-0 text-ink-2" title={where}>
+            {`line ${where.split(':').at(-1) ?? ''}`}
+          </span>
+        </div>
+        <p
+          className={
+            isOpen
+              ? 'line-clamp-3 whitespace-pre-wrap break-words text-sm text-ink'
+              : 'line-clamp-2 whitespace-pre-wrap break-words text-sm text-ink-2'
+          }
+        >
+          <span className="sr-only">{spoken}: </span>
+          {comment.text}
+        </p>
+        <CommentState shown={shown} />
+        <div className="-ml-2 flex items-center gap-1">
+          {isOpen ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                view.resolve(comment.id, true);
+              }}
+            >
+              Resolve
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<RotateCcw />}
+              onClick={() => {
+                view.resolve(comment.id, false);
+              }}
+            >
+              Reopen
+            </Button>
+          )}
+          <IconButton
+            size="sm"
+            label={`Remove ${spoken.toLowerCase()}`}
+            icon={<Trash2 />}
+            onClick={() => {
+              view.remove(comment.id);
+            }}
+          />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/**
+ * The inspector's Comments section: every open comment, numbered like its pin, with where its
+ * element is and whether it went to the agent; a comment whose element no proof has any more
+ * stays here with its text and last known line. Checked comments go to the agent together. The
+ * resolved ones stay below, folded, until removed. It is the keyboard path to every comment.
+ */
+export function CommentsSection({ view }: { readonly view: CommentsView }) {
+  const reasonId = useId();
+  const { open, resolved } = view;
+  const count = view.sender.checked.size;
+  const empty = open.length === 0 && resolved.length === 0;
+  const openRows = open.map((shown) => (
+    <CommentRow key={shown.comment.id} shown={shown} view={view} />
+  ));
+  const resolvedRows = resolved.map((shown) => (
+    <CommentRow key={shown.comment.id} shown={shown} view={view} />
+  ));
+  return (
+    <Panel
+      title={
+        <>
+          Comments
+          {open.length > 0 ? (
+            <span className="ml-2 font-normal tabular-nums text-ink-2">{open.length}</span>
+          ) : null}
+        </>
+      }
+      flush
+      bodyClassName="px-4 pb-4"
+    >
+      <p role="status" className="sr-only">
+        {view.error ?? ''}
+      </p>
+      {view.loadError === null ? null : (
+        <p className="mt-4 flex items-start gap-1.5 text-sm text-fail">
+          <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          {view.loadError}
+        </p>
+      )}
+      {empty && view.loadError === null ? (
+        <div className="mt-4 flex gap-3 text-sm text-ink-2">
+          <MessageSquarePlus aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-3" />
+          <p className="max-w-[60ch]">
+            {view.loaded
+              ? 'Turn on Comment in the toolbar, click an element in a proof and say what should change. Comments stay until you resolve them.'
+              : 'Reading the comments…'}
+          </p>
+        </div>
+      ) : null}
+      {open.length === 0 ? null : (
+        <ol aria-label="Open comments" className="divide-y divide-line">
+          {openRows}
+        </ol>
+      )}
+      {view.error === null ? null : (
+        <p className="mt-2 flex items-start gap-1.5 text-sm text-fail">
+          <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          {view.error}
+        </p>
+      )}
+      {open.length === 0 ? null : (
+        <div className="mt-1 flex flex-col gap-1.5 border-t border-line pt-3">
+          <Button
+            size="sm"
+            icon={<ArrowUp />}
+            busy={view.sender.sending}
+            disabled={view.sender.blockedChecked !== null}
+            aria-describedby={view.sender.blockedChecked === null ? undefined : reasonId}
+            onClick={() => {
+              view.sender.send();
+            }}
+            className="self-start"
+          >
+            {count > 1 ? `Send ${String(count)} to agent` : 'Send to agent'}
+          </Button>
+          {view.sender.blockedChecked === null ? null : (
+            <p id={reasonId} className="text-sm text-ink-2">
+              {view.sender.blockedChecked}
+            </p>
+          )}
+        </div>
+      )}
+      {resolved.length === 0 ? null : (
+        <details className="group mt-3 border-t border-line pt-3">
+          <summary className="focus-ring cursor-pointer rounded-ctl text-sm font-medium text-ink-2 hover:text-ink">
+            Resolved <span className="tabular-nums">{resolved.length}</span>
+          </summary>
+          <ol aria-label="Resolved comments" className="divide-y divide-line">
+            {resolvedRows}
+          </ol>
+        </details>
+      )}
+    </Panel>
+  );
+}

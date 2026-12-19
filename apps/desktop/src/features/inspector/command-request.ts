@@ -1,7 +1,7 @@
 import { PROOF_CROP_FAILURES, pngDataUrlData } from '@frisket/contracts';
 import { type SelectionContext, type SelectionTrimPart, trimSelectionContext } from '@frisket/core';
 
-import type { CommandRequest } from '../../lib/session-state.ts';
+import type { SelectionRequest } from '../../lib/session-state.ts';
 import type { CaptureOutcome } from '../selection/selection.hooks.ts';
 import type { Selection } from '../selection/selection-store.ts';
 
@@ -25,7 +25,7 @@ export function cropFailureNote(failure: string | null): string {
  * what the click reported and a note saying why the crop is missing. The context's caps are
  * applied here, so the chip shows what the agent gets.
  */
-export function commandRequest(selection: Selection, outcome: CaptureOutcome): CommandRequest {
+export function commandRequest(selection: Selection, outcome: CaptureOutcome): SelectionRequest {
   const base = {
     stamp: selection.stamp,
     file: selection.path,

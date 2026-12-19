@@ -34,7 +34,8 @@ export function frameOrigin(src: string): string {
  *   same origin is not heard;
  * - it parses with the contract's schema (version tag, known type, bounded sizes; oversize is
  *   refused, never cut);
- * - a stamp in it reads as a safe project path through the shared stamp parser.
+ * - every stamp in it (each pin's, for a `pinRects`) reads as a safe project path through the
+ *   shared stamp parser.
  *
  * Anything else returns null and is dropped without a word. Passing proves only that the page in
  * a proof sent it: the page's own scripts and the agent's edits can post too, so callers treat
@@ -54,7 +55,13 @@ export function acceptProofMessage(
   const parsed = ProofFrameMessageSchema.safeParse(event.data);
   if (!parsed.success) return null;
   const message = parsed.data;
-  if (message.type !== 'clear' && stampTarget(message.stamp) === null) return null;
+  const stamps =
+    message.type === 'clear'
+      ? []
+      : message.type === 'pinRects'
+        ? message.pins.map((pin) => pin.stamp)
+        : [message.stamp];
+  if (stamps.some((stamp) => stampTarget(stamp) === null)) return null;
   return { device, message };
 }
 
