@@ -45,7 +45,7 @@ async function setup(options: { projects: readonly unknown[]; createFails?: bool
           return Promise.resolve({ providers: [CLAUDE] });
         case 'settings.get':
           return Promise.resolve({
-            settings: { ...defaults(), projectsFolder: '/Users/me/Frisket' },
+            settings: { ...defaults(), onboarded: true, projectsFolder: '/Users/me/Frisket' },
             recovery: null,
           });
         case 'projects.list':
