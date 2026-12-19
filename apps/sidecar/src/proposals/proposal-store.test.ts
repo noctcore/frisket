@@ -5,12 +5,15 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectOperationError } from '../projects/errors.ts';
 import { createGitPlumbing } from '../projects/git.ts';
 import { commitMessageOf, createProposalStore, type ProposalProject } from './proposal-store.ts';
 import { createTurnProposals } from './turn-proposals.ts';
+
+// Each test runs dozens of real git processes, which are slow to start on Windows runners.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const hasGit = (() => {
   try {
