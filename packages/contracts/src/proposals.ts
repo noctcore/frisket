@@ -53,6 +53,13 @@ export const ProposalSchema = z.strictObject({
   patchTruncated: z.boolean(),
   /** The turn changed a `.gitignore` or the local exclude file; worth a look before Apply. */
   changesIgnoreRules: z.boolean(),
+  /**
+   * Recovered after Frisket stopped during the turn or its capture: the files were captured on
+   * the next open, so edits made between the stop and that open may be part of it. Discard then
+   * refuses (`proposal-conflict`) for files modified after the agent's last activity, unless
+   * `overwrite` is set.
+   */
+  recovered: z.boolean(),
 });
 export type Proposal = z.infer<typeof ProposalSchema>;
 
