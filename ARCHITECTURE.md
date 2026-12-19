@@ -65,7 +65,10 @@ from non-test files, `no-eval` / `no-new-func`, any reference, call, or declarat
 `DESKTOP_ALLOWED_IMPORTS` on purpose), `noctcore-monorepo/no-deep-package-imports` and
 `no-unexported-subpath-import` (packages are consumed through their `exports` only), and the
 `workspace-deps-declared` lint-meta rule (every `@frisket/*` import is a declared `workspace:*`
-dependency). Apps are leaves: neither app imports the other, by name or by relative path, and the
+dependency). One named exception crosses the
+`packages/templates` boundary: its tests import the landing template's `frisket/plugins.ts`
+through the `#landing-plugins` vitest alias (`packages/templates/vitest.config.ts`); nothing else
+crosses. Apps are leaves: neither app imports the other, by name or by relative path, and the
 `apps-not-importable` rule fails if an app declares an entry point or anything depends on one. The
 `boundary-probe` rule lints a list of forbidden imports and patterns through the real ESLint config
 and fails the gate if any of them passes, so a config edit cannot drop a boundary silently.
@@ -472,8 +475,13 @@ Windows drive or a colon in a file name stays in the path, and refuses anything 
 the attribute and a hand written one is kept), so every consumer that turns a stamp into a file,
 the overlay, the inspector, the diff and the agent's context alike, must go through
 `stampProjectPath`: it joins the file to `PROJECT_LAYOUT.app` and returns null for a leading `/`,
-an empty, `.` or `..` segment, or a segment with `\`, `:` or NUL, so a stamp can never name a
-file outside the app folder. Parsing still accepts Windows style paths so a stamp round trips.
+an empty, `.` or `..` segment, a segment with `\`, `:` or NUL, or a Windows device name (`CON`,
+`PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, any case, with or without an extension or
+trailing dots and spaces). That check is lexical only and is not enough on its own: the agent
+writes into `app/`, so a symlink or junction there (`app/src/x` pointing at the home folder) passes
+it. Every consumer must still resolve the joined path with the repo's native realpath and compare
+it with the app root's, by identity as for project folders, before reading or writing. Parsing
+still accepts Windows style paths so a stamp round trips.
 `findStampedElement` returns the element itself or its nearest stamped
 ancestor, which is how a click on markup a third party component rendered still selects the
 closest element the app's own code wrote.
