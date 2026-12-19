@@ -229,4 +229,54 @@ describe('nested dialogs', () => {
     await user.tab();
     expect(document.activeElement).toBe(close);
   });
+
+  it('shows three nested dialogs in document order and focuses the innermost', async () => {
+    const shown: string[] = [];
+    const proto = HTMLDialogElement.prototype;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called back with the dialog as this
+    const real = proto.showModal;
+    proto.showModal = function showModal(this: HTMLDialogElement) {
+      shown.push(this.querySelector('h2')?.textContent ?? '');
+      real.call(this);
+    };
+    try {
+      await act(() => {
+        render(
+          <Dialog open onClose={vi.fn()} title="A">
+            <Dialog open onClose={vi.fn()} title="B">
+              <Dialog open onClose={vi.fn()} title="C" />
+            </Dialog>
+          </Dialog>,
+        );
+        return Promise.resolve();
+      });
+    } finally {
+      proto.showModal = real;
+    }
+    expect(shown).toEqual(['A', 'B', 'C']);
+    const c = screen.getByRole('dialog', { name: 'C', hidden: true });
+    expect(c.contains(document.activeElement)).toBe(true);
+  });
+
+  it('closing only the inner dialog returns focus inside the outer dialog', async () => {
+    function Scene({ inner }: { readonly inner: boolean }) {
+      return (
+        <>
+          <button type="button">Opener</button>
+          <Dialog open onClose={vi.fn()} title="Outer">
+            <button type="button" data-autofocus="">
+              Outer field
+            </button>
+            <Dialog open={inner} onClose={vi.fn()} title="Inner" />
+          </Dialog>
+        </>
+      );
+    }
+    const view = render(<Scene inner />);
+    await act(() => Promise.resolve());
+    view.rerender(<Scene inner={false} />);
+    const dialogs = screen.getAllByRole('dialog', { hidden: true });
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]?.contains(document.activeElement)).toBe(true);
+  });
 });

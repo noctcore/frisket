@@ -61,22 +61,39 @@ export function useModalDialog(
   useEffect(() => {
     const dialog = ref.current;
     if (!open || dialog === null) return undefined;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let previous: HTMLElement | null = null;
     let cancelled = false;
     let shown = false;
     const show = () => {
-      if (cancelled) return;
+      if (cancelled || !dialog.isConnected) return;
       shown = true;
+      // Taken on the real open, so a deferred inner dialog gives focus back to what the outer
+      // one had focused, not to the opener behind the outer modal.
+      previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       openModal(dialog);
       pushModal(dialog);
       initialFocus(dialog).focus();
     };
-    // Child effects run before parent effects. A dialog nested in one that is not open yet waits
-    // a microtask, so showModal runs outer first: the native top layer then matches document
-    // order and the modal stack is pushed on the real open.
-    const container = dialog.parentElement?.closest('dialog') ?? null;
-    if (container !== null && !container.open) queueMicrotask(show);
-    else show();
+    // Child effects run before parent effects. A dialog nested in dialogs that are not open yet
+    // waits one microtask per closed ancestor, so showModal runs outer first (depth d opens in
+    // round d): the native top layer then matches document order and the modal stack is pushed on
+    // the real open. Bounded by the count, so a hand-written closed wrapper cannot loop.
+    let rounds = 0;
+    for (
+      let ancestor = dialog.parentElement?.closest('dialog');
+      ancestor;
+      ancestor = ancestor.parentElement?.closest('dialog')
+    ) {
+      if (!ancestor.open) rounds += 1;
+    }
+    const wait = (left: number) => {
+      if (left === 0) show();
+      else
+        queueMicrotask(() => {
+          wait(left - 1);
+        });
+    };
+    wait(rounds);
     return () => {
       cancelled = true;
       if (!shown) return;
