@@ -67,6 +67,7 @@ describe('the landing template manifest', () => {
     const template = await read(join(templateSourceRoot(LANDING_TEMPLATE), 'package.json'));
     const own = await read(join(import.meta.dirname, '..', 'package.json'));
     for (const name of ['vite', 'magic-string']) {
+      expect(template[name], name).toBeDefined();
       expect(own[name], name).toBe(template[name]);
     }
   });
