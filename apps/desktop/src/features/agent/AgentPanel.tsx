@@ -222,6 +222,7 @@ export function AgentPanel({ client, cwd, folderProblem = null, className }: Age
           onStop={chat.interrupt}
           running={chat.running}
           blocked={cwd === null || chat.sending}
+          sending={chat.sending}
           placeholder={chat.running ? 'Draft your next request' : 'Ask for a change to this site'}
           modelChoice={{
             models: chat.models,

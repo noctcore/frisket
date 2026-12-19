@@ -56,6 +56,42 @@ const pushEvents = (
   for (const event of events) push('event', { type: 'session.event', event });
 };
 
+describe('SessionStore conversation start', () => {
+  it('joins a second start for the same place to the one in flight', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { store, calls } = fakeSidecar({
+      'session.start': async () => {
+        await gate;
+        return { sessionId: RECORDED_SESSION };
+      },
+    });
+    const begin = () => store.start(START);
+    const first = store.startConversation('/a', begin);
+    expect(store.getSnapshot().pendingStarts).toEqual({ '/a': true });
+    const second = store.startConversation('/a', begin);
+    release();
+    expect(await Promise.all([first, second])).toEqual([RECORDED_SESSION, RECORDED_SESSION]);
+    expect(calls.filter(([method]) => method === 'session.start')).toHaveLength(1);
+    expect(store.getSnapshot().pendingStarts).toEqual({});
+    expect(store.getSnapshot().conversations).toEqual({ '/a': RECORDED_SESSION });
+  });
+
+  it('clears the pending start when it fails, so the next prompt can try again', async () => {
+    const { store } = fakeSidecar({
+      'session.start': () => {
+        throw new Error('no agent');
+      },
+    });
+    await expect(store.startConversation('/a', () => store.start(START))).rejects.toThrow(
+      'no agent',
+    );
+    expect(store.getSnapshot().pendingStarts).toEqual({});
+  });
+});
+
 describe('SessionStore', () => {
   it('streams a pushed turn into the session and tells subscribers', async () => {
     const { store, push } = fakeSidecar();

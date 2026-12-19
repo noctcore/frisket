@@ -93,6 +93,11 @@ export interface SessionsState {
    * the project folder), so a conversation survives leaving its screen and is found on return.
    */
   readonly conversations: Readonly<Record<string, string>>;
+  /**
+   * The places with a session start still in flight, so a panel that comes back mid-start shows
+   * it as sending and a second prompt joins it instead of starting another session.
+   */
+  readonly pendingStarts: Readonly<Record<string, true>>;
 }
 
 export type SessionAction =
@@ -116,13 +121,16 @@ export type SessionAction =
   | { readonly type: 'session-lost'; readonly sessionId: string }
   | { readonly type: 'sidecar-status'; readonly status: SidecarStatus }
   /** Point a place's conversation at a session, or forget it with null. */
-  | { readonly type: 'conversation-set'; readonly key: string; readonly sessionId: string | null };
+  | { readonly type: 'conversation-set'; readonly key: string; readonly sessionId: string | null }
+  /** A session start for a place went out, or came back (settled). */
+  | { readonly type: 'start-pending'; readonly key: string; readonly pending: boolean };
 
 export const INITIAL_SESSIONS_STATE: SessionsState = {
   sidecar: null,
   sessions: {},
   order: [],
   conversations: {},
+  pendingStarts: {},
 };
 
 /** True when a closed session can be started again with the same settings. */
@@ -361,7 +369,16 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
     }
     case 'conversation-set':
       return setConversation(state, action.key, action.sessionId);
+    case 'start-pending':
+      return setPendingStart(state, action.key, action.pending);
   }
+}
+
+function setPendingStart(state: SessionsState, key: string, pending: boolean): SessionsState {
+  if ((state.pendingStarts[key] === true) === pending) return state;
+  const others = Object.entries(state.pendingStarts).filter(([place]) => place !== key);
+  const kept = pending ? [...others, [key, true as const] as const] : others;
+  return { ...state, pendingStarts: Object.fromEntries(kept) };
 }
 
 function setConversation(

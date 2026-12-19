@@ -25,7 +25,14 @@ function setup(
   cwd: string | null = CWD,
   folderProblem: string | null = null,
   refuseSend: string | null = null,
+  holdStart = false,
 ) {
+  let releaseStart: () => void = () => undefined;
+  const startGate = holdStart
+    ? new Promise<void>((resolve) => {
+        releaseStart = resolve;
+      })
+    : null;
   const calls: [MethodName, unknown][] = [];
   let listener: (signal: SidecarSignal) => void = () => undefined;
   let sessions = 0;
@@ -33,9 +40,11 @@ function setup(
   const answers: Partial<Record<MethodName, () => unknown>> = {
     'providers.models': () => ({ models: MODELS }),
     'settings.get': () => ({ settings: DEFAULT_SETTINGS, recovery: null }),
-    'session.start': () => {
+    'session.start': async () => {
       sessions += 1;
-      return { sessionId: sessions === 1 ? RECORDED_SESSION : `session-${String(sessions)}` };
+      const sessionId = sessions === 1 ? RECORDED_SESSION : `session-${String(sessions)}`;
+      if (startGate !== null) await startGate;
+      return { sessionId };
     },
     'session.send': () => {
       if (refuseSend !== null) throw new Error(refuseSend);
@@ -100,7 +109,20 @@ function setup(
       expect(sent('session.send').length).toBeGreaterThan(0);
     });
   };
-  return { user, push, status, sent, field, conversation, ask, moveTo, leaveAndReturn };
+  return {
+    user,
+    push,
+    status,
+    sent,
+    field,
+    conversation,
+    ask,
+    moveTo,
+    leaveAndReturn,
+    releaseStart: () => {
+      releaseStart();
+    },
+  };
 }
 
 const turn = (list: readonly SessionEvent[], turnId: number) =>
@@ -312,6 +334,24 @@ describe('AgentPanel', () => {
     expect(sent('session.interrupt')).toEqual([
       ['session.interrupt', { sessionId: RECORDED_SESSION }],
     ]);
+    expect(sent('session.start')).toHaveLength(1);
+  });
+
+  it('shows a start still in flight as sending when the panel comes back', async () => {
+    const { user, field, sent, leaveAndReturn, releaseStart } = setup(CWD, null, null, true);
+    await user.type(field(), 'Make the header calmer');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(1);
+    });
+    leaveAndReturn();
+    const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
+    expect(send.getAttribute('aria-busy')).toBe('true');
+    expect(send.disabled).toBe(true);
+    releaseStart();
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(1);
+    });
     expect(sent('session.start')).toHaveLength(1);
   });
 
