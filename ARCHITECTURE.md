@@ -593,8 +593,9 @@ window, never while typing in a field. Discard that the sidecar refuses with `pr
 asks in the panel before it is sent again with `overwrite`; the question belongs to that proposal
 and goes when another one waits. After a failed action the panel lists again, so a Compare cut
 short shows as `switching`, and an Apply that finds the proposal already settled (Apply directly
-got there first) only lists again instead of reporting a failure. What each action did is a line in the chat under the turn that made the change;
-those lines live for the app session and are not written to the transcript. The empty panel shows
+got there first) only lists again instead of reporting a failure; when no Apply directly note
+explains it, a neutral note says that nothing was applied. What each action did is a line in the
+chat under the turn that made the change; those lines live for the app session and are not written to the transcript. The empty panel shows
 the last one too.
 
 ## Settings
