@@ -23,6 +23,7 @@ import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 import { readProjectFile } from './projects/read-file.ts';
 import { createProposalStore } from './proposals/proposal-store.ts';
 import { createTurnProposals, type TurnProposals } from './proposals/turn-proposals.ts';
+import { createCommentStore, type CommentStore } from './comments/comment-store.ts';
 import { selectionTurn } from './selection-turn.ts';
 
 type ParsedParams<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
@@ -76,6 +77,7 @@ export function createHandlers(
     applyDirectly: () => settings.current().proposalMode === 'apply-directly',
   }),
   detectTools: () => Promise<ToolDetection[]> = createToolchainDetector(),
+  comments: CommentStore = createCommentStore({ now }),
 ): Handlers {
   const transcriptsOrThrow = (): TranscriptHost => {
     if (transcripts === undefined) {
@@ -136,12 +138,13 @@ export function createHandlers(
     // A turn in a project folder is refused while a proposal waits, and ends as a proposal.
     // A command about a selected element carries its context; the prompt is built here, while
     // the proposal and the transcript keep the command as the person wrote it.
-    'session.send': async ({ sessionId, text, selection, images }) => {
+    // Comments sent together (Send to agent) carry each element's context the same way.
+    'session.send': async ({ sessionId, text, selection, images, comments: sent }) => {
       const session = sessionOf(host, sessionId);
       const canTakeImages = host.registry.get(session.providerId).capabilities().images;
-      const turn = selectionTurn(text, selection, images, canTakeImages);
+      const turn = selectionTurn(text, selection, images, canTakeImages, sent);
       const { turnId } = await turns.send(sessionId, session, text, turn.input);
-      transcripts?.sessions.recordPrompt(sessionId, turnId, text, turn.selection);
+      transcripts?.sessions.recordPrompt(sessionId, turnId, text, turn.selection, turn.comments);
       return { turnId };
     },
 
@@ -286,6 +289,28 @@ export function createHandlers(
 
     'devserver.status': ({ projectId }) =>
       Promise.resolve({ status: devServers.status(projectId) }),
+
+    // Comments live in the project's `.frisket` folder, found from the project id only.
+    'comments.list': async ({ projectId }) => ({
+      comments: await comments.list(await projects.rootOf(projectId)),
+    }),
+
+    'comments.add': async ({ projectId, element, text }) => ({
+      comment: await comments.add(await projects.rootOf(projectId), element, text),
+    }),
+
+    'comments.resolve': async ({ projectId, commentId, resolved }) => ({
+      comment: await comments.resolve(await projects.rootOf(projectId), commentId, resolved),
+    }),
+
+    'comments.remove': async ({ projectId, commentId }) => {
+      await comments.remove(await projects.rootOf(projectId), commentId);
+      return {};
+    },
+
+    'comments.markSent': async ({ projectId, commentIds }) => ({
+      comments: await comments.markSent(await projects.rootOf(projectId), commentIds),
+    }),
   };
 }
 

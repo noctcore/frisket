@@ -51,6 +51,7 @@ describe('selectionTurn', () => {
     expect(selectionTurn('Make it blue', undefined, [IMAGE], true)).toEqual({
       input: { text: 'Make it blue' },
       selection: null,
+      comments: null,
     });
   });
 
@@ -82,6 +83,49 @@ describe('selectionTurn', () => {
     expect(turn.selection?.html).toHaveLength(SELECTION_CONTEXT_LIMITS.html);
     expect(turn.selection?.trimmed).toEqual(['html']);
     expect(turn.input.text).toContain('(trimmed to the first');
+  });
+});
+
+const COMMENT_CONTEXT: SelectionContextWire = {
+  ...SELECTION,
+  stamp: 'src/sections/Header.tsx:18:9',
+  file: 'app/src/sections/Header.tsx',
+  line: 18,
+  column: 9,
+  tag: 'button',
+  crop: null,
+  cropNote: 'Sent from a comment, so no crop was taken.',
+};
+const COMMENTS = [
+  { comment: 'Two bars read as a pause icon.\nTry three.', selection: COMMENT_CONTEXT },
+  { comment: 'Make this bolder.', selection: { ...SELECTION, crop: null } },
+];
+
+describe('selectionTurn with comments', () => {
+  it('builds one prompt with every comment above its element, and no image', () => {
+    const turn = selectionTurn('Do these', undefined, undefined, true, COMMENTS);
+    const text = turn.input.text;
+    expect(turn.input.images).toBeUndefined();
+    expect(text).toMatch(/^Do these\n/);
+    expect(text).toContain('comments I pinned to 2 elements');
+    expect(text).toContain('## Comment 1\n> Two bars read as a pause icon.\n> Try three.');
+    expect(text).toContain('## Comment 2\n> Make this bolder.');
+    expect(text.indexOf('`src/sections/Header.tsx:18:9`')).toBeLessThan(
+      text.indexOf('## Comment 2'),
+    );
+    expect(text).toContain('`src/sections/Hero.tsx:42:7`');
+    expect(turn.comments).toHaveLength(2);
+    expect(turn.selection).toBeNull();
+  });
+
+  it('refuses the whole request when one comment does not match its stamp', () => {
+    const forged = [
+      COMMENTS[0],
+      { ...COMMENTS[1], selection: { ...SELECTION, crop: null, line: 7 } },
+    ];
+    expect(() => selectionTurn('Do these', undefined, undefined, true, forged as never)).toThrow(
+      'every comment',
+    );
   });
 });
 
@@ -201,11 +245,41 @@ describe('session.send with a selection, through the sidecar', () => {
     ]);
     expect(inputs).toHaveLength(1);
 
+    // Comments sent together are one turn with every comment; a forged one refuses them all.
+    const forgedComments = await request('g', 'session.send', {
+      sessionId,
+      text: 'Do these',
+      comments: [
+        COMMENTS[0],
+        { ...COMMENTS[1], selection: { ...COMMENTS[1]?.selection, line: 9 } },
+      ],
+    });
+    expect(forgedComments).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
+    const withCrop = await request('h', 'session.send', {
+      sessionId,
+      text: 'Do these',
+      comments: [{ ...COMMENTS[0], selection: SELECTION }],
+    });
+    expect(withCrop).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
+    expect(inputs).toHaveLength(1);
+    const commented = await request('e', 'session.send', {
+      sessionId,
+      text: 'Do these',
+      comments: COMMENTS,
+    });
+    expect(commented).toMatchObject({ kind: 'response', result: { turnId: 2 } });
+    await expect.poll(() => inputs.length).toBe(2);
+    expect(inputs[1]?.text).toContain('## Comment 2');
+    expect(inputs[1]?.text).toContain('> Two bars read as a pause icon.');
+    expect(inputs[1]?.images).toBeUndefined();
+
     await request('d', 'session.close', { sessionId });
     await sidecar.shutdown();
     const read = await store.read(root);
     const prompt = read.lines.find((line) => line.kind === 'prompt');
     expect(prompt).toMatchObject({ text: 'Make this bolder', selection: SELECTION });
+    const commentPrompt = read.lines.filter((line) => line.kind === 'prompt').at(1);
+    expect(commentPrompt).toMatchObject({ text: 'Do these', comments: COMMENTS });
     expect(read.skippedLines).toBe(0);
   });
 });
