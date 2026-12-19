@@ -38,8 +38,9 @@ export interface WorkspaceProps {
  * the project's dev server (which runs while the workspace is open) and the inspector beside
  * them. Clicking an element in any proof selects it in all of them; the inspector shows its
  * source and sizes, and the Code view opens on the selection's file and line. Below the
- * selection, the inspector holds the proposal waiting for review; its column is 400 px wide on
- * wide windows so the diff stays readable.
+ * selection, the inspector holds the proposal waiting for review. Beside the proofs the column
+ * is 18rem, and 400 px from 1700 px windows, where the proofs still fit, so the diff reads
+ * better.
  */
 export function Workspace({ client, projectId, devices }: WorkspaceProps) {
   const { server, src, placed, view, setView, reloadKey, reload, toggle, move, zoom } =
@@ -102,7 +103,7 @@ export function Workspace({ client, projectId, devices }: WorkspaceProps) {
           />
         ) : null}
       </div>
-      <div className="grid min-w-0 items-start gap-3 2xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid min-w-0 items-start gap-3 2xl:max-[1700px]:grid-cols-[minmax(0,1fr)_18rem] min-[1700px]:grid-cols-[minmax(0,1fr)_400px]">
         {view === 'code' ? (
           <CodeView client={client} projectId={projectId} target={codeTarget} />
         ) : (
