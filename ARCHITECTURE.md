@@ -564,6 +564,11 @@ then restores the pre-turn tree from the base ref. Only when the base ref is gon
 folder removed, and the log says so. A crashed marker whose record does not match its refs is kept
 the same way as `failed`, so it can still be discarded instead of locking the project.
 
+**Removing a project detaches its sessions.** `projects.remove` unlinks the project's sessions
+from proposals before the removal and again after it, so a session left open never ends a turn
+as a proposal that could no longer be listed; the removal never touches `.frisket/proposals` or
+`refs/frisket/proposals`.
+
 **A turn is refused at once while the last one is still captured.** `session.send` in a project
 with a turn or capture in flight in this sidecar answers `proposal-pending` right away instead of
 waiting behind the capture until its deadline runs out.
