@@ -51,13 +51,13 @@ describe('permission copy', () => {
   });
 
   it('announces the ask, one reminder, then the answer', () => {
-    expect(permissionAnnouncement(block(), 80)).toBe(
+    expect(permissionAnnouncement(block(), false)).toBe(
       'The agent asks to write about.html. It is denied if you do not answer within 90 seconds.',
     );
-    expect(permissionAnnouncement(block(), 12)).toBe(
+    expect(permissionAnnouncement(block(), true)).toBe(
       'The agent asks to write about.html. 30 seconds left to answer.',
     );
-    expect(permissionAnnouncement(block({ status: 'timed-out' }), null)).toBe(
+    expect(permissionAnnouncement(block({ status: 'timed-out' }), false)).toBe(
       'Denied, no answer in 90 seconds: write about.html.',
     );
   });

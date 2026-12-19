@@ -13,8 +13,6 @@ import { StepsGroup } from './StepsGroup.tsx';
 
 /** What a turn's permission cards need from the panel. */
 export interface PermissionControls {
-  /** Seconds until the open request is denied; null when unknown. */
-  readonly secondsLeft: number | null;
   readonly allowSession: boolean;
   readonly onReply: (requestId: string, decision: PermissionDecision) => Promise<void>;
 }
@@ -114,7 +112,6 @@ export function TurnView({
         <PermissionCard
           key={part.block.requestId}
           block={part.block}
-          secondsLeft={part.block.status === 'open' ? permission.secondsLeft : null}
           allowSession={permission.allowSession}
           onReply={(decision) => permission.onReply(part.block.requestId, decision)}
         />

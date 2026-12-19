@@ -97,12 +97,12 @@ export const LAST_CALL_SECONDS = 30;
  * What the panel's live region says about a permission request: the ask when it arrives, a
  * single reminder when it is about to time out, and the answer once it is given.
  */
-export function permissionAnnouncement(block: PermissionBlock, secondsLeft: number | null): string {
+export function permissionAnnouncement(block: PermissionBlock, lastCall: boolean): string {
   if (block.status !== 'open') {
     return `${outcomeText(block.status, block.timeoutMs)}: ${requestAction(block)}.`;
   }
   const ask = `The agent asks to ${requestAction(block)}.`;
-  if (secondsLeft !== null && secondsLeft <= LAST_CALL_SECONDS) {
+  if (lastCall) {
     return `${ask} ${String(LAST_CALL_SECONDS)} seconds left to answer.`;
   }
   return block.timeoutMs === null

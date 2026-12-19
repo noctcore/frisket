@@ -542,7 +542,7 @@ describe('AgentPanel permission prompt', () => {
     push([bashRequest()]);
     const card = screen.getByRole('region', { name: 'Run this command?' });
     expect(within(card).getByText('pnpm build')).toBeTruthy();
-    expect(within(card).getByText('ledgerly')).toBeTruthy();
+    expect(within(card).getByText(CWD)).toBeTruthy();
     expect(within(card).getByText('Bash')).toBeTruthy();
     await user.click(within(card).getByRole('button', { name: label }));
     expect(sent('session.permission-reply')).toEqual([
@@ -621,7 +621,7 @@ describe('AgentPanel permission prompt', () => {
     expect(screen.queryByRole('region', { name: 'Run this command?' })).toBeNull();
     expect(screen.getByText('Denied, no answer in 2 minutes')).toBeTruthy();
     expect(announcer().textContent).toContain(
-      'The agent hit a problem: Nobody answered the permission request in time',
+      'The agent hit a problem: The permission request went unanswered, so the turn stopped.',
     );
   });
 
@@ -683,7 +683,9 @@ describe('AgentPanel permission prompt', () => {
     expect(within(card).getByText(/Cut short/)).toBeTruthy();
     const toggle = within(card).getByRole('button', { name: 'Show all 13 lines' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(within(card).queryByRole('region', { name: 'Changes' })).toBeNull();
     await user.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(within(card).getByRole('region', { name: 'Changes' }).tabIndex).toBe(0);
   });
 });
