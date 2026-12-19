@@ -434,4 +434,29 @@ describe('ClaudeSession', () => {
     expect(done.type).toBe('error');
     expect(calls).toHaveLength(1);
   });
+
+  it('keeps the saved session and says nothing false when a resumed turn fails for another reason', async () => {
+    const { query, calls } = scriptedQuery([
+      [sdk.assistant([], 'authentication_failed'), sdk.failure(['Invalid login'])],
+      [sdk.init(), sdk.success('later')],
+    ]);
+    const provider = new ClaudeProvider({
+      query,
+      locate: () => '/bin/claude',
+      runner: readyRunner,
+      env: { PATH: '/bin' },
+    });
+    const session = await provider.startSession({ cwd: '/work', resumeSessionId: 'saved-1' });
+    const events: SessionEvent[] = [];
+    session.onEvent((event) => events.push(event));
+    const done = await session.send({ text: 'hi' }).finished;
+    expect(done).toMatchObject({ type: 'error', code: 'not-authenticated' });
+    expect(calls).toHaveLength(1);
+    expect(events.some((event) => event.type === 'text')).toBe(false);
+    expect(session.providerSessionId).toBeNull();
+    // The next turn still resumes the saved conversation.
+    await session.send({ text: 'again' }).finished;
+    await session.close();
+    expect(calls[1]?.resume).toBe('saved-1');
+  });
 });
