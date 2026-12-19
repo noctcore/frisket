@@ -46,8 +46,8 @@ function checkResolved(rules: PathRules, real: string, rootReal: string): void {
  * when a segment is a short name). Both the root and the file are resolved with the native
  * realpath; the resolved file must land inside the root with no hidden segment, so a link inside
  * the project can point the read neither outside it nor at `.git`, `.env` or `.frisket`. Only a
- * regular file is opened (a FIFO would block the open), without following a final link where the
- * platform can (`O_NOFOLLOW`). After the open the path is resolved and checked again, and the
+ * regular file is read: the open does not wait on a FIFO (`O_NONBLOCK`) and the handle must be a
+ * file, and it does not follow a final link where the platform can (`O_NOFOLLOW`). After the open the path is resolved and checked again, and the
  * file it names must be the opened handle (same device and inode, neither zero), so a folder on
  * the way swapped for a link between the check and the open is refused on every platform. A file
  * with more than one hard link is refused (it may be a file outside the project), and so is one
@@ -77,10 +77,6 @@ export async function readProjectFile(
     throw unavailable('The file does not exist.');
   });
   checkResolved(rules, real, rootReal);
-  const before = await lstat(real).catch(() => {
-    throw unavailable('The file does not exist.');
-  });
-  if (!before.isFile()) throw unavailable('This is not a file.');
 
   const flags = constants.O_RDONLY | (NO_FOLLOW ?? 0) | (NON_BLOCK ?? 0);
   const handle = await open(real, flags).catch(() => {

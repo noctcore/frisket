@@ -1006,7 +1006,7 @@ later overlay talks to the shell with `postMessage`, which needs no token.
 path }`: a relative path with `/` separators and no `.`, `..` or dot-prefixed segment (on Windows
 also no short name such as `GIT~1`), resolved with the native realpath under the project's real
 root. The resolved path must also have no dot-prefixed segment, so a link inside the project
-cannot reach `.git`, `.env` or `.frisket`. Only a regular file is opened (a FIFO would block),
+cannot reach `.git`, `.env` or `.frisket`. Only a regular file is read (the open does not wait on a FIFO),
 without following a final link where the platform can; after the open the path is resolved and
 checked again and must name the opened file (same device and inode, neither zero), so a folder
 swapped for a link in between is refused. A file with more than one hard link, over 256 KiB, or
