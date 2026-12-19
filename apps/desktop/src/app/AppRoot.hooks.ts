@@ -9,9 +9,9 @@ export const ANNOUNCE_DELAY_MS = 100;
 /**
  * After each navigation to a new screen, moves focus to its heading and returns the text for the
  * shell's live region, so keyboard and screen reader users know the screen changed. Waits until
- * the route has resolved, so the new screen is on the page. The text is
- * cleared first and set after {@link ANNOUNCE_DELAY_MS}, so two screens with the same title are
- * both announced.
+ * the route has resolved, so the new screen is on the page. The text is cleared
+ * first and set after {@link ANNOUNCE_DELAY_MS}, so two screens with the same title are both
+ * announced.
  */
 export function useRouteAnnouncement(): string {
   const resolved = useRouterState({
