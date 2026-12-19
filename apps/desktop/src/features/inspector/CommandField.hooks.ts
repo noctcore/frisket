@@ -5,8 +5,9 @@ import { useAgentChat } from '../agent/AgentPanel.hooks.ts';
 import type { CaptureOutcome } from '../selection/selection.hooks.ts';
 import type { Selection } from '../selection/selection-store.ts';
 import { elementKind } from '../selection/selection-text.ts';
+import { useProposals } from '../proposals/Proposals.hooks.ts';
+import { proposalStoreFor } from '../proposals/proposal-store.ts';
 import { commandRequest } from './command-request.ts';
-import { useProposalWaiting } from './ProposalWaiting.hooks.ts';
 
 /** Why the command field cannot send now, in the words it shows. */
 export const COMMAND_BLOCKED = {
@@ -47,10 +48,9 @@ export function useSelectionCommand(
   capture: (selection: Selection) => Promise<CaptureOutcome>,
 ): SelectionCommand {
   const chat = useAgentChat(client, cwd, projectId, false);
-  const last = chat.lastTurn;
-  const endedTurn =
-    last === null || last.status === 'running' ? '' : `${String(last.turnId)}:${last.status}`;
-  const proposal = useProposalWaiting(client, projectId, endedTurn);
+  // The project's waiting proposal, shared with the proposal panel: it clears on Apply and
+  // Discard there and follows every turn through `proposals.changed`.
+  const waiting = useProposals(client, projectId).proposal !== null;
   const [draft, setDraft] = useState('');
   const [phase, setPhase] = useState<CommandPhase>('idle');
   const [failed, setFailed] = useState(false);
@@ -60,7 +60,7 @@ export function useSelectionCommand(
       ? COMMAND_BLOCKED.noSelection
       : cwd === null
         ? COMMAND_BLOCKED.opening
-        : proposal.waiting
+        : waiting
           ? COMMAND_BLOCKED.proposal
           : chat.running
             ? COMMAND_BLOCKED.running
@@ -68,7 +68,6 @@ export function useSelectionCommand(
   const busy = phase !== 'idle' || chat.sending;
 
   const { send } = chat;
-  const { recheck } = proposal;
   const submit = useCallback(() => {
     const text = draft.trim();
     if (text.length === 0 || selection === null || blocked !== null || busy) return;
@@ -84,13 +83,13 @@ export function useSelectionCommand(
         else {
           setFailed(true);
           // A refusal may be a proposal that appeared since the last look.
-          recheck();
+          void proposalStoreFor(client).load(projectId);
         }
       })
       .finally(() => {
         setPhase('idle');
       });
-  }, [blocked, busy, capture, draft, recheck, selection, send]);
+  }, [blocked, busy, capture, client, draft, projectId, selection, send]);
 
   return {
     selected: selection !== null,
