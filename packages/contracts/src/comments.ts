@@ -34,13 +34,22 @@ export const CommentIdSchema = z.string().regex(/^[a-z0-9-]{8,64}$/);
 /** No control characters but line breaks and tabs: a comment may have several lines. */
 const HIDDEN = new RegExp(HIDDEN_CHARACTER_SOURCE, 'u');
 
+/** Said when a comment holds characters that do not show as themselves. */
+export const COMMENT_HIDDEN_CHARACTERS_MESSAGE =
+  'This comment has hidden characters (for example joined emoji). Remove them to save.';
+
+/** True when the text holds a control or hidden character (tab, line feed and CRLF are fine). */
+export function commentHasHiddenCharacters(text: string): boolean {
+  return HIDDEN.test(text.replaceAll('\r\n', '\n'));
+}
+
 /** What a person wrote on an element: not blank, at most {@link COMMENT_TEXT_MAX} code units. */
 export const CommentTextSchema = z
   .string()
   .max(COMMENT_TEXT_MAX)
   .refine((value) => value.trim().length > 0, 'must not be blank')
   .refine(
-    (value) => !HIDDEN.test(value.replaceAll('\r\n', '\n')),
+    (value) => !commentHasHiddenCharacters(value),
     'must not hold control or hidden characters',
   );
 

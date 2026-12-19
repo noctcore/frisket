@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 import {
   type CommentElement,
+  COMMENT_HIDDEN_CHARACTERS_MESSAGE,
+  commentHasHiddenCharacters,
   CommentTextSchema,
   COMMENTS_FILE_MAX_BYTES,
   COMMENTS_FILE_VERSION,
@@ -177,6 +179,8 @@ async function writeComments(
   });
   if (info !== null && !info.isFile()) throw unavailable();
   const before = await statFolder(folder, { bigint: true });
+  // The folder must be a real one at this look too, not a link swapped in since the check above.
+  if (before.isSymbolicLink() || !before.isDirectory()) throw unavailable();
   await writeFileAtomic(path, text);
   // `.frisket` must still be the folder the write began in; if it was swapped meanwhile the write
   // may have landed elsewhere, so nothing is claimed and the call is refused.
@@ -241,7 +245,12 @@ export function createCommentStore(options: CommentStoreOptions = {}): CommentSt
           throw new ProjectOperationError('invalid-input', 'The element stamp is not usable.');
         }
         if (!CommentTextSchema.safeParse(text).success) {
-          throw new ProjectOperationError('invalid-input', 'The comment text is not usable.');
+          throw new ProjectOperationError(
+            'invalid-input',
+            commentHasHiddenCharacters(text)
+              ? COMMENT_HIDDEN_CHARACTERS_MESSAGE
+              : 'The comment text is not usable.',
+          );
         }
         const comments = await load(root);
         if (comments.length >= maxComments) {

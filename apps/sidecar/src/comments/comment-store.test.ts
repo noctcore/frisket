@@ -223,6 +223,34 @@ describe('the comment store', () => {
     expect(await codeOf(store.add(root, ELEMENT, 'raced'))).toBe('comments-unavailable');
   });
 
+  it('refuses the write when .frisket was swapped for a link before the write', async () => {
+    const real = await import('node:fs/promises');
+    const store = createCommentStore({
+      ...options,
+      lstat: ((path: string, opts?: object) =>
+        real.lstat(path, opts as never).then((info) =>
+          path.endsWith('.frisket')
+            ? {
+                isSymbolicLink: () => true,
+                isDirectory: () => false,
+                dev: info.dev,
+                ino: info.ino,
+              }
+            : info,
+        )) as never,
+    });
+    expect(await codeOf(store.add(root, ELEMENT, 'swapped'))).toBe('comments-unavailable');
+    expect(await readdir(join(root, '.frisket'))).toEqual([]);
+  });
+
+  it('says why a comment with joined emoji is refused', async () => {
+    const store = createCommentStore(options);
+    const error = await store
+      .add(root, ELEMENT, 'a\u{1F468}\u200d\u{1F469}')
+      .catch((e: unknown) => e);
+    expect((error as ProjectOperationError).message).toContain('hidden characters');
+  });
+
   it('removes old leftover temp files of a write and keeps everything else', async () => {
     await mkdir(join(root, '.frisket'));
     const stale = join(root, '.frisket', '.comments.json.abc123def456.tmp');

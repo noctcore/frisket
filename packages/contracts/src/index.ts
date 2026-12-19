@@ -297,6 +297,8 @@ export {
   COMMENT_TEXT_MAX,
   type CommentElement,
   CommentElementSchema,
+  COMMENT_HIDDEN_CHARACTERS_MESSAGE,
+  commentHasHiddenCharacters,
   CommentIdSchema,
   CommentResultSchema,
   COMMENTS_FILE_MAX_BYTES,
