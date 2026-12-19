@@ -134,18 +134,22 @@ function CommentRow({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           {isOpen ? <CommentNumber number={number} /> : <ResolvedMark />}
-          <button
-            type="button"
-            disabled={!isOpen || shown.place === 'orphaned'}
-            aria-pressed={isOpen ? view.active === comment.id : undefined}
-            onClick={() => {
-              view.setActive(view.active === comment.id ? null : comment.id);
-            }}
-            className="focus-ring -mx-1 min-w-32 flex-[1_1_8rem] truncate rounded-ctl px-1 text-left font-medium text-ink enabled:hover:bg-surface-2 disabled:cursor-default"
-          >
-            <span className="sr-only">{isOpen ? 'Show on the proof: ' : ''}</span>
-            {name}
-          </button>
+          {/* Holds room for the name, so the source line and actions wrap before it is cut;
+              the button inside stays as wide as the name, and so does its hover. */}
+          <div className="flex min-w-32 flex-[1_1_8rem]">
+            <button
+              type="button"
+              disabled={!isOpen || shown.place === 'orphaned'}
+              aria-pressed={isOpen ? view.active === comment.id : undefined}
+              onClick={() => {
+                view.setActive(view.active === comment.id ? null : comment.id);
+              }}
+              className="focus-ring -mx-1 max-w-full truncate rounded-ctl px-1 text-left font-medium text-ink enabled:hover:bg-surface-2 disabled:cursor-default"
+            >
+              <span className="sr-only">{isOpen ? 'Show on the proof: ' : ''}</span>
+              {name}
+            </button>
+          </div>
           {/* The source line and the actions wrap as one right-aligned group, inside the row. */}
           <div className="-my-1 -mr-1 ml-auto flex min-w-0 flex-wrap items-center justify-end">
             <span className="mono mr-2 text-ink-2" title={where}>
