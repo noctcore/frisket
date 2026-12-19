@@ -1231,7 +1231,11 @@ when the element is gone.
 - **The list.** The inspector's Comments section is the keyboard path to every comment: the open
   ones numbered like their pins, each with a box to check, its element and line, its text, when it
   was sent, Resolve and Remove; the resolved ones in a closed `details`, each with Reopen. A
-  resolved comment loses its pin and stays in the file with its time.
+  resolved comment loses its pin and stays in the file with its time. Remove asks in the row first,
+  with Keep focused where the Remove button was, so a second press keeps the comment. When a comment
+  leaves a list (Resolve, Reopen, Remove), focus goes to the row that takes its place, or to the
+  section when the list is empty; closing a card returns focus to its pin, and Resolve on a card
+  moves it to the next pin on that proof.
 - **Send to agent.** One or several open comments (at most 10) go as one turn on the project's
   agent conversation, waiting like the command field while a turn runs, a proposal waits or the
   folder opens. For each one the shell asks a shown proof that has the element for a `capture`, as
@@ -1255,8 +1259,8 @@ cropped comment refused, the transcript), `selection-context.test.ts` (the comme
 `proof-message-gate.test.ts` (pin rects through the gate), `pin-rects.test.ts` (orphaned only
 when every answering proof lost it), `comment-request.test.ts` (one request without crops,
 numbering, pins once per element) and `Workspace.test.tsx` (pins drawn and opened, an orphaned
-comment kept in the list, Resolve, comment mode through the gate, Enter and Escape in the
-composer).
+comment kept in the list, Resolve, Remove asking first, focus after Resolve, Reopen, Remove and
+closing a card, comment mode through the gate, Enter and Escape in the composer).
 
 ## The gate
 
