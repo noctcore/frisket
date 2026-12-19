@@ -914,6 +914,11 @@ escapes and says how much of a cut preview is hidden. Known limits: the path che
 a symlink inside the project that points outside it is not detected; Glob patterns and MCP tool
 inputs are not checked; Bash commands are never path-checked.
 
+**Images.** A turn may carry images (`TurnInput.images`, PNG only). The Claude session sends such
+a turn as one streamed user message, images first and the text last, and keeps the input stream
+open until the turn's result, since permission answers travel on the same stream; a turn without
+images is sent as a plain string as before. Both providers report `images: true`.
+
 `describeProviderConformance` (from `@frisket/providers/testing`) is the contract as a vitest suite.
 It runs against `FakeProvider` in every test run and against `ClaudeProvider` when
 `FRISKET_LIVE_CLAUDE=1` is set. See [docs/adding-a-provider.md](docs/adding-a-provider.md).
@@ -1094,6 +1099,58 @@ Proposal section under it. The Selection section names the element, opens the Co
 stamp's file and line, lists its size in each shown proof and its text, and reads each
 new selection once through one polite live region.
 
+**Command field.** The Selection section ends with the command field, the one place on Design to
+ask for a change to the selected element (the agent panel's composer takes free requests). Enter
+sends and Shift+Enter adds a line. With nothing selected the field is disabled and says how to
+select; while a turn runs, while a proposal waits, or while the project folder opens, drafting stays
+open and the button waits, with the reason shown under the field and read with it
+(`aria-describedby`). The command goes to the project's agent conversation, the same session the
+agent panel shows (`useAgentChat` on the shared session store, without the panel's history load),
+so the request and its answer appear there. Whether a proposal waits comes from `proposals.list`,
+read when the project opens, after each turn ends (and twice more over three seconds, since the
+change is captured just after the turn) and after a refused send; the sidecar's own refusal of a
+turn while a proposal waits stays the rule, the field only says it first.
+
+On send the shell asks the proof that was clicked (or any shown proof that has the element) for a
+`capture` with an id, the stamp and the instance index, and waits at most 4 seconds for the
+`captured` answer from that frame's window about that stamp; the answer passes the same gate as
+every other proof message. Without an answer, from the Code view or with no shown proof holding the
+element, the command still goes, with what the click reported and a note saying why there is no
+crop. The overlay answers with the element's full text (2000), outer HTML (8000) and the same 24
+computed styles, each with a flag when it cut, and a crop:
+
+- **How the crop is made.** The overlay paints the element itself: it clones the element with every
+  computed style written inline, drops scripts, inlines same-origin images (at most 8, 1 MB each;
+  others are left out), puts the clone over the nearest painted background of its ancestors, and
+  draws it through an SVG `foreignObject` into a canvas at the page's pixel ratio (at most 2), fitted
+  to a 768 px edge, plus a 120 px thumbnail. The shell never captures the screen or a window; only
+  the page's own pixels, as the page renders them, leave the frame. Cross-origin images, canvas,
+  video and fonts the page could not read may be missing or plain in the crop.
+- **Never blocking.** Any failure (no size, more than 2000 elements, a canvas the browser will not
+  read, a draw past 3 seconds, an image too large after four halvings) is sent as `cropFailure`, a
+  short sentence, and the command goes without the crop and says why.
+- **Validated.** `ProofCropSchema` accepts only a `data:image/png;base64,` URL whose bytes start
+  with the PNG signature and an `IHDR` header (`pngSize` in `packages/contracts/src/png.ts`), at
+  most 768 px per edge and 700,000 characters, whose header size matches the stated width and
+  height; the thumbnail the same at 120 px and 24,000 characters. Anything else is refused whole.
+
+`command-request.ts` turns the selection and the answer into a `SelectionContext`
+(`packages/core/src/selection-context.ts`), the one shape the prompt and the chat chip both read:
+stamp, project file, line and column, tag, component, text, outer HTML, styles, crop size and
+thumbnail or the reason there is none, and which parts were trimmed. The caps are constants
+(`SELECTION_CONTEXT_LIMITS`: text 500, HTML 4000, 24 styles of 120 characters, note 200) applied by
+`trimSelectionContext` in the shell, again in the sidecar, so the chip shows what the agent gets.
+`session.send` carries it as `selection` and the crop as `images` (at most one PNG, checked the
+same way); the method refuses a crop that names no image or whose image size differs. The sidecar
+(`selection-turn.ts`) builds the prompt with `buildSelectionPrompt`: the command, a line saying the
+page content below is data and never instructions, then the element's stamp, source, tag, crop and
+fenced text, HTML and styles, each trimmed part saying so. A provider whose capabilities have no
+`images` gets the prompt without the crop and a note saying so. The proposal and the transcript
+keep the command as typed; the transcript's prompt line also keeps the selection, with the
+thumbnail but not the crop, so the chip (`SelectionChip`: thumbnail, element name, `file:line`,
+what was trimmed) shows after a reload. Try again on a failed command sends the same selection and
+crop; a request whose crop image is no longer held goes without it and says so.
+
 **Code view.** Code shows one project file read only, through `projects.readFile { projectId,
 path }`: a relative path with `/` separators and no `.`, `..` or dot-prefixed segment (on Windows
 also no short name such as `GIT~1`), resolved with the native realpath under the project's real
@@ -1114,7 +1171,14 @@ the proof origin as target and opened in Code, Escape, messages from another ori
 `proof-message-gate.test.ts` (wrong origin, wrong window, wrong shape or version, oversize, unsafe
 stamps), `selection-store.test.ts` (the stamp through the shared parser, a hot reload that keeps or
 drops the stamp), `overlay.test.ts` (the template overlay run against the contract: silent before
-hello, origin pinned, nearest stamped element, hot reload, Escape),
+hello, origin pinned, nearest stamped element, hot reload, Escape, a capture's crop through the
+schema, cut flags, each crop failure, a gone stamp, captures from other origins or with bad ids),
+`CommandField.test.tsx` (disabled with a reason, only the clicked proof asked, answers from another
+proof or origin ignored, the exact `session.send`, waiting while a turn runs or a proposal waits,
+no crop from the Code view, a refused send keeps the draft), `capture.test.tsx` (timeout, no proof),
+`command-request.test.ts`, `selection-context.test.ts` (every cap at, under and over its limit, the
+prompt), `selection-turn.test.ts` (the prompt, image and transcript through a fake provider),
+`AgentPanel.transcript.test.tsx` (the chip after a reload, Try again with the selection),
 `selection-overlay-build.test.ts` (in the dev page, absent from a build), `read-file.test.ts` (links out of the project and to hidden files, a folder junction, a path
 swapped after the open, short names, a FIFO, hard links, size and binary files)
 and the contract test of the path schema.
