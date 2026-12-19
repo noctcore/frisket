@@ -111,11 +111,12 @@ export const WIRE_SAMPLES: {
       id: 'r5',
       result: {
         settings: {
-          version: 2,
+          version: 3,
           projectsFolder: 'C:\\Users\\me\\Frisket',
           defaultProviderId: 'claude',
           defaultModel: null,
           permissionMode: 'ask-before-shell',
+          proposalMode: 'propose-first',
           allowApiKey: false,
           theme: 'system',
           claudePath: null,
@@ -243,6 +244,26 @@ export const WIRE_SAMPLES: {
             ],
           },
         },
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'proposals.changed',
+        projectId: 'ledgerly-4f2a',
+        prompt: 'Make the hero button 48 px tall on phones',
+        appliedCommit: '3f2c9a1e8b7d6c5f4a3b2c1d0e9f8a7b6c5d4e3f',
+      },
+    },
+    {
+      v: 1,
+      kind: 'event',
+      event: {
+        type: 'proposals.changed',
+        projectId: 'ledgerly-4f2a',
+        prompt: 'Make the hero button 48 px tall on phones',
+        applyError: 'Apply was refused: src/App.tsx was committed after the turn',
       },
     },
     {

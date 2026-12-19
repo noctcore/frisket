@@ -100,3 +100,23 @@ export const ProposalsCompareParamsSchema = ProposalRefParamsSchema.extend({
   show: ProposalViewSchema,
 });
 export const ProposalsCompareResultSchema = z.object({ proposal: ProposalSchema });
+
+/**
+ * Pushed when a project's proposals changed without a request from the UI: a turn's change was
+ * captured (or found empty), or recovered on open. With the `apply-directly` setting the sidecar
+ * applies the captured change itself and says how that went here.
+ */
+export const ProposalsChangedEventSchema = z.object({
+  type: z.literal('proposals.changed'),
+  projectId: ProjectIdSchema,
+  /** The prompt of the turn that just ended, so the UI can place a note after that turn. */
+  prompt: z.string(),
+  /** Apply directly committed the turn's change as this commit; nothing waits any more. */
+  appliedCommit: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
+  /** Apply directly failed, so the proposal waits for review; the reason, for the person. */
+  applyError: z.string().optional(),
+});
+export type ProposalsChangedEvent = z.infer<typeof ProposalsChangedEventSchema>;

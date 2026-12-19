@@ -9,7 +9,7 @@ import { ProviderIdSchema } from './provider.ts';
  * read into (a renamed or removed field, a new value with no default) bumps it and adds a
  * migration from the previous version in the sidecar.
  */
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
 
 /** The app theme. `system` follows the OS; the others pin `[data-theme]` on the root. */
 export const ThemeSchema = z.enum(['system', 'light', 'dark']);
@@ -26,6 +26,17 @@ export type Theme = z.infer<typeof ThemeSchema>;
  */
 export const PermissionModeSchema = z.enum(['always-ask', 'ask-before-shell', 'trust-project']);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+
+/**
+ * What happens to an agent turn's change in a project.
+ *
+ * - `propose-first`: the change waits as a proposal with a diff until the person applies,
+ *   compares or discards it. The default.
+ * - `apply-directly`: the change is applied (one commit) as soon as the turn ends. It is still
+ *   captured as a proposal first, so a failed Apply leaves it waiting for review instead.
+ */
+export const ProposalModeSchema = z.enum(['propose-first', 'apply-directly']);
+export type ProposalMode = z.infer<typeof ProposalModeSchema>;
 
 /**
  * The steps of onboarding, in order. The first two are built; the other three arrive with the
@@ -54,6 +65,7 @@ export const SettingsSchema = z.strictObject({
   /** The model new sessions use, or null for the provider's default. */
   defaultModel: z.string().min(1).nullable(),
   permissionMode: PermissionModeSchema,
+  proposalMode: ProposalModeSchema,
   /**
    * Forward `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` to the agent CLI. Off by default, so a
    * key in the environment never overrides the subscription login and bills an API account.
@@ -77,6 +89,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultProviderId: 'claude',
   defaultModel: null,
   permissionMode: 'ask-before-shell',
+  proposalMode: 'propose-first',
   allowApiKey: false,
   theme: 'system',
   claudePath: null,
