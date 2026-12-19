@@ -51,3 +51,12 @@ the React plugin. Its `sourceStamps` plugin adds `data-src="<file>:<line>:<colum
 element on the dev server only, so no component file carries a stamp by hand and a production
 build has none. The format and how selection reads it: ARCHITECTURE.md, Starter templates, Source
 stamps. The smoke test checks both the dev stamps and their absence from the build.
+
+## Selection overlay
+
+`frisket/overlay.ts` is the script that lets a person pick an element in a Frisket proof. The
+`selectionOverlay` plugin in `frisket/plugins.ts` adds it to the page on the dev server only; a
+production build never loads it (checked by `packages/templates` and the smoke test). Its messages
+follow `packages/contracts/src/proof-messages.ts`, and the desktop tests run it against that
+schema. How the studio trusts those messages: ARCHITECTURE.md, The workspace and its proofs,
+Selection.

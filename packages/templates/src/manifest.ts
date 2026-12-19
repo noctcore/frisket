@@ -38,6 +38,7 @@ export const LANDING_TEMPLATE: TemplateManifest = {
   packageManager: 'pnpm',
   files: [
     '.gitignore',
+    'frisket/overlay.ts',
     'frisket/plugins.ts',
     'index.html',
     'package.json',

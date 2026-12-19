@@ -82,6 +82,10 @@ async function smoke(template: TemplateManifest, root: string): Promise<void> {
     ![html, ...js].some((text) => text.includes('data-src') || text.includes('data-component')),
     'the production build carries no source stamps',
   );
+  check(
+    ![html, ...js].some((text) => /installOverlay|frisket\/overlay|frisket-overlay/.test(text)),
+    'the production build carries no selection overlay',
+  );
   await checkDevStamps(written.appRoot);
   console.log(`\n${template.id}: installed, built and checked`);
 }
