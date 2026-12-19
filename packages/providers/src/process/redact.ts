@@ -23,10 +23,11 @@ const SECRET_PATTERNS: readonly [RegExp, string][] = [
     '$1[redacted]',
   ],
   // key=value, key: value and "key": "value", with an optional quote around either side.
+  // Quoted values may hold escaped quotes or never close; a bare value runs to a space or quote.
   [
     new RegExp(
-      `(["']?[\\w-]{0,32}${KEYWORD}[\\w-]{0,32}["']?\\s{0,8}[=:]\\s{0,8})("[^"\\n]{0,256}"|'[^'\\n]{0,256}'|[^\\s,}"']{1,256})`,
-      'gi',
+      `(["']?[\\w-]{0,32}${KEYWORD}[\\w-]{0,32}["']?\\s{0,8}[=:]\\s{0,8})("(?:[^"\\\\\\n]|\\\\.){0,256}"|'(?:[^'\\\\\\n]|\\\\.){0,256}'|"[^"\\n]{0,256}$|'[^'\\n]{0,256}$|[^\\s"']{1,256})`,
+      'gim',
     ),
     '$1[redacted]',
   ],

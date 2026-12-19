@@ -378,10 +378,13 @@ describe('ClaudeSession', () => {
     "process.stdin.once('data', () => { console.error('%MSG%'); process.exit(1); });";
 
   it('waits for the end of stderr from the moment the turn fails, not from the spawn', async () => {
-    // The SDK reports the failure well after the 500 ms bound of a wait that began at the spawn;
-    // the CLI writes its last words only when cued, just before the failure.
+    // The SDK reports the failure well after the 500 ms bound of a wait that began at the spawn.
+    // On the cue the CLI writes `first` at once and its last words 150 ms later, after the turn
+    // already failed, so only a wait that starts at the failure and lasts a while sees them.
     const session = failingSession(
-      [WRITE_ON_CUE.replace('%MSG%', 'late last words')],
+      [
+        "process.stdin.once('data', () => { console.error('first'); setTimeout(() => { console.error('late last words'); process.exit(1); }, 150); });",
+      ],
       async (kids) => {
         await wait(700);
         kids[0]?.stdin?.write('go');
