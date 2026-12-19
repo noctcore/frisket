@@ -67,10 +67,22 @@ export function resolveInvocation(
   return { file: program, args: [...args], verbatim: false };
 }
 
-export const nodeCommandRunner: CommandRunner = (program, args, options = {}) => {
+/** A runner for `platform`; a program that cannot run safely there fails without spawning. */
+export function createCommandRunner(platform: NodeJS.Platform = process.platform): CommandRunner {
+  return (program, args, options = {}) => runProgram(program, args, options, platform);
+}
+
+export const nodeCommandRunner: CommandRunner = createCommandRunner();
+
+const runProgram = (
+  program: string,
+  args: readonly string[],
+  options: RunOptions,
+  platform: NodeJS.Platform,
+): Promise<CommandResult> => {
   let invocation: Invocation;
   try {
-    invocation = resolveInvocation(program, args);
+    invocation = resolveInvocation(program, args, platform);
   } catch (error) {
     const failure = error instanceof Error ? error.message : String(error);
     return Promise.resolve({ exitCode: null, stdout: '', stderr: '', failure });

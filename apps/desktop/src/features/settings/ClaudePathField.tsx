@@ -5,7 +5,9 @@ import { useId } from 'react';
 import { cx } from '../../components/cx.ts';
 import { Button } from '../../components/index.ts';
 import type { PickedGrant } from '../../lib/pick-grant.ts';
-import { PATH_ISSUE_COPY } from './copy.ts';
+import { detectOs } from '../first-boot/install-commands.ts';
+import { platformString } from '../first-boot/FirstBoot.hooks.ts';
+import { pathIssueCopy } from './copy.ts';
 import { type PathTest, useCliPick } from './Settings.hooks.ts';
 
 export interface ClaudePathFieldProps {
@@ -28,7 +30,10 @@ function testResult(pathTest: PathTest, grantId: string): { text: string; ok: bo
   const detection = pathTest.detection;
   if (detection === undefined) return { text: 'The CLI was not reported.', ok: false };
   if (detection.pathOverrideIssue !== undefined) {
-    return { text: PATH_ISSUE_COPY[detection.pathOverrideIssue], ok: false };
+    return {
+      text: pathIssueCopy(detection.pathOverrideIssue, detectOs(platformString())),
+      ok: false,
+    };
   }
   if (!detection.installed) return { text: 'No claude CLI answered at that path.', ok: false };
   const version =
@@ -54,7 +59,7 @@ export function ClaudePathField({
   const candidate = pick.status === 'picked' ? pick.candidate : null;
   const savedIssue =
     saved !== null && detection?.pathOverrideIssue !== undefined
-      ? `${PATH_ISSUE_COPY[detection.pathOverrideIssue]}${
+      ? `${pathIssueCopy(detection.pathOverrideIssue, detectOs(platformString()))}${
           detection.executablePath === undefined
             ? ''
             : ` Frisket keeps using ${detection.executablePath}.`

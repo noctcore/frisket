@@ -66,6 +66,7 @@ describe('checkExecutable on Windows', () => {
   const options = {
     platform: 'win32' as const,
     env: { PATHEXT: '.EXE;.CMD' },
+    realpath: (path: string) => path,
     stat: (path: string) =>
       files.has(path)
         ? { isFile: () => true }
@@ -97,6 +98,8 @@ describe('checkExecutable on Windows', () => {
   it.each([
     '\\\\nas\\share\\claude.exe',
     '//nas/share/claude.exe',
+    '\\/host/share/claude.exe',
+    '/\\host/share/claude.exe',
     '\\\\?\\UNC\\nas\\share\\claude.exe',
     '\\\\?\\C:\\Tools\\claude.exe',
     '\\\\.\\pipe\\claude',
@@ -116,6 +119,14 @@ describe('checkExecutable on Windows', () => {
     };
     expect(checkExecutable(path, watching)).toEqual({ ok: false, issue: 'network-path' });
     expect(touched).toEqual([]);
+  });
+
+  it('refuses a drive-letter path whose real path cannot be resolved, failing closed', () => {
+    const unresolved = { ...options, realpath: () => null };
+    expect(checkExecutable('C:\\Tools\\claude.exe', unresolved)).toEqual({
+      ok: false,
+      issue: 'network-path',
+    });
   });
 
   it('refuses a mapped network drive, which resolves to a UNC path', () => {

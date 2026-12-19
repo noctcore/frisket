@@ -568,8 +568,9 @@ typed: the settings screen's Choose button opens it, tests the pick at once with
 `providers.detect { candidateGrantId }` (which does not use the grant up) and Save stores it with
 `settings.update { claudePath: { grantId } }`. The CLI status beside the settings is the
 first boot card with Re-check, on the same detection hook. On Windows the check also refuses
-network locations before touching them (UNC and device paths, and a mapped network drive once
-resolved: issue `network-path`), a `%` in the path, and a file without a `.exe`, `.cmd`, `.bat` or
+network locations: UNC and device paths are refused before touching them; mapped drives and links
+are refused after resolving, and a file whose real path cannot be resolved (WebDAV and WinFsp
+drivers) is refused too, failing closed (issue `network-path`). It also refuses a `%` in the path, and a file without a `.exe`, `.cmd`, `.bat` or
 `.com` extension (issue `not-executable`).
 
 Residual risk: the webview can no longer name an executable; it needs a `claude-cli` grant, which
