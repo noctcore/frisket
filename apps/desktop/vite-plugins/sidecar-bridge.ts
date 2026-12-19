@@ -53,6 +53,9 @@ export function shellOnlyReply(id: string, method: string): string | null {
   });
 }
 
+/** Names the dev page's origins to the sidecar, which passes them to each proof's dev server. */
+export const STUDIO_ORIGIN_ENV = 'FRISKET_STUDIO_ORIGIN';
+
 /** The origins the dev page is served from. */
 export function allowedOrigins(port: number): ReadonlySet<string> {
   return new Set([`http://127.0.0.1:${String(port)}`, `http://localhost:${String(port)}`]);
@@ -169,9 +172,14 @@ export function sidecarBridge(): Plugin {
     }
   };
 
-  const start = (): ChildProcessWithoutNullStreams => {
+  const start = (port: number): ChildProcessWithoutNullStreams => {
     streams.send('sidecar-status', { state: 'starting' });
-    const proc = spawn('bun', ['run', SIDECAR_ENTRY], { stdio: 'pipe', windowsHide: true });
+    // The proofs' dev servers let only this page frame them and talk to their overlay.
+    const proc = spawn('bun', ['run', SIDECAR_ENTRY], {
+      stdio: 'pipe',
+      windowsHide: true,
+      env: { ...process.env, [STUDIO_ORIGIN_ENV]: [...allowedOrigins(port)].join(' ') },
+    });
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (chunk: string) => {
       buffered += chunk;
@@ -199,7 +207,7 @@ export function sidecarBridge(): Plugin {
     return proc;
   };
 
-  const relay = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const relay = async (req: IncomingMessage, res: ServerResponse, port: number): Promise<void> => {
     const { method, params } = JSON.parse(await readBody(req)) as {
       method: string;
       params: unknown;
@@ -212,7 +220,7 @@ export function sidecarBridge(): Plugin {
       res.end(refused);
       return;
     }
-    child ??= start();
+    child ??= start(port);
     const line = await new Promise<string>((resolve) => {
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -252,7 +260,7 @@ export function sidecarBridge(): Plugin {
           res.end();
           return;
         }
-        relay(req, res).catch((error: unknown) => {
+        relay(req, res, port).catch((error: unknown) => {
           res.statusCode = 500;
           res.end(String(error));
         });
