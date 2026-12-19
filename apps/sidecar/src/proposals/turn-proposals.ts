@@ -1,4 +1,4 @@
-import type { Proposal, ProposalView } from '@frisket/contracts';
+import type { Proposal, ProposalsChangedEvent, ProposalView } from '@frisket/contracts';
 import type { ProviderSession, TurnHandle } from '@frisket/providers';
 
 import { realpath, stat } from 'node:fs/promises';
@@ -60,7 +60,17 @@ export interface TurnProposalsDeps {
   readonly realpath?: (path: string) => Promise<string>;
   /** Called after a turn's proposal is captured or found empty; for tests. */
   readonly onCaptured?: (proposal: Proposal | null) => void;
+  /**
+   * Whether a captured proposal is applied right away (the `apply-directly` setting), read when
+   * each turn ends so a change in settings counts from the next turn.
+   */
+  readonly applyDirectly?: () => boolean;
+  /** Tells the UI a project's proposals changed after a turn, and how Apply directly went. */
+  readonly emit?: (event: ProposalsChangedEvent) => void;
 }
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
   const { store } = deps;
@@ -211,13 +221,33 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
           return withFreshDeadline(() => store.finishTurn(project, proposalId));
         })
         .then(
-          (proposal) => {
+          async (proposal) => {
             deps.onCaptured?.(proposal);
+            const event: ProposalsChangedEvent = {
+              type: 'proposals.changed',
+              projectId: project.id,
+              prompt: text,
+            };
+            if (proposal?.status === 'pending' && deps.applyDirectly?.() === true) {
+              // Applied while the project is still held, so no turn starts on the unapplied
+              // change. A refusal leaves the proposal waiting, and the reason goes to the UI.
+              try {
+                const { commit } = await withFreshDeadline(() => store.apply(project, proposal.id));
+                event.appliedCommit = commit;
+              } catch (error) {
+                log(
+                  `sidecar: applying turn ${String(handle.turnId)} directly failed: ${messageOf(error)}`,
+                );
+                event.applyError = messageOf(error);
+              }
+            }
+            deps.emit?.(event);
           },
           (error: unknown) => {
             // The marker stays, so the next open recovers the turn as a proposal.
             log(`sidecar: capturing turn ${String(handle.turnId)} failed: ${String(error)}`);
             deps.onCaptured?.(null);
+            deps.emit?.({ type: 'proposals.changed', projectId: project.id, prompt: text });
           },
         )
         .finally(() => {

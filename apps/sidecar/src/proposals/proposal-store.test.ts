@@ -1,4 +1,4 @@
-import type { Proposal } from '@frisket/contracts';
+import type { Proposal, ProposalsChangedEvent } from '@frisket/contracts';
 import type { ProviderSession, TurnHandle } from '@frisket/providers';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -288,6 +288,94 @@ describe.runIf(hasGit)('proposals on a real git repository', () => {
     expect(captured[0]?.files).toHaveLength(4);
     expect((await turns.list(project.id)).map(({ id }) => id)).toEqual([captured[0]?.id]);
     await expect(turns.list('other')).rejects.toMatchObject({ code: 'unknown-project' });
+  });
+});
+
+describe.runIf(hasGit)('apply directly', () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'frisket apply directly '));
+    gitIn(root, ['init', '--quiet']);
+    await writeFile(join(root, 'hero.tsx'), 'export const Hero = 1;\n');
+    gitIn(root, ['add', '-A']);
+    gitIn(root, ['commit', '--quiet', '-m', 'initial']);
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** One turn that runs `edit` in the folder; the event pushed after it, and what still waits. */
+  async function turnWith(
+    edit: () => Promise<void>,
+  ): Promise<{ event: ProposalsChangedEvent; waiting: number }> {
+    let finish: () => void = () => undefined;
+    const session = {
+      send: (): TurnHandle => ({
+        turnId: 1,
+        finished: new Promise((resolve) => {
+          finish = () => {
+            resolve({} as never);
+          };
+        }),
+      }),
+      onEvent: () => () => undefined,
+    } as unknown as ProviderSession;
+    let pushed: (event: ProposalsChangedEvent) => void = () => undefined;
+    const event = new Promise<ProposalsChangedEvent>((resolve) => {
+      pushed = resolve;
+    });
+    const turns = createTurnProposals({
+      projects: {
+        list: () =>
+          Promise.resolve([
+            {
+              status: 'available',
+              id: 'project-1',
+              name: 'Demo',
+              rootPath: root,
+              stage: 'design',
+              createdAt: '2026-12-19T10:00:00.000Z',
+              updatedAt: '2026-12-19T10:00:00.000Z',
+              lastOpenedAt: '2026-12-19T10:00:00.000Z',
+            },
+          ]),
+      },
+      store: createProposalStore({
+        git: createGitPlumbing(),
+        now: () => new Date('2026-12-19T10:00:00Z'),
+      }),
+      applyDirectly: () => true,
+      emit: pushed,
+    });
+    await turns.attachSession('s1', root);
+    await turns.send('s1', session, 'Make the hero bolder');
+    await edit();
+    finish();
+    const result = await event;
+    expect(result).toMatchObject({ projectId: 'project-1', prompt: 'Make the hero bolder' });
+    return { event: result, waiting: (await turns.list('project-1')).length };
+  }
+
+  it('commits the turn as soon as it is captured and leaves nothing waiting', async () => {
+    const { event, waiting } = await turnWith(() =>
+      writeFile(join(root, 'hero.tsx'), 'export const Hero = 2;\n'),
+    );
+    expect(event.applyError).toBeUndefined();
+    expect(gitIn(root, ['rev-parse', 'HEAD']).trim()).toBe(event.appliedCommit);
+    expect(waiting).toBe(0);
+  });
+
+  it('keeps the proposal waiting and says why when the apply is refused', async () => {
+    const { event, waiting } = await turnWith(async () => {
+      await writeFile(join(root, 'hero.tsx'), 'export const Hero = 2;\n');
+      // A staged change on a path the turn changed: Apply refuses rather than commit it.
+      gitIn(root, ['add', 'hero.tsx']);
+    });
+    expect(event.appliedCommit).toBeUndefined();
+    expect(event.applyError).toMatch(/hero\.tsx/);
+    expect(waiting).toBe(1);
   });
 });
 

@@ -72,6 +72,7 @@ export function createHandlers(
   turns: TurnProposals = createTurnProposals({
     projects,
     store: createProposalStore({ git: createGitPlumbing(), now }),
+    applyDirectly: () => settings.current().proposalMode === 'apply-directly',
   }),
   detectTools: () => Promise<ToolDetection[]> = createToolchainDetector(),
 ): Handlers {
