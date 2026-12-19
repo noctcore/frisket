@@ -703,9 +703,14 @@ the identical command string (no normalising), so every other command still asks
 tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) it covers that tool's writes inside the
 project, except paths under a `.git` or `.frisket` folder, which always ask because a write there
 turns into code execution through Frisket's own git calls; for any other tool it covers every
-call of that tool. The request carries this as `grantScope`. A call whose preview was cut, whose
-command or path has hidden characters (bidi controls, zero-width or control characters, or a long
-run of blanks), or that touches `.git` or `.frisket` is sent with `canAllowSession: false`, and an
+call of that tool. The request carries this as `grantScope`. A `.git` or `.frisket` segment is
+matched the way git matches `.git` on NTFS (stream suffix and trailing dots and spaces dropped,
+case ignored, any 8.3 short name counted), and a path whose nearest existing ancestor resolves
+(realpath) into either folder counts too, so links and junctions are caught. Hidden text is one
+shared contracts pattern: controls, format characters (bidi marks, zero-width characters, tag
+characters), separators, private use and default ignorable code points, the braille blank, any
+non-ASCII space, and runs of more than 8 blanks. A call whose preview was cut, whose command or
+path has hidden text, or that touches `.git` or `.frisket` is sent with `canAllowSession: false`, and an
 `allow-session` reply to it counts as `allow-once`. The prompt shows such characters as visible
 escapes and says how much of a cut preview is hidden. Known limits: the path check is lexical, so
 a symlink inside the project that points outside it is not detected; Glob patterns and MCP tool
