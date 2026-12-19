@@ -59,6 +59,15 @@ describe('resolveInvocation', () => {
     expect(() => resolveInvocation('C:\\100%\\tool.bat', [], 'win32')).toThrow(/cannot run safely/);
   });
 
+  it('refuses an argument with a line break, which would end the cmd.exe line early', () => {
+    for (const argument of ['a\nb', 'a\rb', 'a\r\nb']) {
+      expect(() => resolveInvocation('C:\\npm\\claude.cmd', [argument], 'win32')).toThrow(
+        /line break cannot run safely/,
+      );
+    }
+    expect(resolveInvocation('C:\\x\\claude.exe', ['a\nb'], 'win32').args).toEqual(['a\nb']);
+  });
+
   it('treats .bat like .cmd and leaves .exe alone on Windows', () => {
     expect(resolveInvocation('C:\\x\\tool.BAT', [], 'win32', {}).file).toBe(
       'C:\\Windows\\System32\\cmd.exe',
