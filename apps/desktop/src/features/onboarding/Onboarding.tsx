@@ -160,12 +160,12 @@ function OnboardingSteps({ client, settings, update, onFinish, onSetPath }: Onbo
     body = (
       <>
         <StepHeading title={info.title} headingRef={headingRef}>
-          {info.summary}. This step arrives in a later version of Frisket, so there is nothing to
-          set up yet.
+          {info.summary}.
         </StepHeading>
         <section className="rounded-panel border border-line bg-surface p-5 shadow-panel">
-          <p className="max-w-prose text-sm text-ink">
-            Coming later. You can finish setup now; when this step is ready, Settings will offer it.
+          <p className="max-w-prose text-pretty text-sm text-ink">
+            This step arrives in a later version of Frisket and there is nothing to set up yet.
+            Finish setup now, or skip ahead.
           </p>
         </section>
       </>
@@ -190,7 +190,7 @@ function OnboardingSteps({ client, settings, update, onFinish, onSetPath }: Onbo
               </p>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {back === null ? null : (
               <Button
                 variant="ghost"

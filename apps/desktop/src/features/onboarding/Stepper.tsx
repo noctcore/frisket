@@ -43,7 +43,8 @@ function StepItem({
           {done ? <span className="sr-only"> (done)</span> : null}
         </span>
         <span className="text-sm text-ink-2">
-          {step.built ? step.summary : `Coming later. ${step.summary}`}
+          {step.built ? null : 'Coming later. '}
+          <span className={cx(!isCurrent && 'max-lg:hidden')}>{step.summary}</span>
         </span>
       </span>
     </li>
