@@ -234,7 +234,7 @@ export class FakeProvider extends AgentProvider {
       resume: false,
       fileEdits: true,
       costReporting: true,
-      images: false,
+      images: true,
       permissions: true,
     };
   }

@@ -8,5 +8,6 @@ export type {
   PermissionResult,
   Query,
   SDKMessage,
+  SDKUserMessage,
   SpawnedProcess,
 } from '@anthropic-ai/claude-agent-sdk';
