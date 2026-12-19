@@ -1,7 +1,12 @@
-import type { ModelDescriptor } from '@frisket/contracts';
+import type { ModelDescriptor, PermissionDecision } from '@frisket/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { canResume, type SessionView, type Turn } from '../../lib/session-state.ts';
+import {
+  canResume,
+  type PermissionBlock,
+  type SessionView,
+  type Turn,
+} from '../../lib/session-state.ts';
 import { segmentsFromTranscript, type StoredSegment } from '../../lib/transcript-history.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarStatus } from '../../lib/sidecar-status.ts';
@@ -45,6 +50,12 @@ export interface AgentChat {
   /** The model is fixed once a conversation starts; New chat frees it. */
   readonly modelLocked: boolean;
   setModel: (model: string) => void;
+  /** The request the agent waits on, if any. */
+  readonly openPermission: PermissionBlock | null;
+  /** False in the mode that always asks, where no approval outlives its call. */
+  readonly allowSession: boolean;
+  /** Answer a permission request of the current session; rejects when the sidecar refused. */
+  replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>;
   /** Resolves false when the prompt was refused and belongs back in the composer. */
   send: (text: string) => Promise<boolean>;
   interrupt: () => void;
@@ -218,6 +229,23 @@ export function useAgentChat(
     [cwd, current, model, projectId, startedOver, store],
   );
 
+  const openPermission = useMemo(() => {
+    const blocks = current?.turns.at(-1)?.blocks ?? [];
+    return (
+      blocks.findLast(
+        (block): block is PermissionBlock => block.kind === 'permission' && block.status === 'open',
+      ) ?? null
+    );
+  }, [current]);
+
+  const replyPermission = useCallback(
+    async (requestId: string, decision: PermissionDecision) => {
+      if (current === null) throw new Error('the conversation has no session');
+      await store.replyPermission(current.sessionId, requestId, decision);
+    },
+    [current, store],
+  );
+
   const takeStartPrompt = useCallback(
     () => (cwd === null ? null : store.takeStartPrompt(cwd)),
     [cwd, store],
@@ -272,6 +300,9 @@ export function useAgentChat(
     model,
     modelLocked: current !== null,
     setModel: setChosenModel,
+    openPermission,
+    allowSession: settings.status !== 'ready' || settings.settings.permissionMode !== 'always-ask',
+    replyPermission,
     send,
     interrupt,
     resume,

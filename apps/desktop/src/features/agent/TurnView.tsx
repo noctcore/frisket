@@ -1,11 +1,23 @@
 import { ArrowUpRight, LoaderCircle, RotateCcw, Square, TriangleAlert, Unplug } from 'lucide-react';
 
+import type { PermissionDecision } from '@frisket/contracts';
+
 import { Button, StatusPill } from '../../components/index.ts';
 import type { Turn } from '../../lib/session-state.ts';
+import { failureText } from './announce.ts';
 import { ChangesPill } from './ChangesPill.tsx';
+import { PermissionCard } from './PermissionCard.tsx';
 import { splitReply } from './next-prompts.ts';
 import { groupBlocks } from './steps.ts';
 import { StepsGroup } from './StepsGroup.tsx';
+
+/** What a turn's permission cards need from the panel. */
+export interface PermissionControls {
+  /** Seconds until the open request is denied; null when unknown. */
+  readonly secondsLeft: number | null;
+  readonly allowSession: boolean;
+  readonly onReply: (requestId: string, decision: PermissionDecision) => Promise<void>;
+}
 
 export interface TurnViewProps {
   readonly turn: Turn;
@@ -18,6 +30,7 @@ export interface TurnViewProps {
   readonly onSuggest: (prompt: string) => void;
   readonly onRetry: (prompt: string) => void;
   readonly retryDisabled: boolean;
+  readonly permission: PermissionControls;
 }
 
 function Ending({
@@ -53,7 +66,7 @@ function Ending({
       return (
         <div className="flex flex-col items-start gap-2 rounded-node border border-line bg-surface-2 p-3">
           <StatusPill tone="fail">Failed</StatusPill>
-          <p className="text-sm text-ink-2">{turn.error?.message ?? 'The agent stopped.'}</p>
+          <p className="text-sm text-ink-2">{failureText(turn)}</p>
           {latest && prompt !== null ? (
             <Button
               size="sm"
@@ -84,6 +97,7 @@ export function TurnView({
   onSuggest,
   onRetry,
   retryDisabled,
+  permission,
 }: TurnViewProps) {
   const live = turn.status === 'running';
   const parts = groupBlocks(turn.blocks);
@@ -95,6 +109,17 @@ export function TurnView({
   const changesKey = `${turnKey}:changes`;
   const body = parts.map((part, index) => {
     const key = `${turnKey}:${String(index)}`;
+    if (part.kind === 'permission') {
+      return (
+        <PermissionCard
+          key={part.block.requestId}
+          block={part.block}
+          secondsLeft={part.block.status === 'open' ? permission.secondsLeft : null}
+          allowSession={permission.allowSession}
+          onReply={(decision) => permission.onReply(part.block.requestId, decision)}
+        />
+      );
+    }
     if (part.kind === 'steps') {
       return (
         <StepsGroup

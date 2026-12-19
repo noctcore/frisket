@@ -1,5 +1,10 @@
 // @vitest-environment happy-dom
-import { DEFAULT_SETTINGS, type MethodName, type SessionEvent } from '@frisket/contracts';
+import {
+  DEFAULT_SETTINGS,
+  type MethodName,
+  type SessionEvent,
+  type Settings,
+} from '@frisket/contracts';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -29,6 +34,7 @@ function setup(
   holdStart = false,
   failStarts: readonly number[] = [],
   projectId?: string,
+  settings: Settings = DEFAULT_SETTINGS,
 ) {
   let startCalls = 0;
   let releaseStart: () => void = () => undefined;
@@ -48,7 +54,7 @@ function setup(
   let refuse = refuseSend;
   const answers: Partial<Record<MethodName, () => unknown>> = {
     'providers.models': () => ({ models: MODELS }),
-    'settings.get': () => ({ settings: DEFAULT_SETTINGS, recovery: null }),
+    'settings.get': () => ({ settings, recovery: null }),
     'session.start': async () => {
       startCalls += 1;
       if (failStarts.includes(startCalls)) throw new Error('The agent could not start.');
@@ -64,6 +70,7 @@ function setup(
     },
     'session.interrupt': () => ({}),
     'session.close': () => ({}),
+    'session.permission-reply': () => ({}),
   };
   const transport: SidecarTransport = {
     name: 'test',
@@ -140,6 +147,7 @@ function setup(
     ask,
     moveTo,
     leaveAndReturn,
+    answers,
     releaseStart: () => {
       releaseStart();
     },
@@ -500,5 +508,182 @@ describe('AgentPanel', () => {
     expect(await screen.findByText('The agent is busy.')).toBeTruthy();
     expect(field().value).toBe('Make the header calmer');
     expect(field().getAttribute('aria-describedby')).toContain('agent-error');
+  });
+});
+
+const ids = { sessionId: RECORDED_SESSION, turnId: 1 };
+
+const bashRequest = (timeoutMs = 120_000): SessionEvent => ({
+  type: 'permission-request',
+  ...ids,
+  requestId: 'perm-1',
+  toolName: 'Bash',
+  inputSummary: '{"command":"pnpm build"}',
+  projectPath: CWD,
+  timeoutMs,
+  preview: { kind: 'command', command: 'pnpm build', truncated: false },
+});
+
+const resolved = (outcome: 'allow-once' | 'deny' | 'timed-out'): SessionEvent => ({
+  type: 'permission-resolved',
+  ...ids,
+  requestId: 'perm-1',
+  outcome,
+});
+
+describe('AgentPanel permission prompt', () => {
+  it.each([
+    ['Deny', 'deny', 'Denied'],
+    ['Allow once', 'allow-once', 'Allowed once'],
+    ['Allow for this session', 'allow-session', 'Allowed for this session'],
+  ] as const)('answers %s with session.permission-reply', async (label, decision, recorded) => {
+    const { ask, push, user, sent } = setup();
+    await ask('Build the site');
+    push([bashRequest()]);
+    const card = screen.getByRole('region', { name: 'Run this command?' });
+    expect(within(card).getByText('pnpm build')).toBeTruthy();
+    expect(within(card).getByText('ledgerly')).toBeTruthy();
+    expect(within(card).getByText('Bash')).toBeTruthy();
+    await user.click(within(card).getByRole('button', { name: label }));
+    expect(sent('session.permission-reply')).toEqual([
+      ['session.permission-reply', { sessionId: RECORDED_SESSION, requestId: 'perm-1', decision }],
+    ]);
+    push([{ type: 'permission-resolved', ...ids, requestId: 'perm-1', outcome: decision }]);
+    expect(screen.queryByRole('region', { name: 'Run this command?' })).toBeNull();
+    expect(within(screen.getByRole('article')).getByText(recorded)).toBeTruthy();
+  });
+
+  it('puts focus on Deny, and Enter never approves', async () => {
+    const { ask, push, user, sent } = setup();
+    await ask('Build the site');
+    push([bashRequest()]);
+    expect(document.activeElement?.textContent).toBe('Deny');
+    const allow = screen.getByRole('button', { name: 'Allow once' });
+    allow.focus();
+    await user.keyboard('{Enter}');
+    const session = screen.getByRole('button', { name: 'Allow for this session' });
+    session.focus();
+    await user.keyboard('{Enter}');
+    expect(sent('session.permission-reply')).toHaveLength(0);
+    allow.focus();
+    await user.keyboard(' ');
+    expect(sent('session.permission-reply')).toEqual([
+      [
+        'session.permission-reply',
+        { sessionId: RECORDED_SESSION, requestId: 'perm-1', decision: 'allow-once' },
+      ],
+    ]);
+  });
+
+  it('moves focus to the recorded answer when the request ends under it', async () => {
+    const { ask, push, user } = setup();
+    await ask('Build the site');
+    push([bashRequest()]);
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
+    push([resolved('deny')]);
+    expect(document.activeElement?.textContent).toContain('Denied');
+  });
+
+  it('announces the ask once with its deadline, then the answer', async () => {
+    const { ask, push } = setup();
+    await ask('Build the site');
+    push([bashRequest()]);
+    expect(announcer().textContent).toContain(
+      'The agent asks to run a command. It is denied if you do not answer within 2 minutes.',
+    );
+    // The ticking clock is hidden from screen readers; only the region speaks.
+    expect(screen.getByText('Denied in 2:00').getAttribute('aria-hidden')).toBe('true');
+    push([resolved('allow-once')]);
+    expect(announcer().textContent).toContain('Allowed once: run a command.');
+  });
+
+  it('reminds once when the time is nearly up', async () => {
+    const { ask, push } = setup();
+    await ask('Build the site');
+    push([bashRequest(30_000)]);
+    expect(announcer().textContent).toContain('30 seconds left to answer.');
+  });
+
+  it('closes a timed-out request and shows that it was denied', async () => {
+    const { ask, push } = setup();
+    await ask('Build the site');
+    push([
+      bashRequest(),
+      resolved('timed-out'),
+      {
+        type: 'error',
+        ...ids,
+        code: 'permission-timeout',
+        message: 'nobody answered the Bash permission request within 120000 ms',
+        retryable: false,
+      },
+    ]);
+    expect(screen.queryByRole('region', { name: 'Run this command?' })).toBeNull();
+    expect(screen.getByText('Denied, no answer in 2 minutes')).toBeTruthy();
+    expect(announcer().textContent).toContain(
+      'The agent hit a problem: Nobody answered the permission request in time',
+    );
+  });
+
+  it('offers no session approval in the mode that always asks', async () => {
+    const { ask, push } = setup(CWD, null, null, false, [], undefined, {
+      ...DEFAULT_SETTINGS,
+      permissionMode: 'always-ask',
+    });
+    await ask('Build the site');
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    });
+    push([bashRequest()]);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
+  });
+
+  it('shows a refused answer and lets the person answer again', async () => {
+    const { ask, push, user, answers } = setup();
+    answers['session.permission-reply'] = () => {
+      throw new Error('no open permission request "perm-1"');
+    };
+    await ask('Build the site');
+    push([bashRequest()]);
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(
+      await screen.findByText(/The answer did not reach the agent: no open permission request/),
+    ).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Deny' }).disabled).toBe(false);
+  });
+
+  it('shows the old and new text of a file edit, collapsing a long one', async () => {
+    const { ask, push, user } = setup();
+    await ask('Edit the page');
+    const long = Array.from({ length: 12 }, (_, line) => `line ${String(line)}`).join('\n');
+    push([
+      {
+        type: 'permission-request',
+        ...ids,
+        requestId: 'perm-1',
+        toolName: 'Edit',
+        inputSummary: '{}',
+        projectPath: CWD,
+        timeoutMs: 120_000,
+        preview: {
+          kind: 'file-write',
+          path: `${CWD}/index.html`,
+          before: '<h1>Hi</h1>',
+          after: long,
+          truncated: true,
+        },
+      },
+    ]);
+    const card = screen.getByRole('region', { name: 'Change index.html?' });
+    expect(within(card).getByText('Removed:')).toBeTruthy();
+    expect(within(card).getByText('<h1>Hi</h1>')).toBeTruthy();
+    expect(within(card).getByText(/Cut short/)).toBeTruthy();
+    const toggle = within(card).getByRole('button', { name: 'Show all 13 lines' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await user.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 });
