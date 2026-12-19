@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { SessionIdSchema, type TranscriptLine, TranscriptLineSchema } from '@frisket/contracts';
@@ -89,16 +89,22 @@ async function keepOutOfGit(dir: string): Promise<void> {
   if (created) return;
   // Something is there. Git ignores a symlinked or empty .gitignore, so only a regular file
   // holding exactly the rule is accepted; a regular file with other content is rewritten.
-  const info = await lstat(path);
-  if (!info.isFile() || info.nlink > 1) throw new Error(`${path} is not a regular file`);
-  if ((await readFile(path, 'utf8')) === IGNORE_RULE) return;
-  await writeRegular(path, IGNORE_RULE, constants.O_TRUNC);
+  const handle = await open(path, openFlags(constants.O_RDWR, 0), 0o600);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink > 1) throw new Error(`${path} is not a regular file`);
+    if ((await handle.readFile('utf8')) === IGNORE_RULE) return;
+    await handle.truncate(0);
+    await handle.write(IGNORE_RULE, 0, 'utf8');
+  } finally {
+    await handle.close();
+  }
 }
 
 const IGNORE_RULE = '*\n';
 
-const openFlags = (extra: number): number =>
-  constants.O_WRONLY | extra | ((constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
+const openFlags = (access: number, extra: number): number =>
+  access | extra | ((constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
 
 /**
  * Write to a regular file with one link only. On POSIX the open itself refuses a symlink
@@ -107,7 +113,7 @@ const openFlags = (extra: number): number =>
  * every OS: a file with more than one hard link is refused, since it may be someone else's file.
  */
 async function writeRegular(path: string, text: string, extra: number): Promise<void> {
-  const handle = await open(path, openFlags(extra), 0o600);
+  const handle = await open(path, openFlags(constants.O_WRONLY, extra), 0o600);
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.nlink > 1) throw new Error(`${path} is not a regular file`);
