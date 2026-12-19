@@ -252,6 +252,46 @@ describe.runIf(hasGit)('proposal hardening on a real git repository', () => {
     });
   });
 
+  describe('a project filter program on git older than 2.40 (3)', () => {
+    const versioned = (version: string) =>
+      createProposalStore({
+        git: createGitPlumbing(),
+        now: () => new Date('2026-12-19T10:00:00Z'),
+        gitVersion: () => Promise.resolve(version),
+      });
+
+    beforeEach(async () => {
+      // Defined in a file the project's config includes: it still counts as the project's own.
+      await writeFile(join(root, '.git', 'filters'), '[filter "mark"]\n\tclean = cat\n');
+      gitIn(root, ['config', 'include.path', 'filters']);
+    });
+
+    it.each(['git version 2.39.5 (Apple Git-154)', 'git version 2.34.1', 'unreadable'])(
+      'refuses Apply on %s',
+      async (version) => {
+        const proposal = await turn(editHero);
+        const head = gitIn(root, ['rev-parse', 'HEAD']).trim();
+        await expect(versioned(version).apply(project, proposal.id)).rejects.toThrow(
+          'Update git to 2.40 or later, or remove the filter',
+        );
+        expect(gitIn(root, ['rev-parse', 'HEAD']).trim()).toBe(head);
+      },
+    );
+
+    it('applies on git 2.40 or later', async () => {
+      const proposal = await turn(editHero);
+      await versioned('git version 2.40.0').apply(project, proposal.id);
+      expect(await store().list(project)).toEqual([]);
+    });
+
+    it('applies on older git when the project config defines no filter', async () => {
+      gitIn(root, ['config', '--unset', 'include.path']);
+      const proposal = await turn(editHero);
+      await versioned('git version 2.34.1').apply(project, proposal.id);
+      expect(await store().list(project)).toEqual([]);
+    });
+  });
+
   it('stops proposal work at the request deadline (4)', async () => {
     await expect(withDeadline(() => store().beginTurn(project, 'Go'), 0)).rejects.toThrow(
       'did not finish in time',
