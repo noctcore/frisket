@@ -473,9 +473,13 @@ Vite binds that address and port only (`--strictPort` makes it exit instead of d
 port). A port another program takes in between is detected (the server exits before it answers and
 the port is still busy) and a new one is picked, up to five times. Ports reserved for one project
 are never handed to another, so two open projects always get different ports. A port counts as
-free only when it binds on 127.0.0.1 and on every interface (`0.0.0.0` and `::`): macOS lets a
-loopback bind coexist with another program's wildcard listener on the same port (a Vite started
-by hand with `--host`, for example), which the exposure check below would then reach. `--host` wins over
+free only when it binds on 127.0.0.1 and no program answers on it at any of the machine's
+network addresses (a connect probe, all addresses at once, 250 ms each): macOS lets a loopback
+bind coexist with another program's wildcard listener on the same port (a Vite started by hand
+with `--host`, for example), which the exposure check below would then reach. The sidecar never
+listens on any host but 127.0.0.1, so the system firewall never asks the person for network
+access. Tests that listen on `0.0.0.0` run in CI and on macOS and Linux, but not in a local
+Windows run, where they would raise that prompt for node. `--host` wins over
 `server.host` in `vite.config.ts`, but a plugin can still change the host and the agent edits that
 file, so once the server answers the sidecar also tries its port on every non-loopback address
 of the machine (`os.networkInterfaces()`); if one accepts, the tree is stopped and the status is
