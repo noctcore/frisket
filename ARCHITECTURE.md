@@ -749,7 +749,8 @@ two projects on different ports, a server that answers beyond loopback, crash an
 during a pending start, the lifeline ending the tree when its pipe closes, the Windows taskkill
 guard, the log cap, no process left after stop and shutdown) and the opt-in real template test,
 which installs from the network: `FRISKET_DEVSERVER_TEMPLATE=1 pnpm --filter @frisket/sidecar test
-src/devserver/template-devserver.test.ts`. CI never sets it.
+src/devserver/template-devserver.test.ts`. The required gate leaves it off; the `template smoke` CI job
+(not a required check) sets it.
 
 **Tokens.** `src/styles/tokens.css` holds the project's tokens as `--token-*` CSS variables; Frisket
 writes it from `.frisket/tokens/`. `src/styles/index.css` maps them into Tailwind with
