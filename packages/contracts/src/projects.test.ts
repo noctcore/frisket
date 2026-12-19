@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ProjectEntrySchema,
+  ProjectFilePathSchema,
   ProjectsCreateParamsSchema,
   ProjectsRenameParamsSchema,
   WireErrorSchema,
@@ -102,5 +103,31 @@ describe('the project-error wire code', () => {
     const error = { code: 'project-error', message: 'x', projectCode: 'folder-missing' };
     expect(accepts(WireErrorSchema, error)).toBe(true);
     expect(accepts(WireErrorSchema, { ...error, projectCode: 'gone' })).toBe(false);
+  });
+});
+
+describe('projects.readFile path', () => {
+  it('accepts a relative path inside the project', () => {
+    expect(accepts(ProjectFilePathSchema, 'app/src/App.tsx')).toBe(true);
+  });
+
+  it('refuses every path that could leave the project or reach a hidden file', () => {
+    const refused = [
+      '',
+      '/etc/passwd',
+      'C:\\Windows',
+      'app\\src\\App.tsx',
+      '../outside',
+      'app/../../outside',
+      './app/src/App.tsx',
+      'app//src',
+      'app/src/',
+      '.git/config',
+      'app/.env',
+      '.frisket/state.json',
+      'app/\u0000x',
+      'a'.repeat(513),
+    ].filter((path) => accepts(ProjectFilePathSchema, path));
+    expect(refused).toEqual([]);
   });
 });

@@ -364,6 +364,8 @@ pub enum MethodName {
     ProjectsRename,
     #[serde(rename = "projects.remove")]
     ProjectsRemove,
+    #[serde(rename = "projects.readFile")]
+    ProjectsReadFile,
     #[serde(rename = "transcripts.read")]
     TranscriptsRead,
     #[serde(rename = "session.permission-reply")]
@@ -667,6 +669,8 @@ pub enum WireErrorProjectCode {
     UnknownProposal,
     #[serde(rename = "proposal-conflict")]
     ProposalConflict,
+    #[serde(rename = "file-unavailable")]
+    FileUnavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
