@@ -21,10 +21,13 @@ export class SessionClient {
     this.sidecar = sidecar;
   }
 
-  /** Open a session; resolves with its id. */
-  async start(params: SessionStartParams): Promise<string> {
-    const { sessionId } = await this.sidecar.request('session.start', params);
-    return sessionId;
+  /**
+   * Open a session; resolves with its id and whether it continues the project's saved agent
+   * conversation (the agent remembers the earlier messages).
+   */
+  async start(params: SessionStartParams): Promise<{ sessionId: string; continued: boolean }> {
+    const { sessionId, resumed } = await this.sidecar.request('session.start', params);
+    return { sessionId, continued: resumed === true };
   }
 
   /** Start a turn; resolves with its 1-based turn id once the sidecar accepted it. */
