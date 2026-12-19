@@ -188,8 +188,6 @@ panel, then the remaining sections.
   screen offers overriding one failure with a reason. Pick one rule before the gate ships (v0.3.0).
 - **Inline explanations.** Help was the weakest heuristic. Lc, Fill only, Propose first and the gate
   are explained only in tooltips; add inline explanations.
-- **One command surface on Design.** Settle the split between the inspector command field and the
-  agent composer.
 - **Export render crops** should be bigger.
 - **Type scale.** Possibly add a 17 to 18 px step.
 - **13 px floor.** Muted and mono text sits at a 13 px floor in the shared `.mono` class, so changing
