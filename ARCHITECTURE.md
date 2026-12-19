@@ -996,11 +996,47 @@ refused and show the failure state). The Tauri CSP allows frames from `http://12
 to another host is blocked too. It can still navigate to another loopback port, since the CSP has
 no way to name the port the supervisor picks at run time. That is acceptable because such a frame
 gains nothing: no capability file lists a remote URL, so no page outside the app bundle reaches
-the Tauri IPC, and no `message` listener in the shell trusts a frame. The sandbox is `allow-scripts allow-same-origin`: scripts run the page
+the Tauri IPC, and the shell's one `message` listener ignores any origin but the current proof
+origin (see Selection). The sandbox is `allow-scripts allow-same-origin`: scripts run the page
 and its hot reload client, and the page keeps its own origin (the dev server's port), which Vite
 needs for its modules and socket. That origin differs from the shell's, so the two tokens cannot
-lift the sandbox from inside. Top navigation, popups, modals, forms and downloads are left out. A
-later overlay talks to the shell with `postMessage`, which needs no token.
+lift the sandbox from inside. Top navigation, popups, modals, forms and downloads are left out. The
+selection overlay talks to the shell with `postMessage`, which needs no token.
+
+**Selection.** The template's `selectionOverlay` plugin (`app/frisket/plugins.ts`, dev server only,
+`apply: 'serve'`) adds `app/frisket/overlay.ts` to the served page; a production build has no trace
+of it (`selection-overlay-build.test.ts` builds a page with the plugins and checks, and the template
+smoke test checks the real build). Outside a frame it does nothing. In a proof it outlines the
+stamped element under the pointer (at 1.5 screen pixels whatever the frame's scale, which the shell
+sends as `view`), turns a click into a selection instead of following the page's link or button,
+and sends Escape on. The messages are the contract in `packages/contracts/src/proof-messages.ts`:
+a version tag, a type and bounded sizes (stamp 512, text 200 characters, at most 24 computed
+styles of 200 characters, finite rects); oversize is refused, never cut. The overlay answers only
+after the shell said `hello` from its parent window, and only to that origin. The shell always
+posts with the proof origin as the target origin, never `*`.
+
+The shell's listener (`features/selection/proof-message-gate.ts`) is a trust boundary: a message
+counts only when its `event.origin` is the current proof origin, its `event.source` is one of the
+proof frames' own windows, it parses with the schema, and its stamp reads as a safe project path
+through `parseSourceStamp` and `stampProjectPath`. Everything else is dropped without a word. Passing
+proves only that the page in a proof sent it: the page's own scripts and the agent's edits run in
+the same window, so the content is a claim. The file a stamp names reaches the disk only through
+`projects.readFile`, which repeats every containment check.
+
+`selection-store.ts` is the one selection the inspector, the proofs and later the agent read: the
+stamp, its file and line, the project path, the element's tag, component, text and styles, and
+where each proof shows it. A click in one proof shows the same stamp and instance in the others;
+after a hot reload each overlay looks the stamp up again and reports its new box and text, or none.
+The selection survives while any proof that answered still has the stamp and clears when none
+does; a stamp is a source position, so an edit that moves another element onto that line and
+column selects that element. The ring and its `width×height` tag are drawn by the shell above the
+scaled frame (accent with an accent-ink edge, system highlight colours in forced colors).
+Selecting is by pointer only; a keyboard path comes with the Layers panel.
+
+**Inspector.** `features/inspector/Inspector.tsx` is the column beside the proofs (below them under
+the 2xl breakpoint): a stack of sections. The Selection section names the element, opens the Code
+view at the stamp's file and line, lists its size in each shown proof and its text, and reads each
+new selection once through one polite live region.
 
 **Code view.** Code shows one project file read only, through `projects.readFile { projectId,
 path }`: a relative path with `/` separators and no `.`, `..` or dot-prefixed segment (on Windows
@@ -1011,13 +1047,19 @@ without following a final link where the platform can; after the open the path i
 checked again and must name the opened file (same device and inode, neither zero), so a folder
 swapped for a link in between is refused. A file with more than one hard link, over 256 KiB, or
 not UTF-8 text is refused (`apps/sidecar/src/projects/read-file.ts`).
-Until selection lands the view opens `app/src/App.tsx`; the view takes a file and a line, which
-the selection will pass.
+With nothing selected the view opens `app/src/App.tsx`; with a selection it opens the stamp's file
+and scrolls its own region (never the window) to the line.
 
 **Enforced by:** `proof-origin.test.ts` (the loopback origin only), `proof-layout.test.ts`
 (order, hide and zoom survive a restart), `dev-server-leases.test.ts` (no start after a restart once the lease is gone),
 `Workspace.test.tsx` (three sandboxed frames of the loopback server, one starting and one failure state, Start again,
-the stop on close, focus kept on a moved frame, the Code view), `read-file.test.ts` (links out of the project and to hidden files, a folder junction, a path
+the stop on close, focus kept on a moved frame, the Code view, a selection shown in every frame with
+the proof origin as target and opened in Code, Escape, messages from another origin or window),
+`proof-message-gate.test.ts` (wrong origin, wrong window, wrong shape or version, oversize, unsafe
+stamps), `selection-store.test.ts` (the stamp through the shared parser, a hot reload that keeps or
+drops the stamp), `overlay.test.ts` (the template overlay run against the contract: silent before
+hello, origin pinned, nearest stamped element, hot reload, Escape),
+`selection-overlay-build.test.ts` (in the dev page, absent from a build), `read-file.test.ts` (links out of the project and to hidden files, a folder junction, a path
 swapped after the open, short names, a FIFO, hard links, size and binary files)
 and the contract test of the path schema.
 
