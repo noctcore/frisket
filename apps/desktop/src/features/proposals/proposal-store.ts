@@ -134,6 +134,7 @@ export class ProposalStore {
     const proposal = this.ready(projectId);
     if (proposal === null) return;
     this.begin(projectId, 'apply');
+    const lastNote = this.lastNoteId(projectId);
     try {
       const { commit } = await this.client.request('proposals.apply', {
         projectId,
@@ -147,11 +148,7 @@ export class ProposalStore {
       );
     } catch (error) {
       if (isGone(error)) {
-        // Settled before this Apply arrived, most often by Apply directly, whose event notes
-        // the commit: no failure to report, only the list to refresh.
-        this.bump(projectId);
-        this.patch(projectId, { action: null, showing: null, proposal: null });
-        void this.load(projectId);
+        await this.settledElsewhere(projectId, proposal, lastNote);
         return;
       }
       this.failed(projectId, proposal, 'Apply', error);
@@ -275,6 +272,37 @@ export class ProposalStore {
     this.bump(projectId);
     this.patch(projectId, { action: null, showing: null, ...change });
     this.note(projectId, proposal.prompt, text, tone);
+  }
+
+  /**
+   * Apply found the proposal no longer waiting, most often because Apply directly committed it
+   * first and its event notes the commit: no failure to report, only the list to refresh. When
+   * nothing says what became of it, a neutral note does.
+   */
+  private async settledElsewhere(
+    projectId: string,
+    proposal: Proposal,
+    lastNote: number | null,
+  ): Promise<void> {
+    this.bump(projectId);
+    this.patch(projectId, { action: null, showing: null, proposal: null });
+    await this.load(projectId);
+    const current = this.project(projectId);
+    const explained = current.notes.some(
+      (note) =>
+        (lastNote === null || note.id > lastNote) && note.text.startsWith('Applied directly'),
+    );
+    if (current.proposal === null && !explained) {
+      this.note(
+        projectId,
+        proposal.prompt,
+        'This proposal was no longer waiting; nothing was applied.',
+      );
+    }
+  }
+
+  private lastNoteId(projectId: string): number | null {
+    return this.project(projectId).notes.at(-1)?.id ?? null;
   }
 
   /**

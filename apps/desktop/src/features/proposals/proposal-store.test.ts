@@ -2,7 +2,7 @@ import type { MethodName, Proposal } from '@frisket/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { SidecarClient } from '../../lib/sidecar-client.ts';
-import { SidecarRequestError } from '../../lib/transport.ts';
+import { SidecarRequestError, type SidecarSignal } from '../../lib/transport.ts';
 import { ProposalStore } from './proposal-store.ts';
 
 const proposal = (id: string, view: Proposal['view'] = 'proposed'): Proposal => ({
@@ -22,6 +22,7 @@ const proposal = (id: string, view: Proposal['view'] = 'proposed'): Proposal => 
 /** A store over a sidecar whose answers the test changes as it goes. */
 function setup(answers: Partial<Record<MethodName, (params: unknown) => unknown>>) {
   const calls: [MethodName, unknown][] = [];
+  const listeners = new Set<(signal: SidecarSignal) => void>();
   const client = new SidecarClient({
     name: 'test',
     request: (method, params) => {
@@ -34,11 +35,17 @@ function setup(answers: Partial<Record<MethodName, (params: unknown) => unknown>
         return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }
     },
-    subscribe: () => () => undefined,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   });
+  const emit = (event: unknown) => {
+    for (const listener of listeners) listener({ channel: 'event', payload: event });
+  };
   const store = new ProposalStore(client);
   const sent = (method: MethodName) => calls.filter(([name]) => name === method);
-  return { store, sent };
+  return { store, sent, emit };
 }
 
 describe('ProposalStore', () => {
@@ -85,11 +92,17 @@ describe('ProposalStore', () => {
 
   it('treats an Apply that finds the proposal already settled as settled, not failed', async () => {
     let waiting: Proposal | null = proposal('proposal-0001');
-    const { store, sent } = setup({
+    const { store, sent, emit } = setup({
       'proposals.list': () => ({ proposals: waiting === null ? [] : [waiting] }),
       'proposals.apply': () => {
-        // Apply directly committed it a moment earlier.
+        // Apply directly committed it a moment earlier and said so.
         waiting = null;
+        emit({
+          type: 'proposals.changed',
+          projectId: 'ledgerly',
+          prompt: 'Tighten the hero copy',
+          appliedCommit: 'abcdef1234567890abcdef1234567890abcdef12',
+        });
         throw new SidecarRequestError('project-error', 'No proposal', 'unknown-proposal');
       },
     });
@@ -98,7 +111,25 @@ describe('ProposalStore', () => {
     const state = store.project('ledgerly');
     expect(state.proposal).toBeNull();
     expect(state.error).toBeNull();
-    expect(state.notes).toEqual([]);
-    expect(sent('proposals.list')).toHaveLength(2);
+    expect(state.notes.map((note) => note.text)).toEqual(['Applied directly as commit abcdef1.']);
+    expect(sent('proposals.list').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('says plainly when an Apply finds the proposal gone with nothing to explain it', async () => {
+    let waiting: Proposal | null = proposal('proposal-0001');
+    const { store } = setup({
+      'proposals.list': () => ({ proposals: waiting === null ? [] : [waiting] }),
+      'proposals.apply': () => {
+        waiting = null;
+        throw new SidecarRequestError('project-error', 'No proposal', 'unknown-proposal');
+      },
+    });
+    await store.load('ledgerly');
+    await store.apply('ledgerly');
+    const state = store.project('ledgerly');
+    expect(state.error).toBeNull();
+    expect(state.notes.map((note) => [note.text, note.tone])).toEqual([
+      ['This proposal was no longer waiting; nothing was applied.', 'done'],
+    ]);
   });
 });
