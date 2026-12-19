@@ -167,9 +167,11 @@ export function createHandlers(
       wireProject(await projects.rename(projectId, name)),
 
     'projects.remove': async ({ projectId }) => {
-      // A running server holds files in the folder (Windows refuses to delete them).
+      // Removing forgets the project (the folder stays). Its server stops first, and again after:
+      // a start that arrived in between still found the project and must not keep running.
       await devServers.stop(projectId);
       await projects.remove(projectId);
+      await devServers.stop(projectId);
       return {};
     },
 

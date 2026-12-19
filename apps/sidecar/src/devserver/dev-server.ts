@@ -341,6 +341,8 @@ export class DevServer {
       if (this.child === child) this.child = null;
       return generation === this.generation ? { kind: 'exposed' } : { kind: 'stale' };
     }
+    // A stop during the exposure check must not be followed by a `running` for a dead server.
+    if (generation !== this.generation) return { kind: 'stale' };
     if (ready) this.setState('running');
     await exit;
     // A package manager can exit while its server lives on; end the rest of the tree too, then
