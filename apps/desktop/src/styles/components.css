@@ -22,6 +22,10 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
+  /* Inside a clipped list or scroller the ring is drawn within the element, so it is not cut. */
+  .focus-ring.focus-inset:focus-visible {
+    outline-offset: -2px;
+  }
 
   /* Switch: the thumb slides with transform; on is ink, never the accent. */
   .switch-track {
@@ -107,6 +111,14 @@
  * Forced colors: the system palette replaces ours, so every state that was shown by a fill gets a
  * system colour or a border instead.
  */
+:root {
+  /* The proposal diff's syntax tints; features/proposals/syntax-colors.ts holds the same values. */
+  --syntax-keyword: light-dark(#1f4f9e, #9cbcff);
+  --syntax-string: light-dark(#0b6a58, #6fd3bb);
+  --syntax-number: light-dark(#8a4a00, #f0b566);
+  --syntax-tag: light-dark(#1f4f9e, #9cbcff);
+}
+
 @media (forced-colors: active) {
   .switch-track {
     forced-color-adjust: none;
@@ -137,6 +149,11 @@
   .segment {
     border-color: Canvas;
   }
+  /* A proposal's dashed outline is how it differs from the other items: keep it visible. */
+  .rail-item[data-dashed]:not([aria-current]) {
+    border-color: CanvasText;
+  }
+  .toggle-button[aria-pressed='true'],
   .segment[aria-checked='true'],
   .tab[aria-selected='true'],
   .tab[aria-current='page'],
@@ -150,6 +167,7 @@
   }
   /* Labels inside keep their own colour class, which `forced-color-adjust: none` lets through. */
   .segment[aria-checked='true'] *,
+  .toggle-button[aria-pressed='true'] *,
   .tab[aria-selected='true'] *,
   .tab[aria-current='page'] *,
   .rail-item[aria-current='page'] *,
@@ -174,6 +192,9 @@
   .focus-ring:focus-visible {
     outline: 3px solid CanvasText;
     outline-offset: 2px;
+  }
+  .focus-ring.focus-inset:focus-visible {
+    outline-offset: -3px;
   }
 
   .dot-table {

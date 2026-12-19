@@ -44,6 +44,7 @@ function mount(initial: DevServerStatus = status({})) {
       if (method === 'projects.readFile') {
         return Promise.resolve({ path: 'app/src/App.tsx', text: 'export function App() {\n}\n' });
       }
+      if (method === 'proposals.list') return Promise.resolve({ proposals: [] });
       return Promise.resolve({ status: initial });
     },
     subscribe: (listener) => {
