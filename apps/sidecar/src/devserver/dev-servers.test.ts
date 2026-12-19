@@ -508,6 +508,13 @@ describe('template commands', () => {
       expect(env).not.toHaveProperty(name);
     }
   });
+
+  it('passes the studio origin on to the dev server only when one is named', () => {
+    expect(devServerEnv({ PATH: '/bin' })).not.toHaveProperty('FRISKET_STUDIO_ORIGIN');
+    expect(
+      devServerEnv({ PATH: '/bin', FRISKET_STUDIO_ORIGIN: 'http://127.0.0.1:5403' }),
+    ).toMatchObject({ FRISKET_STUDIO_ORIGIN: 'http://127.0.0.1:5403' });
+  });
 });
 
 describe('package manager resolution', () => {
