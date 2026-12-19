@@ -54,7 +54,14 @@ pub fn run() {
                     tracing::warn!(target: "frisket", %error, "no resource folder for the templates");
                 })
                 .ok();
-            let launcher = SidecarLaunch::new(ProcessLauncher::detect(), resource_dir);
+            // `pnpm tauri dev` serves the shell from the dev URL, so its origin is the studio's.
+            let dev_origin = app
+                .config()
+                .build
+                .dev_url
+                .as_ref()
+                .map(|url| url.origin().ascii_serialization());
+            let launcher = SidecarLaunch::new(ProcessLauncher::detect(), resource_dir, dev_origin);
             tracing::info!(target: "frisket", ?launcher, "starting the sidecar");
             let supervisor = Supervisor::new(launcher, sink, RestartPolicy::default());
             app.manage(supervisor.clone());

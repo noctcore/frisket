@@ -97,29 +97,44 @@ impl Launcher for ProcessLauncher {
 /// The environment variable that tells the sidecar where the bundled templates are.
 pub const TEMPLATES_DIR_ENV: &str = "FRISKET_TEMPLATES_DIR";
 
+/// The environment variable that names the studio's origin when it is not one of the packaged
+/// app's own (`pnpm tauri dev` serves the shell from its dev URL). The proofs' dev servers let only
+/// the studio's origins frame them and talk to their selection overlay.
+pub const STUDIO_ORIGIN_ENV: &str = "FRISKET_STUDIO_ORIGIN";
+
 /// The real sidecar plus the environment the shell gives it.
 #[derive(Debug, Clone)]
 pub struct SidecarLaunch {
     pub launcher: ProcessLauncher,
     /// Passed as `FRISKET_TEMPLATES_DIR`; `None` leaves the sidecar on the repository templates.
     pub templates_dir: Option<PathBuf>,
+    /// Passed as `FRISKET_STUDIO_ORIGIN`; only the dev launcher gets one.
+    pub studio_origin: Option<String>,
 }
 
 impl SidecarLaunch {
     /// A bundled sidecar always gets `<resource_dir>/templates`, even when that folder is missing,
     /// so the sidecar reports it at create instead of falling back to a path that only exists on
-    /// the build machine. The dev launcher reads the repository's `templates/` and gets nothing.
-    pub fn new(launcher: ProcessLauncher, resource_dir: Option<PathBuf>) -> Self {
-        let templates_dir = match &launcher {
-            ProcessLauncher::Bundled(_) => resource_dir.map(|dir| dir.join("templates")),
+    /// the build machine. The dev launcher reads the repository's `templates/` and gets nothing,
+    /// but it gets `dev_origin` (the dev URL's origin, where the shell runs in `pnpm tauri dev`).
+    pub fn new(
+        launcher: ProcessLauncher,
+        resource_dir: Option<PathBuf>,
+        dev_origin: Option<String>,
+    ) -> Self {
+        let (templates_dir, studio_origin) = match &launcher {
+            ProcessLauncher::Bundled(_) => (resource_dir.map(|dir| dir.join("templates")), None),
             #[cfg(debug_assertions)]
-            ProcessLauncher::Dev { .. } => None,
+            ProcessLauncher::Dev { .. } => (None, dev_origin),
             #[cfg(not(debug_assertions))]
-            ProcessLauncher::Missing(_) => None,
+            ProcessLauncher::Missing(_) => (None, None),
         };
+        #[cfg(not(debug_assertions))]
+        let _ = dev_origin;
         Self {
             launcher,
             templates_dir,
+            studio_origin,
         }
     }
 }
@@ -129,6 +144,9 @@ impl Launcher for SidecarLaunch {
         let mut command = self.launcher.command()?;
         if let Some(dir) = &self.templates_dir {
             command.env(TEMPLATES_DIR_ENV, dir);
+        }
+        if let Some(origin) = &self.studio_origin {
+            command.env(STUDIO_ORIGIN_ENV, origin);
         }
         spawn_command(command)
     }
@@ -239,10 +257,20 @@ mod tests {
         let bundled = SidecarLaunch::new(
             ProcessLauncher::Bundled(PathBuf::from("/app/frisket-sidecar")),
             Some(resources.clone()),
+            Some("http://127.0.0.1:5173".to_string()),
         );
         assert_eq!(bundled.templates_dir, Some(resources.join("templates")));
-        let source = SidecarLaunch::new(ProcessLauncher::select(None), Some(resources));
+        assert_eq!(bundled.studio_origin, None);
+        let source = SidecarLaunch::new(
+            ProcessLauncher::select(None),
+            Some(resources),
+            Some("http://127.0.0.1:5173".to_string()),
+        );
         assert_eq!(source.templates_dir, None);
+        #[cfg(debug_assertions)]
+        assert_eq!(source.studio_origin.as_deref(), Some("http://127.0.0.1:5173"));
+        #[cfg(not(debug_assertions))]
+        assert_eq!(source.studio_origin, None);
     }
 
     /// The variable reaches the spawned process: a stand-in sidecar prints it and exits.
@@ -262,7 +290,7 @@ mod tests {
         .expect("write the stand-in");
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
             .expect("make it executable");
-        let launch = SidecarLaunch::new(ProcessLauncher::Bundled(script), Some(dir.clone()));
+        let launch = SidecarLaunch::new(ProcessLauncher::Bundled(script), Some(dir.clone()), None);
         let mut launched = launch.launch().expect("the stand-in starts");
         let mut printed = String::new();
         launched
