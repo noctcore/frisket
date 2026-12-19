@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { isProcessAlive, waitForExit } from '../testing/processes.ts';
 import { ClaudeProvider, type ClaudeProviderDeps } from './claude-provider.ts';
-import { ClaudeSession, type QueryFn, toolPaths } from './claude-session.ts';
+import { ClaudeSession, type QueryFn, toolPaths, toolPreview } from './claude-session.ts';
 import type { Options, PermissionResult, SDKMessage } from './sdk.ts';
 
 const SDK_SESSION = 'sdk-session-1';
@@ -209,6 +209,32 @@ describe('ClaudeSession', () => {
       'c',
     ]);
     expect(toolPaths({ file_path: '', path: 3 })).toEqual([]);
+  });
+
+  it('previews the command of Bash and the text of the file tools', () => {
+    expect(toolPreview('Bash', { command: 'pnpm build' })).toEqual({
+      kind: 'command',
+      command: 'pnpm build',
+      truncated: false,
+    });
+    expect(toolPreview('Write', { file_path: 'a.html', content: '<p>' })).toEqual({
+      kind: 'file-write',
+      path: 'a.html',
+      after: '<p>',
+      truncated: false,
+    });
+    expect(
+      toolPreview('Edit', { file_path: 'a.html', old_string: 'old', new_string: 'new' }),
+    ).toMatchObject({ kind: 'file-write', before: 'old', after: 'new' });
+    expect(
+      toolPreview('MultiEdit', {
+        file_path: 'a.html',
+        edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd' }, 'junk'],
+      }),
+    ).toMatchObject({ before: 'a\n...\nc', after: 'b\n...\nd' });
+    expect(toolPreview('MultiEdit', { file_path: 'a', edits: [] })).toBeUndefined();
+    expect(toolPreview('Bash', { command: 3 })).toBeUndefined();
+    expect(toolPreview('Read', { file_path: 'a' })).toBeUndefined();
   });
 
   it('kills the CLI child and ends with one interrupt-timeout error when it ignores the abort', async () => {

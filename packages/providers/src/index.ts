@@ -21,6 +21,7 @@ export {
 } from './process/command-runner.ts';
 export { buildSubprocessEnv } from './process/subprocess-env.ts';
 export {
+  boundPreview,
   isInsideFolder,
   type PermissionAnswer,
   type PermissionRequest,

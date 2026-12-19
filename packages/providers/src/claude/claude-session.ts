@@ -1,3 +1,4 @@
+import type { PermissionPreview } from '@frisket/contracts';
 import { type ChildProcess, spawn } from 'node:child_process';
 
 import {
@@ -34,6 +35,60 @@ interface StderrCapture {
 
 /** How long a failed turn waits for the rest of the child's stderr. */
 const STDERR_CLOSE_WAIT_MS = 500;
+
+const text = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+/**
+ * What a CLI tool call would do, for the permission prompt: the full command of Bash, the old
+ * and new text of Edit and MultiEdit, the content of Write. Other tools have none. Not bounded
+ * here; the broker cuts it to the wire caps.
+ */
+export function toolPreview(
+  toolName: string,
+  input: Record<string, unknown>,
+): PermissionPreview | undefined {
+  const path = text(input.file_path) ?? '';
+  switch (toolName) {
+    case 'Bash': {
+      const command = text(input.command);
+      return command === undefined ? undefined : { kind: 'command', command, truncated: false };
+    }
+    case 'Write': {
+      const content = text(input.content);
+      return content === undefined
+        ? undefined
+        : { kind: 'file-write', path, after: content, truncated: false };
+    }
+    case 'Edit': {
+      const before = text(input.old_string);
+      const after = text(input.new_string);
+      return before === undefined || after === undefined
+        ? undefined
+        : { kind: 'file-write', path, before, after, truncated: false };
+    }
+    case 'MultiEdit': {
+      const edits = Array.isArray(input.edits) ? (input.edits as unknown[]) : [];
+      const pairs = edits.flatMap((edit) => {
+        if (typeof edit !== 'object' || edit === null) return [];
+        const fields = edit as Record<string, unknown>;
+        const before = text(fields.old_string);
+        const after = text(fields.new_string);
+        return before === undefined || after === undefined ? [] : [{ before, after }];
+      });
+      if (pairs.length === 0) return undefined;
+      return {
+        kind: 'file-write',
+        path,
+        before: pairs.map((pair) => pair.before).join('\n...\n'),
+        after: pairs.map((pair) => pair.after).join('\n...\n'),
+        truncated: false,
+      };
+    }
+    default:
+      return undefined;
+  }
+}
 
 export type ClaudeSessionInit = SessionInit & {
   readonly launch: Launch;
@@ -158,7 +213,14 @@ export class ClaudeSession extends ProviderSession {
   ): Promise<PermissionResult> {
     const paths = toolPaths(input);
     if (blockedPath !== undefined) paths.push(blockedPath);
-    const answer = await context.requestPermission({ toolName, input, paths, signal });
+    const preview = toolPreview(toolName, input);
+    const answer = await context.requestPermission({
+      toolName,
+      input,
+      paths,
+      signal,
+      ...(preview === undefined ? {} : { preview }),
+    });
     return answer.allow
       ? { behavior: 'allow', updatedInput: input }
       : { behavior: 'deny', message: answer.reason };
