@@ -1,11 +1,13 @@
 import { statSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 
 export interface FindExecutableOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   /** Extra absolute candidates tried after PATH, such as known install locations. */
   readonly fallbacks?: readonly string[];
+  /** Ignore relative PATH entries (such as `.`), which would resolve against the current folder. */
+  readonly skipRelative?: boolean;
   readonly isFile?: (path: string) => boolean;
 }
 
@@ -32,7 +34,7 @@ export function findExecutable(name: string, options: FindExecutableOptions = {}
     ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter((ext) => ext.length > 0)
     : [''];
   for (const dir of pathValue.split(separator)) {
-    if (dir.length === 0) continue;
+    if (dir.length === 0 || (options.skipRelative === true && !isAbsolute(dir))) continue;
     for (const ext of extensions) {
       const candidate = join(dir, `${name}${ext.toLowerCase()}`);
       if (exists(candidate)) return candidate;

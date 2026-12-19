@@ -1,5 +1,6 @@
 import {
   chmod,
+  rmdir,
   cp,
   mkdir,
   mkdtemp,
@@ -409,6 +410,43 @@ describe('locations inside existing projects', () => {
     await writeFile(join(base, 'plain.txt'), 'x');
     const file = await failure(projects.checkProjectsFolder(join(base, 'plain.txt')));
     expect(file.code).toBe('projects-folder-missing');
+  });
+
+  it.each(['EACCES', 'EPERM', 'EROFS', 'ENOSPC'])(
+    'refuses a projects folder whose write probe fails with %s, on every system',
+    async (code) => {
+      const writeProbe = {
+        make: () => Promise.reject(Object.assign(new Error(code), { code })),
+        remove: () => Promise.resolve(),
+      };
+      const error = await failure(host({ writeProbe }).checkProjectsFolder(projectsFolder));
+      expect(error.code).toBe('projects-folder-not-writable');
+      const saved = await failure(host({ writeProbe }).checkSavedProjectsFolder());
+      expect(saved.code).toBe('projects-folder-not-writable');
+    },
+  );
+
+  it('probes with a unique folder inside the projects folder and removes it again', async () => {
+    const made: string[] = [];
+    const removed: string[] = [];
+    const writeProbe = {
+      make: async (prefix: string) => {
+        const path = await mkdtemp(prefix);
+        made.push(path);
+        return path;
+      },
+      remove: async (path: string) => {
+        removed.push(path);
+        await rmdir(path);
+      },
+    };
+    await host({ writeProbe }).checkProjectsFolder(projectsFolder);
+    expect(made).toHaveLength(1);
+    expect(made[0]?.startsWith(join(await realpath(projectsFolder), '.frisket-write-check-'))).toBe(
+      true,
+    );
+    expect(removed).toEqual(made);
+    expect(await readdir(projectsFolder)).toEqual([]);
   });
 
   it('checks the saved projects folder again, without a new pick', async () => {

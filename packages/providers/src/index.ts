@@ -11,10 +11,12 @@ export {
   type ProviderErrorOptions,
   toProviderError,
 } from './errors.ts';
+export { findExecutable } from './process/find-executable.ts';
 export {
   type CommandResult,
   type CommandRunner,
   nodeCommandRunner,
+  resolveInvocation,
 } from './process/command-runner.ts';
 export {
   isInsideFolder,
