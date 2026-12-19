@@ -1,5 +1,7 @@
 import type { DevServerStatus } from '@frisket/contracts';
 
+import type { CanvasSelection } from '../selection/selection.hooks.ts';
+
 import { fitMinWidth, fitWeight, type PlacedDevice, type ProofZoom } from './proof-layout.ts';
 import { proofOrigin } from './proof-origin.ts';
 import { ProofFrame } from './ProofFrame.tsx';
@@ -17,6 +19,8 @@ export interface ProofsCanvasProps {
   readonly onToggle: (id: string) => void;
   readonly onMove: (id: string, step: -1 | 1) => void;
   readonly onZoom: (id: string, zoom: ProofZoom) => void;
+  /** Where each proof shows the selected element, and the frames' link to the selection. */
+  readonly selection: CanvasSelection;
 }
 
 /** The grid column a frame takes: a share of the width in Fit, else its scaled device width. */
@@ -44,6 +48,7 @@ export function ProofsCanvas({
   onToggle,
   onMove,
   onZoom,
+  selection,
 }: ProofsCanvasProps) {
   const { canvas, moved } = useMoveFocus();
   if (requestError !== null && status?.state !== 'running') {
@@ -130,6 +135,14 @@ export function ProofsCanvas({
         }
         onHide={() => {
           onToggle(id);
+        }}
+        selected={selection.rects.get(id) ?? null}
+        frameRef={selection.frameRef(id)}
+        onLoad={() => {
+          selection.frameLoaded(id);
+        }}
+        onScale={(scale) => {
+          selection.frameScaled(id, scale);
         }}
       />
     );

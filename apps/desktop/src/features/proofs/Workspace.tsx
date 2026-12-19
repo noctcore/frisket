@@ -4,7 +4,11 @@ import { useId } from 'react';
 
 import { Chip, IconButton, SegmentedControl } from '../../components/index.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
-import { CodeView, DEFAULT_CODE_TARGET } from './CodeView.tsx';
+import { Inspector } from '../inspector/Inspector.tsx';
+import { SelectionSection } from '../inspector/SelectionSection.tsx';
+import { useProofSelection, useSelection } from '../selection/selection.hooks.ts';
+import { selectionStore } from '../selection/selection-store.ts';
+import { CodeView, type CodeTarget, DEFAULT_CODE_TARGET } from './CodeView.tsx';
 import { deviceIcon } from './ProofFrame.tsx';
 import { ProofsCanvas } from './ProofsCanvas.tsx';
 import { useWorkspace } from './Workspace.hooks.ts';
@@ -29,14 +33,23 @@ export interface WorkspaceProps {
 }
 
 /**
- * The Design stage's workspace: the toolbar with the Preview and Code switch, and the live proofs
- * of the project's dev server, which runs while the workspace is open. Selection, measurements
- * and the inspector attach to the proofs later; the Code view already takes a file and a line.
+ * The Design stage's workspace: the toolbar with the Preview and Code switch, the live proofs of
+ * the project's dev server (which runs while the workspace is open) and the inspector beside
+ * them. Clicking an element in any proof selects it in all of them; the inspector shows its
+ * source and sizes, and the Code view opens on the selection's file and line.
  */
 export function Workspace({ client, projectId, devices }: WorkspaceProps) {
   const { server, src, placed, view, setView, reloadKey, reload, toggle, move, zoom } =
     useWorkspace(client, projectId, devices);
   const devicesLabel = useId();
+  const selectionState = useSelection();
+  const proofSelection = useProofSelection(src, projectId);
+  const { selection } = selectionState;
+  const codeTarget: CodeTarget =
+    selection === null
+      ? DEFAULT_CODE_TARGET
+      : { path: selection.path, line: selection.source.line };
+  const shown = placed?.filter((item) => !item.hidden).map((item) => item.device) ?? [];
 
   const toggles =
     placed?.map(({ device, hidden }) => (
@@ -85,21 +98,36 @@ export function Workspace({ client, projectId, devices }: WorkspaceProps) {
           />
         ) : null}
       </div>
-      {view === 'code' ? (
-        <CodeView client={client} projectId={projectId} target={DEFAULT_CODE_TARGET} />
-      ) : (
-        <ProofsCanvas
-          status={server.status}
-          log={server.log}
-          requestError={server.requestError}
-          devices={placed}
-          reloadKey={reloadKey}
-          onRestart={server.restart}
-          onToggle={toggle}
-          onMove={move}
-          onZoom={zoom}
-        />
-      )}
+      <div className="grid min-w-0 items-start gap-3 2xl:grid-cols-[minmax(0,1fr)_18rem]">
+        {view === 'code' ? (
+          <CodeView client={client} projectId={projectId} target={codeTarget} />
+        ) : (
+          <ProofsCanvas
+            status={server.status}
+            log={server.log}
+            requestError={server.requestError}
+            devices={placed}
+            reloadKey={reloadKey}
+            onRestart={server.restart}
+            onToggle={toggle}
+            onMove={move}
+            onZoom={zoom}
+            selection={{ ...proofSelection, rects: selectionState.rects }}
+          />
+        )}
+        <Inspector>
+          <SelectionSection
+            state={selectionState}
+            devices={shown}
+            onShowCode={() => {
+              setView('code');
+            }}
+            onClear={() => {
+              selectionStore.clear();
+            }}
+          />
+        </Inspector>
+      </div>
     </div>
   );
 }
