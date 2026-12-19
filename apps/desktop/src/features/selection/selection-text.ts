@@ -42,5 +42,5 @@ const KINDS: Record<string, string> = {
 
 /** A plain word for an element's tag (`a` is a Link), or the tag itself when there is none. */
 export function elementKind(tag: string): string {
-  return KINDS[tag] ?? tag;
+  return Object.hasOwn(KINDS, tag) ? (KINDS[tag] ?? tag) : tag;
 }

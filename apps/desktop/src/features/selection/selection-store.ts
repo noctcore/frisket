@@ -42,6 +42,11 @@ export function stampTarget(stamp: string): { source: SourceStamp; path: string 
 
 const EMPTY: SelectionState = { selection: null, rects: new Map() };
 
+function sameRect(a: ProofRect | null, b: ProofRect | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 /**
  * The selection: the one place the inspector, the proofs and the agent read what is selected.
  * It survives a hot reload while a proof still has the stamp and clears once no proof that
@@ -85,24 +90,40 @@ export class SelectionStore {
   reportRect(device: string, message: ProofRectMessage): void {
     const { selection } = this.state;
     if (selection?.stamp !== message.stamp || selection.index !== message.index) return;
-    const rects = new Map(this.state.rects);
-    rects.set(device, message.rect);
-    if ([...rects.values()].every((rect) => rect === null)) {
-      this.clear();
-      return;
-    }
     // The picked proof's answer also carries the element's text, which a hot reload can change.
     const text =
       device === selection.device && message.rect !== null ? message.text : selection.text;
-    this.set({ selection: text === selection.text ? selection : { ...selection, text }, rects });
+    const known = this.state.rects.get(device);
+    if (known !== undefined && sameRect(known, message.rect) && text === selection.text) return;
+    const rects = new Map(this.state.rects);
+    rects.set(device, message.rect);
+    this.settle({ selection: text === selection.text ? selection : { ...selection, text }, rects });
   }
 
-  /** A proof that left the canvas (hidden, moved or reloaded) no longer counts. */
+  /** A proof that left the canvas (hidden or reloaded) no longer counts. */
   forget(device: string): void {
-    if (!this.state.rects.has(device)) return;
-    const rects = new Map(this.state.rects);
-    rects.delete(device);
-    this.set({ ...this.state, rects });
+    this.keep((other) => other !== device);
+  }
+
+  /** Only the shown proofs count: a hidden proof's last answer is dropped. */
+  keepShown(devices: readonly string[]): void {
+    this.keep((device) => devices.includes(device));
+  }
+
+  private keep(counts: (device: string) => boolean): void {
+    const { selection, rects } = this.state;
+    if (selection === null || [...rects.keys()].every(counts)) return;
+    this.settle({
+      selection,
+      rects: new Map([...rects].filter(([device]) => counts(device))),
+    });
+  }
+
+  /** Sets the state, or clears it once every proof that still counts has no element with the stamp. */
+  private settle(state: SelectionState): void {
+    const answers = [...state.rects.values()];
+    if (answers.length > 0 && answers.every((rect) => rect === null)) this.clear();
+    else this.set(state);
   }
 
   clear(): void {
