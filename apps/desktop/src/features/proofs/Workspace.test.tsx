@@ -96,7 +96,7 @@ describe('Workspace', () => {
         'allow-scripts allow-same-origin',
       ]),
     );
-    expect(screen.getByLabelText('Dev server').textContent).toBe('127.0.0.1:5199');
+    expect(screen.getByText('127.0.0.1:5199').textContent).toBe('Dev server: 127.0.0.1:5199');
   });
 
   it('refuses a server address that is not the loopback dev server', async () => {
@@ -134,6 +134,24 @@ describe('Workspace', () => {
     await waitFor(() => {
       expect(calls.map(([method]) => method)).toEqual(['devserver.stop', 'devserver.start']);
     });
+  });
+
+  it('keeps focus on the moved frame and its move control', async () => {
+    mount(RUNNING);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Move Mobile earlier' }));
+    const afterFirst = document.activeElement?.getAttribute('aria-label');
+    await user.click(screen.getByRole('button', { name: 'Move Mobile earlier' }));
+    const afterSecond = document.activeElement?.getAttribute('aria-label');
+    expect([afterFirst, afterSecond]).toEqual(['Move Mobile earlier', 'Move Mobile later']);
+    expect([...frames()].map((frame) => frame.getAttribute('width'))).toEqual([
+      '390',
+      '1440',
+      '820',
+    ]);
   });
 
   it('keeps hidden frames and zoom across a restart of the app', async () => {
