@@ -18,6 +18,24 @@ use crate::contracts::{
 /// How long a request waits for its response before it fails with [`SidecarError::Timeout`].
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a request that can snapshot, capture or restore a project folder waits. The sidecar
+/// bounds each such call as a whole at 240 s, so it always answers before the relay gives up.
+pub const PROJECT_TREE_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The relay timeout for one method: the longer one for every method whose handler can hash or
+/// rewrite a project folder (a turn's snapshot, the proposals, crash recovery on open).
+pub fn request_timeout(method: MethodName) -> Duration {
+    match method {
+        MethodName::SessionSend
+        | MethodName::ProjectsOpen
+        | MethodName::ProposalsList
+        | MethodName::ProposalsApply
+        | MethodName::ProposalsDiscard
+        | MethodName::ProposalsCompare => PROJECT_TREE_REQUEST_TIMEOUT,
+        _ => REQUEST_TIMEOUT,
+    }
+}
+
 /// How long [`Supervisor::shutdown`] waits for the sidecar to exit on its own (closing its
 /// sessions and their agent processes) before it kills it.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
