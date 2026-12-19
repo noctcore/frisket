@@ -59,6 +59,7 @@ function harness(removal: Promise<void> = Promise.resolve()) {
       },
     }),
     undefined,
+    undefined,
     store,
   );
   let next = 0;

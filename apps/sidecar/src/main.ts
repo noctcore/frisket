@@ -70,6 +70,7 @@ const sidecar = createSidecar(
   settings,
   projects,
   createGrantStore({ now }),
+  undefined,
   transcripts,
 );
 
