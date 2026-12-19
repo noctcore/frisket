@@ -138,6 +138,10 @@ pub enum TurnEndReason {
 pub struct PermissionPreviewCommand {
     pub command: String,
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_length: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,6 +152,10 @@ pub struct PermissionPreviewFileWrite {
     pub before: Option<String>,
     pub after: String,
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_length: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_all: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -171,6 +179,16 @@ pub enum PermissionOutcome {
     TimedOut,
     #[serde(rename = "cancelled")]
     Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PermissionGrantScope {
+    #[serde(rename = "exact-command")]
+    ExactCommand,
+    #[serde(rename = "project-files")]
+    ProjectFiles,
+    #[serde(rename = "tool")]
+    Tool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -242,11 +260,17 @@ pub struct SessionEventPermissionRequest {
     pub request_id: String,
     pub tool_name: String,
     pub input_summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_summary_full_length: Option<u64>,
     pub project_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<PermissionPreview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_scope: Option<PermissionGrantScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_allow_session: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

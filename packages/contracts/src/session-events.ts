@@ -70,6 +70,10 @@ export const PermissionCommandPreviewSchema = z.object({
   command: z.string().max(PERMISSION_PREVIEW_MAX_CHARS),
   /** True when the command was longer and was cut. */
   truncated: z.boolean(),
+  /** The command's length before any cut, so the prompt can say how much is hidden. */
+  fullLength: z.number().int().min(0).optional(),
+  /** The command keeps running in the background after the call returns. */
+  background: z.boolean().optional(),
 });
 
 /**
@@ -83,6 +87,10 @@ export const PermissionFileWritePreviewSchema = z.object({
   after: z.string().max(PERMISSION_PREVIEW_MAX_CHARS),
   /** True when the path or either text was longer and was cut. */
   truncated: z.boolean(),
+  /** The length of `before` and `after` together before any cut. */
+  fullLength: z.number().int().min(0).optional(),
+  /** The edit replaces every occurrence of `before`, not just one. */
+  replaceAll: z.boolean().optional(),
 });
 
 /** A structured, bounded preview of what a tool call would do, for the prompt to show. */
@@ -93,6 +101,35 @@ export const PermissionPreviewSchema = z.discriminatedUnion('kind', [
 export type PermissionPreview = z.infer<typeof PermissionPreviewSchema>;
 
 /**
+ * What "allow for this session" would cover for a tool. `exact-command`: only this exact command
+ * string, character for character. `project-files`: this tool's writes to files inside the
+ * project, except anything under a `.git` or `.frisket` folder, which always asks. `tool`: every
+ * call of this tool in the project folder.
+ */
+export const PermissionGrantScopeSchema = z.enum(['exact-command', 'project-files', 'tool']);
+export type PermissionGrantScope = z.infer<typeof PermissionGrantScopeSchema>;
+
+/**
+ * Characters that change how text is shown without being visible: bidi overrides and isolates,
+ * zero-width characters, the byte order mark, and control characters other than tab and line
+ * feed (ESC included). A prompt shows them as escapes and refuses a session approval for text
+ * that has them.
+ */
+export const HIDDEN_CHARACTER_PATTERN =
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point.
+  /[\u0000-\u0008\u000B-\u001F\u007F\u200B-\u200D\u2060\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+
+/** More than this many spaces or tabs in a row can push the rest of a line out of view. */
+export const MAX_VISIBLE_BLANK_RUN = 8;
+
+const BLANK_RUN_PATTERN = new RegExp(`[ \\t]{${String(MAX_VISIBLE_BLANK_RUN + 1)},}`, 'u');
+
+/** True when `text` has hidden characters or a blank run long enough to hide what follows. */
+export function hasHiddenCharacters(text: string): boolean {
+  return HIDDEN_CHARACTER_PATTERN.test(text) || BLANK_RUN_PATTERN.test(text);
+}
+
+/**
  * The agent wants to use a tool that needs approval. The turn waits until the shell answers with
  * `session.permission-reply`; an unanswered request is denied after the session's timeout and the
  * turn ends with a `permission-timeout` error.
@@ -101,8 +138,8 @@ export type PermissionPreview = z.infer<typeof PermissionPreviewSchema>;
  * lie outside the project, or start with `~`, are denied without asking and never appear here.
  * That check has limits: it is lexical, so a symlink inside the project that points outside it is
  * not detected; Glob patterns and MCP tool inputs are not checked; and Bash commands are never
- * path-checked, so `allow-session` on Bash grants an unrestricted shell for the rest of the
- * session.
+ * path-checked. A session approval is narrow (see {@link PermissionGrantScopeSchema}): for Bash
+ * it covers only the identical command string, so it never grants a shell.
  */
 export const SessionPermissionRequestEventSchema = z.object({
   type: z.literal('permission-request'),
@@ -112,15 +149,22 @@ export const SessionPermissionRequestEventSchema = z.object({
   toolName: z.string(),
   /** A short rendering of the tool input for people to read, at most 500 characters. */
   inputSummary: z.string().max(500),
-  /**
-   * The project folder the session runs in. Approvals are scoped to it, within the limits above
-   * (a Bash approval is not confined to it).
-   */
+  /** The summary's length before it was cut, present only when it was cut. */
+  inputSummaryFullLength: z.number().int().min(0).optional(),
+  /** The project folder the session runs in. Approvals are scoped to it. */
   projectPath: z.string(),
   /** How long the request waits for an answer before it is denied, so the prompt can count down. */
   timeoutMs: z.number().int().min(1).optional(),
   /** What the call would do, for shell and file-writing tools; absent for other tools. */
   preview: PermissionPreviewSchema.optional(),
+  /** What `allow-session` would cover; see {@link PermissionGrantScopeSchema}. */
+  grantScope: PermissionGrantScopeSchema.optional(),
+  /**
+   * False when `allow-session` is not offered for this call: its preview was cut or has hidden
+   * characters, or it touches a `.git` or `.frisket` folder. An `allow-session` reply then counts
+   * as `allow-once`.
+   */
+  canAllowSession: z.boolean().optional(),
 });
 
 /**
