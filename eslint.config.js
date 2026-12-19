@@ -535,6 +535,9 @@ const layers = {
         message: 'Import a package by its name and public entry point.',
       },
     ],
+    // One named exception: packages/templates tests import the landing template's
+    // frisket/plugins.ts through the `#landing-plugins` vitest alias (vitest.config.ts), so the
+    // source stamp transform runs in the gate. Nothing else crosses this boundary.
     noTemplatesEscape: [
       {
         modules: ['../..', '**/tokens/**'],
