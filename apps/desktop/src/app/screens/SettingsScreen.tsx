@@ -42,7 +42,9 @@ export function SettingsScreen({ section }: SettingsScreenProps) {
   return (
     <div className="grid items-start gap-3 lg:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)_20rem]">
       <div className="flex flex-col gap-3 rounded-panel border border-line bg-surface p-3 shadow-panel">
-        <h1 className="px-3 pt-1 text-lg font-semibold text-ink">Settings</h1>
+        <h1 tabIndex={-1} className="px-3 pt-1 text-lg font-semibold text-ink outline-none">
+          Settings
+        </h1>
         <nav aria-label="Settings sections">
           <ul className="flex flex-col gap-0.5">{links}</ul>
         </nav>

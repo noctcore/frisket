@@ -306,7 +306,9 @@ describe('moving between screens', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(heading);
     });
-    expect(announcer().textContent).toBe('Settings');
+    await waitFor(() => {
+      expect(announcer().textContent).toBe('Settings');
+    });
     expect(announcer().getAttribute('aria-live')).toBe('polite');
     await user.click(within(rail).getByRole('button', { name: 'Home' }));
     await waitFor(() => {
@@ -320,6 +322,60 @@ describe('moving between screens', () => {
     await screen.findByRole('heading', { level: 1, name: 'Settings' });
     expect(document.activeElement).toBe(document.body);
     expect(announcer().textContent).toBe('');
+  });
+
+  it('first boot Continue moves focus to the landing screen heading and announces it', async () => {
+    const user = userEvent.setup();
+    let provider: ProviderDetection = { ...CLAUDE, auth: 'logged-out' };
+    const transport: SidecarTransport = {
+      name: 'test',
+      request: (method) => {
+        if (method === 'providers.detect') return Promise.resolve({ providers: [provider] });
+        if (method === 'settings.get')
+          return Promise.resolve({ settings: ONBOARDED, recovery: null });
+        return Promise.reject(new Error(`unexpected ${method}`));
+      },
+    };
+    const router = mount(new SidecarClient(transport), '/');
+    await act(() => router.load());
+    await screen.findByRole('heading', { level: 1, name: 'Setting up your table' });
+    expect(announcer().textContent).toBe('');
+    provider = CLAUDE;
+    await user.click(await screen.findByRole('button', { name: /check again/i }));
+    await user.click(await screen.findByRole('button', { name: 'Continue to setup' }));
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Home' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    await waitFor(() => {
+      expect(announcer().textContent).toBe('Home');
+    });
+  });
+
+  it('announces again when two screens in a row share a title', async () => {
+    const router = await open('/projects/ledgerly/design?panel=checks');
+    const go = (projectId: string) =>
+      act(() =>
+        router.navigate({
+          to: '/projects/$projectId/$stage',
+          params: { projectId, stage: 'design' },
+          search: { panel: 'checks' },
+        }),
+      );
+    await go('other');
+    await waitFor(() => {
+      expect(announcer().textContent).toBe('Design');
+    });
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => {
+      seen.push(announcer().textContent);
+    });
+    observer.observe(announcer(), { childList: true, characterData: true, subtree: true });
+    await go('third');
+    await waitFor(() => {
+      expect(seen).toEqual(['', 'Design']);
+    });
+    observer.disconnect();
   });
 
   it('a new panel on the same screen keeps focus on the rail', async () => {

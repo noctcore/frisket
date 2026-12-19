@@ -14,6 +14,15 @@ describe('isScreenChange', () => {
     expect(isScreenChange('/', '/projects/ledgerly/design')).toBe(false);
     expect(isScreenChange('/settings', '/settings')).toBe(false);
   });
+
+  it('counts leaving the start route after a person was on a screen, such as first boot Continue', () => {
+    expect(isScreenChange('/', '/home', '/first-boot')).toBe(true);
+    expect(isScreenChange('/', '/onboarding', '/first-boot')).toBe(true);
+  });
+
+  it('does not count arriving at the start route, which is only a stop on the way', () => {
+    expect(isScreenChange('/first-boot', '/', '/first-boot')).toBe(false);
+  });
 });
 
 describe('focusScreen', () => {
@@ -26,6 +35,12 @@ describe('focusScreen', () => {
   it('falls back to the main landmark when the screen has no h1', () => {
     document.body.innerHTML = '<main id="main" tabindex="-1"><p>Loading</p></main>';
     expect(focusScreen()).toBe('');
+    expect(document.activeElement?.id).toBe('main');
+  });
+
+  it('falls back to the main landmark when the h1 cannot take focus', () => {
+    document.body.innerHTML = '<main id="main" tabindex="-1"><h1>Opening</h1></main>';
+    expect(focusScreen()).toBe('Opening');
     expect(document.activeElement?.id).toBe('main');
   });
 

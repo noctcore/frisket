@@ -64,7 +64,9 @@ export function KitScreen() {
           <Panel>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
               <div className="mr-auto">
-                <h1 className="text-lg font-semibold text-ink">Component kit</h1>
+                <h1 tabIndex={-1} className="text-lg font-semibold text-ink outline-none">
+                  Component kit
+                </h1>
                 <p className="text-sm text-ink-2">
                   Every component in both themes. Dev builds only.
                 </p>

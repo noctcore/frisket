@@ -16,7 +16,9 @@ export function BootScreen({ next }: BootScreenProps) {
   if (timedOut) {
     return (
       <div className="mx-auto flex w-full max-w-sm flex-col gap-3 pt-24">
-        <h1 className="text-md font-semibold text-ink">Frisket is not answering</h1>
+        <h1 tabIndex={-1} className="text-md font-semibold text-ink outline-none">
+          Frisket is not answering
+        </h1>
         <p role="alert" className="text-sm text-ink-2">
           The background helper has not replied yet. It may still be starting; try again, and if
           this keeps happening, restart Frisket.
@@ -31,7 +33,9 @@ export function BootScreen({ next }: BootScreenProps) {
   }
   return (
     <div className="mx-auto flex w-full max-w-sm flex-col gap-3 pt-24" aria-busy="true">
-      <h1 className="text-md font-semibold text-ink">Opening Frisket</h1>
+      <h1 tabIndex={-1} className="text-md font-semibold text-ink outline-none">
+        Opening Frisket
+      </h1>
       <ProgressBar label="Checking for the Claude CLI" />
     </div>
   );
