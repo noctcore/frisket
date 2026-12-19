@@ -6,6 +6,7 @@ import { Chip, IconButton, SegmentedControl } from '../../components/index.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import { Inspector } from '../inspector/Inspector.tsx';
 import { SelectionSection } from '../inspector/SelectionSection.tsx';
+import { ProposalPanel } from '../proposals/ProposalPanel.tsx';
 import { useProofSelection, useSelection } from '../selection/selection.hooks.ts';
 import { selectionStore } from '../selection/selection-store.ts';
 import { CodeView, type CodeTarget, DEFAULT_CODE_TARGET } from './CodeView.tsx';
@@ -36,7 +37,9 @@ export interface WorkspaceProps {
  * The Design stage's workspace: the toolbar with the Preview and Code switch, the live proofs of
  * the project's dev server (which runs while the workspace is open) and the inspector beside
  * them. Clicking an element in any proof selects it in all of them; the inspector shows its
- * source and sizes, and the Code view opens on the selection's file and line.
+ * source and sizes, and the Code view opens on the selection's file and line. Below the
+ * selection, the inspector holds the proposal waiting for review; its column is 400 px wide on
+ * wide windows so the diff stays readable.
  */
 export function Workspace({ client, projectId, devices }: WorkspaceProps) {
   const { server, src, placed, view, setView, reloadKey, reload, toggle, move, zoom } =
@@ -99,7 +102,7 @@ export function Workspace({ client, projectId, devices }: WorkspaceProps) {
           />
         ) : null}
       </div>
-      <div className="grid min-w-0 items-start gap-3 2xl:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="grid min-w-0 items-start gap-3 2xl:grid-cols-[minmax(0,1fr)_400px]">
         {view === 'code' ? (
           <CodeView client={client} projectId={projectId} target={codeTarget} />
         ) : (
@@ -127,6 +130,7 @@ export function Workspace({ client, projectId, devices }: WorkspaceProps) {
               selectionStore.clear();
             }}
           />
+          <ProposalPanel client={client} projectId={projectId} />
         </Inspector>
       </div>
     </div>
