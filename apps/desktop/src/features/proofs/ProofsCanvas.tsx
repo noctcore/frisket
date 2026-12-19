@@ -3,6 +3,7 @@ import type { DevServerStatus } from '@frisket/contracts';
 import { fitMinWidth, fitWeight, type PlacedDevice, type ProofZoom } from './proof-layout.ts';
 import { proofOrigin } from './proof-origin.ts';
 import { ProofFrame } from './ProofFrame.tsx';
+import { useMoveFocus } from './ProofsCanvas.hooks.ts';
 import { ProofsFailed, ProofsStarting } from './ProofsStates.tsx';
 
 export interface ProofsCanvasProps {
@@ -28,7 +29,10 @@ function column({ device, zoom }: PlacedDevice): string {
 /**
  * The proofs: every shown device as a live frame of the same dev server, side by side on a grid.
  * While the server installs or starts there is one starting state, and when it fails or stops
- * one failure state with its log, never a row of blank frames.
+ * one failure state with its log, never a row of blank frames. The frames stay in DOM order, the
+ * order they are shown in, so the reading and tab order match the screen; a move therefore
+ * reloads the moved frames' pages (a moved iframe always reloads), and focus stays on the moved
+ * frame's move control.
  */
 export function ProofsCanvas({
   status,
@@ -41,6 +45,7 @@ export function ProofsCanvas({
   onMove,
   onZoom,
 }: ProofsCanvasProps) {
+  const { canvas, moved } = useMoveFocus();
   if (requestError !== null && status?.state !== 'running') {
     return (
       <ProofsFailed
@@ -95,7 +100,11 @@ export function ProofsCanvas({
     );
   }
   const frames = shown.map((placed, index) => {
-    const { id } = placed.device;
+    const { id, label } = placed.device;
+    const move = (step: -1 | 1): void => {
+      moved(label, step);
+      onMove(id, step);
+    };
     return (
       <ProofFrame
         key={`${id}:${String(reloadKey)}`}
@@ -109,14 +118,14 @@ export function ProofsCanvas({
           index === 0
             ? null
             : () => {
-                onMove(id, -1);
+                move(-1);
               }
         }
         onMoveLater={
           index === shown.length - 1
             ? null
             : () => {
-                onMove(id, 1);
+                move(1);
               }
         }
         onHide={() => {
@@ -126,7 +135,7 @@ export function ProofsCanvas({
     );
   });
   return (
-    <div className="overflow-x-auto pb-2">
+    <div ref={canvas} className="overflow-x-auto pb-2">
       <div
         className="grid items-start gap-x-5"
         style={{
