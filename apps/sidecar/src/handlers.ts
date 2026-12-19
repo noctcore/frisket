@@ -233,6 +233,8 @@ export function createHandlers(
       // Open sessions stop writing first, and no session starts in the project until the removal
       // is over, so none brings the deleted transcripts back.
       transcripts?.sessions.detachProject(projectId);
+      // Its sessions stop ending turns as proposals, which could no longer be listed.
+      turns.detachProject(projectId);
       try {
         // Removing forgets the project (the folder stays). Its server stops first, and again
         // after: a start that arrived in between still found the project and must not keep
@@ -241,6 +243,8 @@ export function createHandlers(
         await projects.remove(projectId);
         await devServers.stop(projectId);
       } finally {
+        // Again after: a session that started in between was still linked to the project.
+        turns.detachProject(projectId);
         transcripts?.sessions.finishRemoval(projectId);
       }
       return {};

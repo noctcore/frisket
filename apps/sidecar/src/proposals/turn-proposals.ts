@@ -29,6 +29,11 @@ export interface TurnProposals {
   /** Remember which project, if any, a new session works in. */
   attachSession(sessionId: string, cwd: string): Promise<void>;
   detachSession(sessionId: string): void;
+  /**
+   * Forget every session linked to a project being removed: once it is gone its proposals can
+   * no longer be listed, so its sessions must not start turns that end as proposals.
+   */
+  detachProject(projectId: string): void;
   /** Send a turn, wrapped in a proposal when the session works in a project. */
   send(sessionId: string, session: ProviderSession, text: string): Promise<TurnHandle>;
   /**
@@ -153,6 +158,12 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
 
     detachSession(sessionId) {
       sessionProjects.delete(sessionId);
+    },
+
+    detachProject(projectId) {
+      for (const [sessionId, project] of sessionProjects) {
+        if (project.id === projectId) sessionProjects.delete(sessionId);
+      }
     },
 
     async send(sessionId, session, text) {
