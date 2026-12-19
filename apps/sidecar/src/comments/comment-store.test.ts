@@ -1,4 +1,16 @@
-import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -169,6 +181,62 @@ describe('the comment store', () => {
       'c',
       'd',
     ]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'answers a FIFO in place of the file at once, and the next call still runs',
+    { timeout: 3_000 },
+    async () => {
+      await mkdir(join(root, '.frisket'));
+      execFileSync('mkfifo', [file()]);
+      const store = createCommentStore(options);
+      expect(await codeOf(store.list(root))).toBe('comments-unavailable');
+      expect(await codeOf(store.add(root, ELEMENT, 'after'))).toBe('comments-unavailable');
+    },
+  );
+
+  it('refuses hidden characters in a comment on add and on read', async () => {
+    const store = createCommentStore(options);
+    const hidden = `Looks fine${String.fromCodePoint(0xe0041)}`;
+    expect(await codeOf(store.add(root, ELEMENT, hidden))).toBe('invalid-input');
+    const ok = await store.add(root, ELEMENT, 'two\nlines\r\nand\ttab');
+    expect(ok.text).toBe('two\nlines\r\nand\ttab');
+    const raw = await readFile(file(), 'utf8');
+    await writeFile(file(), raw.replace('two', `two${String.fromCodePoint(0xe0041)}`));
+    expect(await codeOf(store.list(root))).toBe('comments-unavailable');
+  });
+
+  it('refuses the write when .frisket changed during it, and says nothing of paths', async () => {
+    const real = await import('node:fs/promises');
+    let calls = 0;
+    const store = createCommentStore({
+      ...options,
+      lstat: ((path: string, opts?: object) => {
+        const result = real.lstat(path, opts as never);
+        if (!path.endsWith('.frisket')) return result;
+        calls += 1;
+        // The first look at the folder is before the write, the second after it: report another
+        // inode then.
+        return calls >= 2 ? result.then((info) => ({ dev: info.dev, ino: -1 })) : result;
+      }) as never,
+    });
+    expect(await codeOf(store.add(root, ELEMENT, 'raced'))).toBe('comments-unavailable');
+  });
+
+  it('removes old leftover temp files of a write and keeps everything else', async () => {
+    await mkdir(join(root, '.frisket'));
+    const stale = join(root, '.frisket', '.comments.json.abc123def456.tmp');
+    const fresh = join(root, '.frisket', '.comments.json.0123456789ab.tmp');
+    const other = join(root, '.frisket', '.settings.json.abc123def456.tmp');
+    for (const path of [stale, fresh, other]) await writeFile(path, 'x');
+    const old = new Date(Date.now() - 5 * 60_000);
+    await utimes(stale, old, old);
+    await utimes(other, old, old);
+    const store = createCommentStore({ ...options, now: () => new Date() });
+    expect(await store.list(root)).toEqual([]);
+    expect((await readdir(join(root, '.frisket'))).sort()).toEqual(
+      ['.comments.json.0123456789ab.tmp', '.settings.json.abc123def456.tmp'].sort(),
+    );
   });
 });
 
