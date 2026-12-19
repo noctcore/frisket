@@ -97,7 +97,13 @@ type FakeSessionInit = SessionInit & {
   readonly script: FakeScript;
   readonly stepDelayMs: number;
   readonly ignoreAbort: boolean;
+  readonly work: FakeWork;
 };
+
+/** Counts the turn loops that are still stepping, so a test can see whether work really stopped. */
+interface FakeWork {
+  active: number;
+}
 
 class FakeSession extends ProviderSession {
   private readonly script: FakeScript;
@@ -105,15 +111,33 @@ class FakeSession extends ProviderSession {
   private readonly ignoreAbort: boolean;
   /** Turns force-stopped by the base class. Their loops stop at the next step. */
   private readonly terminated = new Set<number>();
+  private readonly work: FakeWork;
+  /** Resolvers waiting for a force-stopped turn's loop to leave. */
+  private readonly loopExits = new Map<number, () => void>();
+  private readonly looping = new Set<number>();
 
   constructor(init: FakeSessionInit) {
     super(init);
     this.script = init.script;
     this.stepDelayMs = init.stepDelayMs;
     this.ignoreAbort = init.ignoreAbort;
+    this.work = init.work;
   }
 
   protected override async runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
+    this.work.active += 1;
+    this.looping.add(context.turnId);
+    try {
+      return await this.step(input, context);
+    } finally {
+      this.work.active -= 1;
+      this.looping.delete(context.turnId);
+      this.loopExits.get(context.turnId)?.();
+      this.loopExits.delete(context.turnId);
+    }
+  }
+
+  private async step(input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
     const textParts: string[] = [];
     // Like a real provider: the id of the conversation, the saved one when it is continued.
     this.reportProviderSessionId(this.options.resumeSessionId ?? `fake-${this.id}`);
@@ -151,8 +175,13 @@ class FakeSession extends ProviderSession {
     });
   }
 
-  protected override terminateTurn(turnId: number): void {
+  /** Marks the turn stopped and returns once its loop has really left. */
+  protected override terminateTurn(turnId: number): Promise<void> {
     this.terminated.add(turnId);
+    if (!this.looping.has(turnId)) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.loopExits.set(turnId, resolve);
+    });
   }
 }
 
@@ -161,6 +190,12 @@ export class FakeProvider extends AgentProvider {
   readonly id: string;
   readonly displayName = 'Fake';
   private readonly options: FakeProviderOptions;
+  private readonly work: FakeWork = { active: 0 };
+
+  /** Turn loops still stepping. Zero once every turn ended or was really stopped. */
+  get activeTurns(): number {
+    return this.work.active;
+  }
 
   constructor(options: FakeProviderOptions = {}) {
     super();
@@ -204,6 +239,7 @@ export class FakeProvider extends AgentProvider {
       script: this.options.script ?? echoScript,
       stepDelayMs: this.options.stepDelayMs ?? 1,
       ignoreAbort: this.options.ignoreAbort ?? false,
+      work: this.work,
       ...(this.options.timeouts === undefined ? {} : { timeouts: this.options.timeouts }),
     });
   }

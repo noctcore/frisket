@@ -1,3 +1,5 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+
 import {
   ProviderSession,
   type SessionInit,
@@ -5,6 +7,7 @@ import {
   type TurnInput,
   type TurnOutcome,
 } from '../provider-session.ts';
+import { killChildren, trackChild } from '../process/child-registry.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
 import type { Options, PermissionResult, query as sdkQuery } from './sdk.ts';
@@ -53,6 +56,8 @@ export class ClaudeSession extends ProviderSession {
   private unconfirmedId: string | null = null;
   /** The running turn's SDK query, so a forced stop can terminate its CLI child. */
   private running: { readonly turnId: number; readonly stream: ReturnType<QueryFn> } | null = null;
+  /** The CLI children this session started that have not exited yet. */
+  private readonly children = new Set<ChildProcess>();
 
   constructor(init: ClaudeSessionInit) {
     super(init);
@@ -143,15 +148,52 @@ export class ClaudeSession extends ProviderSession {
   }
 
   /**
-   * The CLI ignored the abort. `close()` ends the query and terminates its child process (the SDK
-   * sends SIGTERM, then SIGKILL if the child is still alive after its grace period).
+   * The CLI ignored the abort. `close()` ends the query, but the SDK only signals the child after
+   * a grace period, on timers that do not outlive the process, so the child is killed here
+   * directly and waited for: the session reports idle only once nothing of the old turn is left.
    */
-  protected override terminateTurn(turnId: number): void {
+  protected override async terminateTurn(turnId: number): Promise<void> {
     const running = this.running;
-    if (running?.turnId !== turnId) return;
-    this.running = null;
-    running.stream.close();
+    if (running?.turnId === turnId) {
+      this.running = null;
+      try {
+        running.stream.close();
+      } catch {
+        // The child is killed below either way.
+      }
+    }
+    await this.stopChildren();
   }
+
+  /** A leftover child (a CLI that outlived its turn) must not outlive the session. */
+  protected override dispose(): Promise<void> {
+    return this.stopChildren();
+  }
+
+  private stopChildren(): Promise<void> {
+    return killChildren(this.children, this.timeouts.terminateMs);
+  }
+
+  /** Starts the CLI like the SDK does, but keeps the child so it can be killed and waited for. */
+  private readonly spawnCli: NonNullable<Options['spawnClaudeCodeProcess']> = (spawnOptions) => {
+    const child = spawn(spawnOptions.command, spawnOptions.args, {
+      ...(spawnOptions.cwd === undefined ? {} : { cwd: spawnOptions.cwd }),
+      env: spawnOptions.env,
+      signal: spawnOptions.signal,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    this.children.add(child);
+    trackChild(child);
+    const forget = (): void => {
+      this.children.delete(child);
+    };
+    child.once('exit', forget);
+    child.once('error', () => {
+      if (child.pid === undefined) forget();
+    });
+    return child;
+  };
 
   private buildOptions(abortController: AbortController, context: TurnContext): Options {
     const { cwd, model, systemPrompt } = this.options;
@@ -166,6 +208,7 @@ export class ClaudeSession extends ProviderSession {
       pathToClaudeCodeExecutable: this.launch.path,
       ...(this.launch.runtime === null ? {} : { executable: this.launch.runtime }),
       env: { ...this.env },
+      spawnClaudeCodeProcess: this.spawnCli,
       includePartialMessages: true,
       settingSources: [],
       permissionMode: 'default',

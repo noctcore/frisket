@@ -1,5 +1,5 @@
 import type { SessionEvent } from '@frisket/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ProviderError } from './errors.ts';
 import {
@@ -20,7 +20,7 @@ class StuckSession extends ProviderSession {
     return new Promise(() => undefined);
   }
 
-  protected override terminateTurn(turnId: number): void {
+  protected override terminateTurn(turnId: number): void | Promise<void> {
     this.terminated.push(turnId);
     if (this.failTerminate) throw new Error('kill failed');
   }
@@ -121,6 +121,51 @@ describe('ProviderSession', () => {
     expect(session.terminated).toEqual([1]);
     expect(session.state).toBe('idle');
     expect(events.map((event) => event.type)).toEqual(['started', 'error']);
+  });
+
+  it('does not call terminateTurn for a turn that settled while the timeout fired', async () => {
+    vi.useFakeTimers();
+    try {
+      let release: () => void = () => undefined;
+      class SettlingSession extends StuckSession {
+        protected override runTurn(): Promise<TurnOutcome> {
+          return new Promise((resolve) => {
+            release = () => {
+              resolve({ reason: 'completed' });
+            };
+          });
+        }
+      }
+      const session = new SettlingSession({ ...stuckInit, id: 'settles' });
+      const turn = session.send({ text: 'go' });
+      const interrupting = session.interrupt();
+      // The timer fires and the turn finishes in the same tick, before the race is observed.
+      vi.advanceTimersByTime(30);
+      release();
+      await interrupting;
+      expect(await turn.finished).toMatchObject({ type: 'done' });
+      expect(session.terminated).toEqual([]);
+      expect(session.state).toBe('idle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for terminateTurn before the session goes back to idle', async () => {
+    class SlowStop extends StuckSession {
+      stopped = false;
+      protected override async terminateTurn(turnId: number): Promise<void> {
+        this.terminated.push(turnId);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        this.stopped = true;
+      }
+    }
+    const session = new SlowStop({ ...stuckInit, id: 'slow-stop' });
+    const turn = session.send({ text: 'go' });
+    await session.interrupt();
+    expect(session.stopped).toBe(true);
+    expect(await turn.finished).toMatchObject({ code: 'interrupt-timeout' });
+    expect(session.state).toBe('idle');
   });
 
   it('still ends the turn when the forced stop throws', async () => {

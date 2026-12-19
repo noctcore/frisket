@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import type { SessionEvent } from '@frisket/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -109,18 +110,27 @@ async function runTurns(turns: SDKMessage[][], prompts: string[], deps: ClaudePr
   return { events, calls: scripted.calls };
 }
 
+/** A child that survives SIGTERM and keeps its pid alive until SIGKILL. */
+const TRAP_SIGTERM = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);";
+
 /**
- * A query whose CLI child ignores the abort: it spawns a real child process that traps SIGTERM
- * and yields nothing until `close()`, which kills the child the way the SDK does. Nothing else
- * stops it, so the child outlives the turn unless the session calls `close()`.
+ * A query whose CLI child ignores the abort: it starts a real child that traps SIGTERM through the
+ * session's spawn hook and yields nothing. Its `close()` does nothing, like the SDK's, which only
+ * signals the child after a grace period on timers that do not outlive the process.
  */
-function abortIgnoringQuery(children: ChildProcess[]): QueryFn {
-  return (() => {
-    const child = spawn(
-      process.execPath,
-      ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
-      { stdio: 'ignore', windowsHide: true },
-    );
+/** The parts of a spawned CLI child the tests use. */
+type ChildLike = Pick<ChildProcess, 'pid' | 'kill' | 'killed' | 'exitCode'>;
+
+function abortIgnoringQuery(children: ChildLike[]): QueryFn {
+  return ((params: { options?: Options }) => {
+    const spawnCli = params.options?.spawnClaudeCodeProcess;
+    if (spawnCli === undefined) throw new Error('the session did not set spawnClaudeCodeProcess');
+    const child = spawnCli({
+      command: process.execPath,
+      args: ['-e', TRAP_SIGTERM],
+      env: {},
+      signal: new AbortController().signal,
+    });
     children.push(child);
     let release: () => void = () => undefined;
     const released = new Promise<void>((resolve) => {
@@ -132,7 +142,6 @@ function abortIgnoringQuery(children: ChildProcess[]): QueryFn {
     })();
     return Object.assign(stream, {
       close: () => {
-        child.kill('SIGKILL');
         release();
       },
     });
@@ -140,7 +149,7 @@ function abortIgnoringQuery(children: ChildProcess[]): QueryFn {
 }
 
 describe('ClaudeSession', () => {
-  const spawned: ChildProcess[] = [];
+  const spawned: ChildLike[] = [];
 
   afterEach(() => {
     for (const child of spawned.splice(0)) if (child.exitCode === null) child.kill('SIGKILL');
@@ -221,7 +230,8 @@ describe('ClaudeSession', () => {
 
     await session.interrupt();
     expect(await handle.finished).toMatchObject({ type: 'error', code: 'interrupt-timeout' });
-    expect(await waitForExit(pid, 2_000)).toBe(true);
+    // The session reports idle only once the child is gone, so nothing is waited for here.
+    expect(isProcessAlive(pid)).toBe(false);
     expect(session.state).toBe('idle');
 
     const closeStarted = performance.now();
@@ -229,6 +239,76 @@ describe('ClaudeSession', () => {
     expect(performance.now() - closeStarted).toBeLessThan(500);
     expect(events.map((event) => event.type)).toEqual(['started', 'error']);
   });
+
+  it('keeps the session busy until the killed CLI child has exited, so no new turn overlaps it', async () => {
+    const session = new ClaudeSession({
+      id: 'overlap-claude',
+      providerId: 'claude',
+      options: { cwd: process.cwd() },
+      launch: { path: '/bin/claude', runtime: null },
+      query: abortIgnoringQuery(spawned),
+      env: {},
+      timeouts: { interruptMs: 100, disposeMs: 500 },
+    });
+    const handle = session.send({ text: 'go' });
+    await expect.poll(() => spawned.length).toBe(1);
+    const pid = spawned[0]?.pid;
+    if (pid === undefined) throw new Error('the fake CLI did not start');
+
+    // What the session looks like at the moment its child is killed: the old turn is still
+    // current, so a second turn is refused until the child has really exited.
+    const child = spawned[0];
+    if (child === undefined) throw new Error('the fake CLI did not start');
+    const kill = child.kill.bind(child);
+    const seen: { state?: string; refusal?: string } = {};
+    child.kill = (signal) => {
+      seen.state = session.state;
+      try {
+        session.send({ text: 'again' });
+      } catch (error) {
+        seen.refusal = (error as { code?: string }).code ?? 'none';
+      }
+      return kill(signal);
+    };
+    const interrupting = session.interrupt();
+    await interrupting;
+    await handle.finished;
+    expect(seen).toEqual({ state: 'running', refusal: 'session-busy' });
+    expect(isProcessAlive(pid)).toBe(false);
+    await session.close();
+  });
+
+  // A child that traps SIGTERM only makes sense where signals exist.
+  it.skipIf(process.platform === 'win32')(
+    'leaves no CLI child behind when the process exits inside the grace window',
+    async () => {
+      const host = spawn(
+        process.execPath,
+        [fileURLToPath(new URL('./exit-fixture.ts', import.meta.url))],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      );
+      let out = '';
+      host.stdout.on('data', (chunk: Buffer) => {
+        out += chunk.toString();
+      });
+      const exited = new Promise<void>((resolve) =>
+        host.once('exit', () => {
+          resolve();
+        }),
+      );
+      const bound = setTimeout(() => host.kill('SIGKILL'), 10_000);
+      await exited;
+      clearTimeout(bound);
+      const pid = Number(/pid (\d+)/.exec(out)?.[1]);
+      expect(pid).toBeGreaterThan(0);
+      try {
+        expect(await waitForExit(pid, 2_000)).toBe(true);
+      } finally {
+        if (isProcessAlive(pid)) process.kill(pid, 'SIGKILL');
+      }
+    },
+    15_000,
+  );
 
   it('maps a streamed turn with a file write into session events', async () => {
     const { events } = await runTurns(

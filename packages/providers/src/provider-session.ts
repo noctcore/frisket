@@ -77,6 +77,8 @@ export interface SessionTimeouts {
    * {@link ProviderSession.terminateTurn} and ending it with an `interrupt-timeout` error.
    */
   readonly interruptMs?: number;
+  /** How long a forced stop waits for {@link ProviderSession.terminateTurn} to finish. */
+  readonly terminateMs?: number;
   /** How long `close` waits for `dispose`. */
   readonly disposeMs?: number;
   /** How long a permission request waits for an answer before it is denied. */
@@ -85,6 +87,7 @@ export interface SessionTimeouts {
 
 export const DEFAULT_SESSION_TIMEOUTS: Required<SessionTimeouts> = {
   interruptMs: 10_000,
+  terminateMs: 3_000,
   disposeMs: 5_000,
   permissionMs: 120_000,
 };
@@ -107,6 +110,10 @@ interface ActiveTurn {
   readonly finished: Promise<TerminalEvent>;
   /** Set when the session decided the turn fails, such as an unanswered permission request. */
   failure: ProviderError | null;
+  /** True once the turn has its terminal event. */
+  settled: boolean;
+  /** True once a forced stop has begun, so it runs at most once per turn. */
+  forceStopped: boolean;
   end(terminal: TerminalEvent): void;
 }
 
@@ -133,7 +140,7 @@ export abstract class ProviderSession {
   private readonly channel: EventChannel<SessionEvent>;
   private readonly now: () => number;
   private turnCounter = 0;
-  private readonly timeouts: Required<SessionTimeouts>;
+  protected readonly timeouts: Required<SessionTimeouts>;
   private current: ActiveTurn | null = null;
   private closed = false;
   private readonly permissions: PermissionBroker;
@@ -266,12 +273,14 @@ export abstract class ProviderSession {
 
   /**
    * Force-stop a turn that ignored its abort signal for `interruptMs`: kill the CLI child, close
-   * the stream, drop whatever the turn holds. Called at most once per turn, after the abort. It
-   * must not wait for the turn; whatever it throws is swallowed, and the turn ends with an
-   * `interrupt-timeout` error either way. Events the turn emits afterwards are dropped. Optional:
-   * a provider that holds no process has nothing to stop.
+   * the stream, drop whatever the turn holds. Called at most once per turn, after the abort, and
+   * never for a turn that already ended. It must not wait for the turn itself, but it should
+   * return only once the work is really gone (the session stays busy until it does, so the next
+   * turn cannot overlap the old one); the wait is bounded by `terminateMs`. Whatever it throws or
+   * however long it takes, the turn ends with an `interrupt-timeout` error. Events the turn emits
+   * afterwards are dropped. Optional: a provider that holds no process has nothing to stop.
    */
-  protected terminateTurn?(turnId: number): void;
+  protected terminateTurn?(turnId: number): void | Promise<void>;
 
   /** Release provider resources. Called once, from `close`. */
   protected dispose(): Promise<void> {
@@ -294,9 +303,12 @@ export abstract class ProviderSession {
       startedAt: this.now(),
       finished,
       failure: null,
+      settled: false,
+      forceStopped: false,
       end: (terminal) => {
         if (settled) return;
         settled = true;
+        turn.settled = true;
         if (this.current === turn) this.current = null;
         this.permissions.denyTurn(turnId, 'the turn ended');
         this.channel.push(terminal);
@@ -338,6 +350,10 @@ export abstract class ProviderSession {
     };
     try {
       const outcome = await this.runTurn(input, context);
+      if (turn.forceStopped) {
+        turn.end(this.forceStopEvent(turn));
+        return;
+      }
       if (turn.failure !== null) {
         turn.end(this.errorEvent(ids, turn.failure));
         return;
@@ -350,7 +366,8 @@ export abstract class ProviderSession {
         durationMs: this.elapsed(turn.startedAt),
       });
     } catch (error) {
-      if (turn.failure !== null) turn.end(this.errorEvent(ids, turn.failure));
+      if (turn.forceStopped) turn.end(this.forceStopEvent(turn));
+      else if (turn.failure !== null) turn.end(this.errorEvent(ids, turn.failure));
       else
         turn.end(controller.signal.aborted ? this.interrupted(turn) : this.errorEvent(ids, error));
     }
@@ -360,25 +377,39 @@ export abstract class ProviderSession {
   private async abortTurn(turn: ActiveTurn): Promise<void> {
     turn.controller.abort();
     const settled = await Promise.race([turn.finished, delay(this.timeouts.interruptMs)]);
-    if (settled === 'timeout') this.forceStop(turn);
+    if (settled === 'timeout') await this.forceStop(turn);
   }
 
-  private forceStop(turn: ActiveTurn): void {
+  private async forceStop(turn: ActiveTurn): Promise<void> {
+    // The turn can settle on its own while the timer fires; its provider work is then already
+    // over, and a stop hook that kills a long-lived process must not run after a good turn.
+    if (turn.settled || turn.forceStopped) {
+      await turn.finished;
+      return;
+    }
+    turn.forceStopped = true;
     try {
-      this.terminateTurn?.(turn.ids.turnId);
+      // The session stays busy until the work is really gone, bounded by `terminateMs`.
+      await Promise.race([
+        Promise.resolve(this.terminateTurn?.(turn.ids.turnId)),
+        delay(this.timeouts.terminateMs),
+      ]);
     } catch {
       // The turn ends below regardless; a failing kill must not keep the session busy.
     }
-    turn.end(
-      this.errorEvent(
-        turn.ids,
-        turn.failure ??
-          new ProviderError(
-            'interrupt-timeout',
-            `the turn did not stop within ${String(this.timeouts.interruptMs)} ms of the interrupt and was force-stopped`,
-            this.errorMeta(),
-          ),
-      ),
+    turn.end(this.forceStopEvent(turn));
+  }
+
+  /** The terminal event of a turn that had to be force-stopped. */
+  private forceStopEvent(turn: ActiveTurn): TerminalEvent {
+    return this.errorEvent(
+      turn.ids,
+      turn.failure ??
+        new ProviderError(
+          'interrupt-timeout',
+          `the turn did not stop within ${String(this.timeouts.interruptMs)} ms of the interrupt and was force-stopped`,
+          this.errorMeta(),
+        ),
     );
   }
 

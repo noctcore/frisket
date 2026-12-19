@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { describe } from 'vitest';
 
+import { trackedChildCount } from '../process/child-registry.ts';
 import { describeProviderConformance } from '../testing/conformance.ts';
 import { ClaudeProvider } from './claude-provider.ts';
 import type { QueryFn } from './claude-session.ts';
@@ -30,6 +31,7 @@ describe.runIf(live)('claude against the real CLI', () => {
       createProvider: () => new ClaudeProvider({ query: abortIgnoringQuery }),
       // The default dispose bound is 5 s; close should never need more than that.
       closeWithinMs: 6_000,
+      workRunning: () => trackedChildCount() > 0,
     },
     permissions: {
       prompt: 'Use the Bash tool to run exactly this command: echo frisket',
