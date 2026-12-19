@@ -71,6 +71,9 @@ export interface Invocation {
  * `C:\\Users\\John Doe\\R&D\\claude.cmd` stays one token and `&` stays literal) and every
  * argument is escaped by {@link escapeCmdArgument}. A `%` in the program path itself would still
  * expand inside those quotes, so such a shim is refused (the path override check refuses it first).
+ * An argument with a CR or LF is refused too: cmd.exe ends a `/c` line at a line feed, so the rest
+ * would be dropped or run differently. Without a shell no such rule applies, so the other path
+ * passes arguments through untouched.
  */
 export function resolveInvocation(
   program: string,
@@ -81,6 +84,9 @@ export function resolveInvocation(
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(program)) {
     if (program.includes('%')) {
       throw new Error('A .cmd or .bat path with % cannot run safely through cmd.exe.');
+    }
+    if (args.some((argument) => /[\r\n]/.test(argument))) {
+      throw new Error('An argument with a line break cannot run safely through cmd.exe.');
     }
     const line = [`"${program}"`, ...args.map(escapeCmdArgument)].join(' ');
     // cmd.exe by its full path: a bare name would be searched for in the current folder first.
