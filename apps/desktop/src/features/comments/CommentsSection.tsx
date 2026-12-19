@@ -154,6 +154,8 @@ function CommentRow({
               <Button
                 size="sm"
                 variant="ghost"
+                icon={<Check />}
+                aria-label={`Resolve ${spoken.toLowerCase()}`}
                 onClick={() => {
                   view.resolve(comment.id, true, after);
                 }}
@@ -166,6 +168,7 @@ function CommentRow({
                 size="sm"
                 variant="ghost"
                 icon={<RotateCcw />}
+                aria-label={`Reopen ${spoken.toLowerCase()}`}
                 onClick={() => {
                   view.resolve(comment.id, false, after);
                 }}
