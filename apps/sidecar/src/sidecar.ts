@@ -78,14 +78,14 @@ function internalMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** How long shutdown waits for captures still running; the shell allows 5 s in all. */
+export const CAPTURE_DRAIN_MS = 3_000;
+
 /**
  * The sidecar's protocol core, free of process globals so tests can drive it over fake stdio.
  * It reads request envelopes, answers each with a response or error envelope carrying the same
  * id, and forwards every session event as an event envelope.
  */
-/** How long shutdown waits for captures still running; the shell allows 5 s in all. */
-export const CAPTURE_DRAIN_MS = 3_000;
-
 export function createSidecar(
   registry: ProviderRegistry,
   io: SidecarIo,
