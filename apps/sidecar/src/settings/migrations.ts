@@ -9,10 +9,20 @@ export type RawSettings = Readonly<Record<string, unknown>>;
 export type SettingsMigrations = Readonly<Record<number, (raw: RawSettings) => RawSettings>>;
 
 /**
- * The real migrations. Empty while the format is at version 1. A bump adds one step here, a
- * fixture of the old file under `src/fixtures/settings/`, and a test that loads it.
+ * The real migrations. A bump adds one step here, a fixture of the old file under
+ * `src/fixtures/settings/`, and a test that loads it.
+ *
+ * Version 1 to 2 adds the onboarding state: a file that already has a projects folder came from
+ * a person who set the app up, so it counts as onboarded.
  */
-export const SETTINGS_MIGRATIONS: SettingsMigrations = {};
+export const SETTINGS_MIGRATIONS: SettingsMigrations = {
+  1: (raw) => ({
+    ...raw,
+    version: 2,
+    onboarded: typeof raw.projectsFolder === 'string',
+    onboardingStep: 'check-mac',
+  }),
+};
 
 export type MigrationResult =
   | { readonly ok: true; readonly raw: RawSettings; readonly migratedFrom: number | null }

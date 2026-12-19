@@ -30,6 +30,7 @@ import {
 import { readBounded } from '../fs/bounded-read.ts';
 
 const FIXTURE_V1 = fileURLToPath(new URL('../fixtures/settings/settings-v1.json', import.meta.url));
+const FIXTURE_V2 = fileURLToPath(new URL('../fixtures/settings/settings-v2.json', import.meta.url));
 const CLOCK = new Date('2026-12-03T09:15:30.123Z');
 
 let dir: string;
@@ -315,8 +316,30 @@ describe('the shipped format', () => {
     expect(settings.current()).toMatchObject({ theme: 'dark' });
   });
 
-  it('loads the version 1 fixture unchanged and without a backup', async () => {
-    await writeFile(path, await readFile(FIXTURE_V1));
+  it('migrates the version 1 fixture to onboarded and keeps the old file', async () => {
+    const original = await readFile(FIXTURE_V1, 'utf8');
+    await writeFile(path, original);
+    const settings = await loaded();
+    expect(settings.current()).toMatchObject({
+      version: 2,
+      theme: 'dark',
+      onboarded: true,
+      onboardingStep: 'check-mac',
+    });
+    expect(settings.recovery()).toBeNull();
+    const backup = `${SETTINGS_FILE}.v1-2026-12-03T09-15-30-123Z.bak`;
+    expect(await readFile(join(dir, backup), 'utf8')).toBe(original);
+  });
+
+  it('migrates a version 1 file without a projects folder to not onboarded', async () => {
+    const raw = JSON.parse(await readFile(FIXTURE_V1, 'utf8')) as Record<string, unknown>;
+    await writeFile(path, JSON.stringify({ ...raw, projectsFolder: null }));
+    const settings = await loaded();
+    expect(settings.current()).toMatchObject({ onboarded: false, projectsFolder: null });
+  });
+
+  it('loads the version 2 fixture unchanged and without a backup', async () => {
+    await writeFile(path, await readFile(FIXTURE_V2));
     const settings = await loaded();
     expect(settings.current()).toEqual(SettingsSchema.parse(await readJson(SETTINGS_FILE)));
     expect(settings.current()).toMatchObject({ theme: 'dark', permissionMode: 'always-ask' });
@@ -326,37 +349,37 @@ describe('the shipped format', () => {
 });
 
 describe('a version bump', () => {
-  // A stand-in for the next format: version 2 renames `theme` to `appearance`.
-  const V2Schema = SettingsSchema.omit({ version: true, theme: true }).extend({
-    version: z.literal(2),
+  // A stand-in for the next format: version 3 renames `theme` to `appearance`.
+  const V3Schema = SettingsSchema.omit({ version: true, theme: true }).extend({
+    version: z.literal(3),
     appearance: SettingsSchema.shape.theme,
   });
-  type V2 = z.infer<typeof V2Schema>;
+  type V3 = z.infer<typeof V3Schema>;
   const { theme, ...rest } = DEFAULT_SETTINGS;
-  const v2Defaults: V2 = { ...rest, version: 2, appearance: theme };
+  const v3Defaults: V3 = { ...rest, version: 3, appearance: theme };
 
-  const format = (migrations: SettingsMigrations): SettingsFormat<V2> => ({
-    version: 2,
-    schema: V2Schema,
-    defaults: v2Defaults,
+  const format = (migrations: SettingsMigrations): SettingsFormat<V3> => ({
+    version: 3,
+    schema: V3Schema,
+    defaults: v3Defaults,
     migrations,
   });
 
   const renameTheme: SettingsMigrations = {
-    1: (raw) => {
+    2: (raw) => {
       const { theme: old, ...others } = raw;
-      return { ...others, version: 2, appearance: old };
+      return { ...others, version: 3, appearance: old };
     },
   };
 
-  it('migrates the version 1 fixture, writes version 2 and keeps the old file', async () => {
-    const original = await readFile(FIXTURE_V1, 'utf8');
+  it('migrates the version 2 fixture, writes version 3 and keeps the old file', async () => {
+    const original = await readFile(FIXTURE_V2, 'utf8');
     await writeFile(path, original);
     const settings = store(format(renameTheme));
     await settings.load();
 
     expect(settings.current()).toMatchObject({
-      version: 2,
+      version: 3,
       appearance: 'dark',
       allowApiKey: true,
       projectsFolder: '/Users/me/Frisket',
@@ -364,31 +387,31 @@ describe('a version bump', () => {
     expect(settings.current()).not.toHaveProperty('theme');
     expect(settings.recovery()).toBeNull();
     expect(await readJson(SETTINGS_FILE)).toEqual(settings.current());
-    const backup = `${SETTINGS_FILE}.v1-2026-12-03T09-15-30-123Z.bak`;
+    const backup = `${SETTINGS_FILE}.v2-2026-12-03T09-15-30-123Z.bak`;
     expect(await readFile(join(dir, backup), 'utf8')).toBe(original);
   });
 
   it('keeps the backup of an earlier migration from the same version', async () => {
-    const original = await readFile(FIXTURE_V1, 'utf8');
+    const original = await readFile(FIXTURE_V2, 'utf8');
     for (const iso of ['2026-12-03T09:00:00.000Z', '2026-12-04T09:00:00.000Z']) {
       await writeFile(path, original);
       await store(format(renameTheme), { now: () => new Date(iso) }).load();
     }
-    expect((await files()).filter((name) => name.includes('.v1-'))).toHaveLength(2);
+    expect((await files()).filter((name) => name.includes('.v2-'))).toHaveLength(2);
   });
 
   it('does not write the new version when the backup copy fails', async () => {
-    const original = await readFile(FIXTURE_V1, 'utf8');
+    const original = await readFile(FIXTURE_V2, 'utf8');
     await writeFile(path, original);
     const settings = store(format(renameTheme), { fs: flakyCopyFs(() => 'ENOSPC') });
     await settings.load();
-    expect(settings.current()).toMatchObject({ version: 2, appearance: 'dark' });
+    expect(settings.current()).toMatchObject({ version: 3, appearance: 'dark' });
     expect(await readFile(path, 'utf8')).toBe(original);
     expect(await files()).toEqual([SETTINGS_FILE]);
   });
 
   it('refuses an update after a failed copy and keeps the old version bytes', async () => {
-    const original = await readFile(FIXTURE_V1, 'utf8');
+    const original = await readFile(FIXTURE_V2, 'utf8');
     await writeFile(path, original);
     const settings = store(format(renameTheme), { fs: flakyCopyFs(() => 'EBUSY') });
     await settings.load();
@@ -400,7 +423,7 @@ describe('a version bump', () => {
   });
 
   it('retries the copy on a lock, then backs up and saves once it works', async () => {
-    const original = await readFile(FIXTURE_V1, 'utf8');
+    const original = await readFile(FIXTURE_V2, 'utf8');
     await writeFile(path, original);
     let locked = true;
     let transient = 2;
@@ -411,17 +434,17 @@ describe('a version bump', () => {
 
     locked = false;
     await expect(settings.update({ defaultModel: 'opus' })).resolves.toMatchObject({
-      version: 2,
+      version: 3,
       defaultModel: 'opus',
     });
-    const backups = (await files()).filter((name) => name.includes('.v1-'));
+    const backups = (await files()).filter((name) => name.includes('.v2-'));
     expect(backups).toHaveLength(1);
     expect(await readFile(join(dir, backups[0] ?? ''), 'utf8')).toBe(original);
-    expect(await readJson(SETTINGS_FILE)).toMatchObject({ version: 2, defaultModel: 'opus' });
+    expect(await readJson(SETTINGS_FILE)).toMatchObject({ version: 3, defaultModel: 'opus' });
   });
 
   it('retries under a fresh name after a copy that left a partial file', async () => {
-    const original = await readFile(FIXTURE_V1, 'utf8');
+    const original = await readFile(FIXTURE_V2, 'utf8');
     await writeFile(path, original);
     let full = true;
     const fs: SettingsFs & { copies: string[] } = {
@@ -446,7 +469,7 @@ describe('a version bump', () => {
     full = false;
     await settings.update({ defaultModel: 'opus' });
     expect(new Set(fs.copies).size).toBe(fs.copies.length);
-    const backups = (await files()).filter((name) => name.includes('.v1-'));
+    const backups = (await files()).filter((name) => name.includes('.v2-'));
     expect(backups).toHaveLength(1);
     expect(await readFile(join(dir, backups[0] ?? ''), 'utf8')).toBe(original);
   });
@@ -454,32 +477,32 @@ describe('a version bump', () => {
   it.each([
     ['null', null],
     ['an array', []],
-    ['a string', 'v2'],
+    ['a string', 'v3'],
   ])('falls back instead of crashing when a step returns %s', async (_label, value) => {
-    await writeFile(path, await readFile(FIXTURE_V1));
-    const settings = store(format({ 1: () => value as never }));
+    await writeFile(path, await readFile(FIXTURE_V2));
+    const settings = store(format({ 2: () => value as never }));
     await settings.load();
     expect(settings.recovery()).toMatchObject({ reason: 'migration-failed' });
     expect(settings.recovery()?.message).toMatch(/did not return an object/);
   });
 
   it('falls back to the defaults when a step throws', async () => {
-    await writeFile(path, await readFile(FIXTURE_V1));
+    await writeFile(path, await readFile(FIXTURE_V2));
     const settings = store(
       format({
-        1: () => {
+        2: () => {
           throw new Error('boom');
         },
       }),
     );
     await settings.load();
-    expect(settings.current()).toEqual(v2Defaults);
+    expect(settings.current()).toEqual(v3Defaults);
     expect(settings.recovery()).toMatchObject({ reason: 'migration-failed' });
     expect(settings.recovery()?.message).toMatch(/boom/);
   });
 
   it('falls back when no step exists for the file version', async () => {
-    await writeFile(path, await readFile(FIXTURE_V1));
+    await writeFile(path, await readFile(FIXTURE_V2));
     const settings = store(format({}));
     await settings.load();
     expect(settings.recovery()).toMatchObject({ reason: 'migration-failed' });
