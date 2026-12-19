@@ -55,6 +55,11 @@ export const ProjectErrorCodeSchema = z.enum([
    * The message names the files.
    */
   'proposal-conflict',
+  /**
+   * `projects.readFile` cannot show the file: it is missing, not a plain file, a link, outside
+   * the project, larger than the read cap, or not text.
+   */
+  'file-unavailable',
 ]);
 export type ProjectErrorCode = z.infer<typeof ProjectErrorCodeSchema>;
 
@@ -146,3 +151,34 @@ export const ProjectsRemoveResultSchema = z.object({});
 /** Checks the saved projects folder again: it fails with a `project-error` when it cannot be used. */
 export const ProjectsCheckFolderParamsSchema = z.strictObject({});
 export const ProjectsCheckFolderResultSchema = z.object({});
+
+/** The most bytes `projects.readFile` returns; a larger file is refused, not cut. */
+export const PROJECT_FILE_MAX_BYTES = 256 * 1024;
+
+/**
+ * A file inside a project, relative to its root, with `/` separators: no absolute path, no `..`
+ * or `.` segment, no backslash, and no segment that starts with a dot (so `.git`, `.env` and
+ * `.frisket` stay out of reach).
+ */
+export const ProjectFilePathSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine(
+    (path) =>
+      !path.includes('\\') &&
+      !path.includes('\u0000') &&
+      path.split('/').every((segment) => segment !== '' && !segment.startsWith('.')),
+    { error: 'a relative path inside the project, with / separators and no dot segments' },
+  );
+
+/** Reads one text file of the project, read only, for the Code view. */
+export const ProjectsReadFileParamsSchema = z.strictObject({
+  projectId: ProjectIdSchema,
+  path: ProjectFilePathSchema,
+});
+export const ProjectsReadFileResultSchema = z.object({
+  /** The path that was read, as given. */
+  path: z.string(),
+  text: z.string(),
+});

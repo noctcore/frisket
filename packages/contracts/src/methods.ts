@@ -23,6 +23,8 @@ import {
   ProjectsListParamsSchema,
   ProjectsListResultSchema,
   ProjectsOpenResultSchema,
+  ProjectsReadFileParamsSchema,
+  ProjectsReadFileResultSchema,
   ProjectsRemoveResultSchema,
   ProjectsRenameParamsSchema,
   ProjectsRenameResultSchema,
@@ -143,6 +145,10 @@ export const METHODS = {
   'projects.open': { params: ProjectRefParamsSchema, result: ProjectsOpenResultSchema },
   'projects.rename': { params: ProjectsRenameParamsSchema, result: ProjectsRenameResultSchema },
   'projects.remove': { params: ProjectRefParamsSchema, result: ProjectsRemoveResultSchema },
+  'projects.readFile': {
+    params: ProjectsReadFileParamsSchema,
+    result: ProjectsReadFileResultSchema,
+  },
   'transcripts.read': { params: TranscriptsReadParamsSchema, result: TranscriptsReadResultSchema },
   'session.permission-reply': {
     params: SessionPermissionReplyParamsSchema,
