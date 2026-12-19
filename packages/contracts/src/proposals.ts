@@ -102,9 +102,9 @@ export const ProposalsCompareParamsSchema = ProposalRefParamsSchema.extend({
 export const ProposalsCompareResultSchema = z.object({ proposal: ProposalSchema });
 
 /**
- * Pushed when a project's proposals changed without a request from the UI: a turn's change was
- * captured (or found empty), or recovered on open. With the `apply-directly` setting the sidecar
- * applies the captured change itself and says how that went here.
+ * Pushed when a turn's change was captured (or found empty), so the UI lists again. With the
+ * `apply-directly` setting the sidecar applies the captured change itself and says how that went
+ * here. A turn recovered on open pushes nothing; the UI finds it on its next list.
  */
 export const ProposalsChangedEventSchema = z.object({
   type: z.literal('proposals.changed'),
