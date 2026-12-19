@@ -4,7 +4,7 @@
  * message it posts must parse with the shell's schema (`@frisket/contracts`), so the two cannot
  * drift apart.
  */
-import { ProofFrameMessageSchema } from '@frisket/contracts';
+import { PROOF_CROP_FAILURES, ProofFrameMessageSchema } from '@frisket/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installOverlay } from 'landing-template-overlay';
@@ -391,6 +391,60 @@ describe('selection overlay captures', () => {
       'This browser does not let the page read its own crop.',
       'The crop is too large to send.',
     ]);
+    // The shell forwards only reasons it knows, so each must be on its list.
+    const known: readonly (string | null)[] = PROOF_CROP_FAILURES;
+    expect(reasons.filter((reason) => !known.includes(reason))).toEqual([]);
+  });
+
+  it('scales a huge image down before drawing it, and refuses a copy too long to draw', async () => {
+    frame();
+    page();
+    const link = document.querySelector('a');
+    if (link === null) throw new Error('fixture');
+    link.insertAdjacentHTML('beforeend', '<img src="/huge.png" alt="">');
+    const image = link.querySelector('img');
+    if (image === null) throw new Error('fixture');
+    Object.defineProperties(image, {
+      complete: { value: true },
+      naturalWidth: { value: 20_000 },
+      naturalHeight: { value: 20_000 },
+    });
+    sized(link, 50, 50);
+    const areas: number[] = [];
+    paintable({
+      toDataURL: (canvas) => {
+        areas.push(canvas.width * canvas.height);
+        return pngDataUrl(canvas.width, canvas.height);
+      },
+    });
+    fromParent({ frisket: 1, type: 'hello' });
+    fromParent(CAPTURE);
+    await captured();
+    expect(Math.max(...areas)).toBeLessThanOrEqual(4_000_000);
+
+    // Every computed style inline would pass the cap: no copy is built and the reason says so.
+    posted = [];
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+      const style = real(element);
+      return new Proxy(style, {
+        get: (target, key) =>
+          key === 'getPropertyValue'
+            ? (name: string) =>
+                name === 'color' ? 'x'.repeat(4_000_001) : target.getPropertyValue(name)
+            : key === 'length'
+              ? 1
+              : key === 'item'
+                ? () => 'color'
+                : (Reflect.get(target, key) as unknown),
+      });
+    });
+    fromParent({ ...CAPTURE, id: 'capture-2' });
+    const message = ProofFrameMessageSchema.parse(await captured());
+    expect(message).toMatchObject({
+      crop: null,
+      cropFailure: 'The element is too detailed to crop.',
+    });
   });
 
   it('answers a stamp it does not have with no element, and ignores other origins and bad ids', async () => {

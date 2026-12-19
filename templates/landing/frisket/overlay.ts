@@ -46,6 +46,10 @@ const CROP_MAX_ELEMENTS = 2_000;
 /** The most same-origin images a crop inlines, and the longest data URL for one. */
 const CROP_MAX_IMAGES = 8;
 const CROP_IMAGE_MAX_CHARS = 1_000_000;
+/** The most pixels an inlined image is drawn at; a larger one is scaled down to this first. */
+const CROP_IMAGE_MAX_PIXELS = 4_000_000;
+/** The longest copy of the element, inline styles included, that is drawn. */
+const CROP_MAX_MARKUP = 4_000_000;
 /** How long the crop's image may take to load. */
 const CROP_LOAD_MS = 3_000;
 const CAPTURE_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -187,12 +191,17 @@ function imageData(window: PageWindow, image: HTMLImageElement): string | null {
     ) {
       return null;
     }
+    // A huge image is scaled down before any canvas of its size exists.
+    const area = image.naturalWidth * image.naturalHeight;
+    const factor = Math.min(1, Math.sqrt(CROP_IMAGE_MAX_PIXELS / area));
+    const width = Math.max(1, Math.floor(image.naturalWidth * factor));
+    const height = Math.max(1, Math.floor(image.naturalHeight * factor));
     const canvas = window.document.createElement('canvas');
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
+    canvas.width = width;
+    canvas.height = height;
     const context = canvas.getContext('2d');
     if (context === null) return null;
-    context.drawImage(image, 0, 0);
+    context.drawImage(image, 0, 0, width, height);
     const data = canvas.toDataURL('image/png');
     return data.length <= CROP_IMAGE_MAX_CHARS ? data : null;
   } catch {
@@ -202,17 +211,28 @@ function imageData(window: PageWindow, image: HTMLImageElement): string | null {
 
 /**
  * A copy of the element for the crop: every computed style inline, no scripts, same-origin
- * images inlined (an SVG image cannot load anything), and the outer box pinned to its size.
+ * images inlined (an SVG image cannot load anything), and the outer box pinned to its size. Null
+ * when the inline styles alone would pass `CROP_MAX_MARKUP`.
  */
-function copyFor(window: PageWindow, element: Element, width: number, height: number): Element {
+function copyFor(
+  window: PageWindow,
+  element: Element,
+  width: number,
+  height: number,
+): Element | null {
   const copy = element.cloneNode(true) as Element;
   const originals = [element, ...element.querySelectorAll('*')];
   const copies = [copy, ...copy.querySelectorAll('*')];
   let images = 0;
-  originals.forEach((original, at) => {
+  // The inline styles are most of the copy; past the cap the copy is dropped, not built further.
+  let length = 0;
+  for (const [at, original] of originals.entries()) {
     const target = copies[at];
-    if (target === undefined) return;
-    target.setAttribute('style', inlineStyle(window, original));
+    if (target === undefined) continue;
+    const style = inlineStyle(window, original);
+    length += style.length;
+    if (length > CROP_MAX_MARKUP) return null;
+    target.setAttribute('style', style);
     if (original instanceof window.HTMLImageElement) {
       const data = images < CROP_MAX_IMAGES ? imageData(window, original) : null;
       images += 1;
@@ -220,7 +240,7 @@ function copyFor(window: PageWindow, element: Element, width: number, height: nu
       if (data === null) target.removeAttribute('src');
       else target.setAttribute('src', data);
     }
-  });
+  }
   for (const script of copy.querySelectorAll('script')) script.remove();
   if (copy.localName === 'script') copy.textContent = '';
   const box = copy as Element & { style?: CSSStyleDeclaration };
@@ -315,7 +335,9 @@ async function cropOf(window: PageWindow, element: Element): Promise<CropResult>
       return failed('The element holds too many others to crop.');
     }
     const copy = copyFor(window, element, width, height);
+    if (copy === null) return failed('The element is too detailed to crop.');
     const markup = new window.XMLSerializer().serializeToString(copy);
+    if (markup.length > CROP_MAX_MARKUP) return failed('The element is too detailed to crop.');
     // Sharp on a dense screen, smaller when the PNG would be too large. The SVG is drawn at the
     // first size, so the browser rasterises the text at that resolution, not at 1x.
     let scale = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
