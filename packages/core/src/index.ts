@@ -34,6 +34,17 @@ export {
 } from './project.ts';
 export { gateChecks, type Skill, type SkillKind } from './skill.ts';
 export {
+  findStampedElement,
+  formatSourceStamp,
+  parseSourceStamp,
+  SOURCE_COMPONENT_ATTRIBUTE,
+  SOURCE_STAMP_ATTRIBUTE,
+  type SourceStamp,
+  type StampableElement,
+  type StampedElement,
+  stampProjectPath,
+} from './source-stamp.ts';
+export {
   DEFAULT_STANDARDS,
   type StandardsSettings,
   type WcagLevel,

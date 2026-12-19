@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  findStampedElement,
+  formatSourceStamp,
+  parseSourceStamp,
+  type StampableElement,
+  stampProjectPath,
+} from './index.ts';
+
+describe('parseSourceStamp', () => {
+  it('reads the path, line and column', () => {
+    expect(parseSourceStamp('src/sections/Hero.tsx:12:7')).toEqual({
+      file: 'src/sections/Hero.tsx',
+      line: 12,
+      column: 7,
+    });
+  });
+
+  it.each([
+    'src/App.tsx:1:1',
+    'src/sections/My Section.tsx:40:13',
+    'C:\\Users\\Ann Lee\\Sites\\app\\src\\App.tsx:3:5',
+    'C:/Users/Ann Lee/Sites/app/src/App.tsx:3:5',
+    'src/odd:name:1:2.tsx:999999999:1',
+    'src/Żółć.tsx:2:3',
+  ])('round trips %s', (value) => {
+    const stamp = parseSourceStamp(value) ?? { file: 'missing', line: 1, column: 1 };
+    expect(formatSourceStamp(stamp)).toBe(value);
+  });
+
+  it('keeps colons in the path by parsing from the right', () => {
+    expect(parseSourceStamp('C:\\a:b\\c.tsx:4:2')).toEqual({
+      file: 'C:\\a:b\\c.tsx',
+      line: 4,
+      column: 2,
+    });
+  });
+
+  it.each([
+    '',
+    'src/App.tsx',
+    'src/App.tsx:3',
+    ':3:4',
+    'src/App.tsx:0:1',
+    'src/App.tsx:1:0',
+    'src/App.tsx:01:2',
+    'src/App.tsx:-1:2',
+    'src/App.tsx:1.5:2',
+    'src/App.tsx:1:2 ',
+    'src/App.tsx: 1:2',
+    'src/App.tsx:1:',
+    'src/App.tsx:1234567890:1',
+    'src/A\npp.tsx:1:2',
+  ])('refuses %j', (value) => {
+    expect(parseSourceStamp(value)).toBeNull();
+  });
+});
+
+describe('stampProjectPath', () => {
+  it('places the file inside the app folder', () => {
+    expect(stampProjectPath({ file: 'src/sections/Hero.tsx', line: 1, column: 1 })).toEqual([
+      'app',
+      'src',
+      'sections',
+      'Hero.tsx',
+    ]);
+  });
+});
+
+class FakeElement implements StampableElement<FakeElement> {
+  private readonly attributes: Record<string, string>;
+  readonly parentElement: FakeElement | null;
+
+  constructor(attributes: Record<string, string>, parentElement: FakeElement | null) {
+    this.attributes = attributes;
+    this.parentElement = parentElement;
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes[name] ?? null;
+  }
+}
+
+describe('findStampedElement', () => {
+  const root = new FakeElement({ 'data-src': 'src/App.tsx:5:5' }, null);
+  const card = new FakeElement({ 'data-src': 'src/Card.tsx:3:5', 'data-component': 'Card' }, root);
+  const thirdParty = new FakeElement({ class: 'widget' }, card);
+  const broken = new FakeElement({ 'data-src': 'not a stamp' }, thirdParty);
+
+  it('returns the element itself when it is stamped', () => {
+    expect(findStampedElement(card)).toEqual({
+      element: card,
+      stamp: { file: 'src/Card.tsx', line: 3, column: 5 },
+      component: 'Card',
+    });
+  });
+
+  it('falls back to the nearest stamped ancestor, skipping malformed stamps', () => {
+    expect(findStampedElement(broken)?.element).toBe(card);
+    expect(findStampedElement(thirdParty)?.element).toBe(card);
+  });
+
+  it('reports no component on a plain host element', () => {
+    expect(findStampedElement(root)?.component).toBeNull();
+  });
+
+  it('returns null when nothing up the tree is stamped', () => {
+    expect(findStampedElement(new FakeElement({}, null))).toBeNull();
+    expect(findStampedElement(null)).toBeNull();
+  });
+});
