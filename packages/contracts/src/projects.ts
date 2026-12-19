@@ -42,6 +42,13 @@ export const ProjectErrorCodeSchema = z.enum([
   'template-failed',
   /** This install's template files are missing (a packaged app without its bundled templates). */
   'templates-missing',
+  /**
+   * The project has a proposal waiting for Apply or Discard, or a turn is still running in it: a
+   * new turn is refused until the person decides.
+   */
+  'proposal-pending',
+  /** No proposal with this id is waiting in the project. */
+  'unknown-proposal',
 ]);
 export type ProjectErrorCode = z.infer<typeof ProjectErrorCodeSchema>;
 

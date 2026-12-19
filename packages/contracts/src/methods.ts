@@ -30,6 +30,15 @@ import {
 import { ToolchainDetectParamsSchema, ToolchainDetectResultSchema } from './toolchain.ts';
 import { ProjectIdSchema } from './project-manifest.ts';
 import {
+  ProposalRefParamsSchema,
+  ProposalsApplyResultSchema,
+  ProposalsCompareParamsSchema,
+  ProposalsCompareResultSchema,
+  ProposalsDiscardResultSchema,
+  ProposalsListParamsSchema,
+  ProposalsListResultSchema,
+} from './proposals.ts';
+import {
   SettingsGetParamsSchema,
   SettingsGetResultSchema,
   SettingsUpdateParamsSchema,
@@ -137,6 +146,13 @@ export const METHODS = {
   'session.permission-reply': {
     params: SessionPermissionReplyParamsSchema,
     result: AckResultSchema,
+  },
+  'proposals.list': { params: ProposalsListParamsSchema, result: ProposalsListResultSchema },
+  'proposals.apply': { params: ProposalRefParamsSchema, result: ProposalsApplyResultSchema },
+  'proposals.discard': { params: ProposalRefParamsSchema, result: ProposalsDiscardResultSchema },
+  'proposals.compare': {
+    params: ProposalsCompareParamsSchema,
+    result: ProposalsCompareResultSchema,
   },
   'grants.issue': { params: GrantsIssueParamsSchema, result: GrantsIssueResultSchema },
   'devserver.start': { params: DevServerRefParamsSchema, result: DevServerStartResultSchema },

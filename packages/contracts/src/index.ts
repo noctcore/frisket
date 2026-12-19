@@ -136,6 +136,25 @@ export {
   type UnavailableProject,
   UnavailableProjectSchema,
 } from './projects.ts';
+export {
+  type Proposal,
+  PROPOSAL_PATCH_MAX_LENGTH,
+  type ProposalFile,
+  type ProposalFileChange,
+  ProposalFileChangeSchema,
+  ProposalFileSchema,
+  ProposalIdSchema,
+  ProposalRefParamsSchema,
+  ProposalSchema,
+  ProposalsApplyResultSchema,
+  ProposalsCompareParamsSchema,
+  ProposalsCompareResultSchema,
+  ProposalsDiscardResultSchema,
+  ProposalsListParamsSchema,
+  ProposalsListResultSchema,
+  type ProposalView,
+  ProposalViewSchema,
+} from './proposals.ts';
 export { RUST_EXPORTS } from './rust-exports.ts';
 export {
   type ToolDetection,
