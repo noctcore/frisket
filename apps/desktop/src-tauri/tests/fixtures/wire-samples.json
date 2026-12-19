@@ -281,7 +281,10 @@
           "failure": {
             "code": "crashed",
             "message": "the dev server kept crashing",
-            "lastLines": ["Error: Cannot find module", "exit code 1"]
+            "lastLines": [
+              "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'vite' imported from the app",
+              "the dev server exited (code 1)"
+            ]
           }
         }
       }
