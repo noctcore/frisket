@@ -33,7 +33,7 @@ describe('findExecutable', () => {
 describe('resolveInvocation', () => {
   it('quotes a .cmd shim path with spaces and cmd metacharacters the way cmd /s expects', () => {
     const shim = 'C:\\Users\\John Doe\\R&D\\npm\\claude.cmd';
-    expect(resolveInvocation(shim, ['--version'], 'win32')).toEqual({
+    expect(resolveInvocation(shim, ['--version'], 'win32', { SystemRoot: 'C:\\Windows' })).toEqual({
       file: 'C:\\Windows\\System32\\cmd.exe',
       args: ['/d', '/s', '/v:off', '/c', `""${shim}" ^^^"--version^^^""`],
       verbatim: true,
@@ -45,6 +45,7 @@ describe('resolveInvocation', () => {
       'C:\\npm\\claude.cmd',
       ['a&b', 'x y', 'q"z', '100%'],
       'win32',
+      { SystemRoot: 'C:\\Windows' },
     );
     expect(args[4]).toBe(
       '""C:\\npm\\claude.cmd" ^^^"a^^^&b^^^" ^^^"x^^^ y^^^" ^^^"q\\^^^"z^^^" ^^^"100^^^%^^^""',
