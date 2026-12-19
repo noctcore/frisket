@@ -63,6 +63,9 @@ describe('stampProjectPath', () => {
   it('places the file inside the app folder', () => {
     expect(at('src/sections/Hero.tsx')).toEqual(['app', 'src', 'sections', 'Hero.tsx']);
     expect(at('src/My Section.tsx')).toEqual(['app', 'src', 'My Section.tsx']);
+    // Names that only start like a device are ordinary files.
+    expect(at('src/Console.tsx')).toEqual(['app', 'src', 'Console.tsx']);
+    expect(at('src/COM10/aux-panel.tsx')).toEqual(['app', 'src', 'COM10', 'aux-panel.tsx']);
   });
 
   it.each([
@@ -78,6 +81,14 @@ describe('stampProjectPath', () => {
     ['a drive', 'C:/Users/App.tsx'],
     ['a colon', 'src/App.tsx:stream'],
     ['a NUL', 'src/App\0.tsx'],
+    ['the CON device', 'src/CON'],
+    ['the nul device in lower case', 'src/nul'],
+    ['a device with an extension', 'src/aux.tsx'],
+    ['a numbered device', 'COM1/App.tsx'],
+    ['a printer port with an extension', 'src/Lpt9.txt'],
+    ['a device with trailing dots and spaces', 'src/PRN. .'],
+    ['a device with an extension and a trailing space', 'src/con.tsx '],
+    ['a device with trailing spaces', 'src/NUL  '],
   ])('refuses %s', (_label, file) => {
     expect(at(file)).toBeNull();
   });

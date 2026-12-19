@@ -44,18 +44,31 @@ export function formatSourceStamp(stamp: SourceStamp): string {
   return `${stamp.file}:${String(stamp.line)}:${String(stamp.column)}`;
 }
 
+/** Windows device names, which open a device instead of a file even with an extension. */
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+
 /**
- * The stamp's file as path segments from the project root (`app/src/App.tsx`), or null when the
- * file could point anywhere but a plain path inside the app folder. A stamp is untrusted (a page
- * script can set the attribute, and a hand written one is kept), so every consumer that turns a
- * stamp into a file goes through here: a leading `/`, an empty, `.` or `..` segment, and a segment
- * with `\`, `:` or NUL (a Windows path, a drive, a stream) are refused.
+ * The stamp's file as path segments from the project root (`app/src/App.tsx`), or null when its
+ * text is not a plain relative path. A stamp is untrusted (a page script can set the attribute,
+ * and a hand written one is kept), so a leading `/`, an empty, `.` or `..` segment, a segment with
+ * `\`, `:` or NUL (a Windows path, a drive, a stream) and a Windows device name (`CON`, `nul.txt`,
+ * `COM1. `) are refused.
+ *
+ * The check is lexical only: it cannot see symlinks, junctions or what a name means on the disk,
+ * and the agent writes into `app/`, so `app/src/x` can be a link to the home folder. Every consumer
+ * must still resolve the joined path with the repo's native realpath and compare it with the app
+ * root's (by identity, as for the project folders) before reading or writing.
  */
 export function stampProjectPath(stamp: SourceStamp): string[] | null {
   if (stamp.file.startsWith('/')) return null;
   const segments = stamp.file.split('/');
   const safe = segments.every(
-    (segment) => segment !== '' && segment !== '.' && segment !== '..' && !/[\\:\0]/.test(segment),
+    (segment) =>
+      segment !== '' &&
+      segment !== '.' &&
+      segment !== '..' &&
+      !/[\\:\0]/.test(segment) &&
+      !WINDOWS_DEVICE.test(segment.replace(/[. ]+$/, '')),
   );
   return safe ? [...PROJECT_LAYOUT.app, ...segments] : null;
 }
