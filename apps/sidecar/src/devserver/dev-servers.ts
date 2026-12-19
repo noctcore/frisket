@@ -27,9 +27,16 @@ const PACKAGE_MANAGER_ENV_PREFIXES = ['NPM_CONFIG_', 'PNPM_', 'COREPACK_'];
 const AGENT_ENV_PREFIXES = ['ANTHROPIC_', 'CLAUDE_'];
 
 /**
+ * Names the studio's own origin when it is not one of the desktop app's (the browser dev shell,
+ * `pnpm tauri dev`). The template's selection overlay plugin reads it to decide which pages may
+ * frame the app and talk to the overlay; it checks every value itself.
+ */
+export const STUDIO_ORIGIN_ENV = 'FRISKET_STUDIO_ORIGIN';
+
+/**
  * The environment a dev server and its install run with: the agent CLI's allowlist of system
- * variables without the agent's own prefixes, the package manager's settings, no prompts and no
- * colour codes in the log.
+ * variables without the agent's own prefixes, the package manager's settings, the studio origin
+ * when one is named, no prompts and no colour codes in the log.
  */
 export function devServerEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   const passed: Record<string, string> = {};
@@ -42,6 +49,9 @@ export function devServerEnv(parent: NodeJS.ProcessEnv): Record<string, string> 
   const allowed = buildSubprocessEnv(parent, {
     overrides: {
       ...passed,
+      ...(parent[STUDIO_ORIGIN_ENV] === undefined
+        ? {}
+        : { [STUDIO_ORIGIN_ENV]: parent[STUDIO_ORIGIN_ENV] }),
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
       NO_COLOR: '1',
       FORCE_COLOR: '0',
