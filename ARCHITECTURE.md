@@ -407,6 +407,56 @@ executable, or mint a grant over the relay. The webview also learns the picked p
 Grants are held only by the running sidecar, so a sidecar restart drops them and the person picks
 again.
 
+## Proposals
+
+Every agent edit is a proposal before it is part of the project (propose, then apply). The
+sidecar owns this in `apps/sidecar/src/proposals/`; the agent itself still writes straight into
+the project folder.
+
+**One turn, one proposal.** When `session.start` gets a working directory that is a known
+project's folder (compared by folder identity, as everywhere else), every `session.send` in that
+session first snapshots the folder, then runs the turn, then snapshots it again. A turn that
+changed nothing leaves nothing behind; any other turn ends as a pending proposal: the changed
+files and a unified diff (git's binary format for binary files). Sessions outside a project run
+turns as before.
+
+**Snapshots, not HEAD.** The folder may already hold uncommitted work, so the pre-turn state is
+captured as it is on disk: every tracked file and every untracked file git does not ignore is
+hashed with `git hash-object --no-filters` (exact bytes, no line ending or filter conversion)
+into a tree built in a private index file, never in the person's own index. `.frisket/` is never
+captured. Files git ignores (`node_modules/`, `dist/`) are not part of a proposal. Both trees are
+held by refs under `refs/frisket/proposals/<id>/`, so `git gc` keeps them while the proposal
+waits. On disk the proposal lives in `.frisket/proposals/<id>/`: `proposal.json` (prompt, state,
+both tree ids, the file list) and `changes.patch`; the repository's local `info/exclude` keeps
+that folder out of the person's `git status`. Every git call goes through the sidecar's git
+runner: `execFile` with no shell, the filtered environment, a timeout and an output cap.
+
+**Apply, Discard, Compare.** `proposals.apply` makes exactly one commit on top of HEAD (or the
+first commit of an empty repository) holding the turn's change, and only it: other uncommitted
+work stays uncommitted. The subject is `Apply proposal: <first line of the prompt>`, the body
+quotes the prompt and lists the files; it uses the person's git identity, falling back to
+`Frisket <frisket@localhost>` for any part they have not set. `proposals.discard` writes the
+pre-turn bytes and modes back for every changed path and removes files the turn created, so the
+tree is byte for byte what it was before the turn. `proposals.compare` switches the working tree
+between the proposed and the pre-turn state; asking for the state already shown does nothing, so
+it is safe to repeat, and Apply first switches back to the proposed state. Every write and delete
+checks that its path stays inside the project folder (no `..`, no drive letters, no parent that
+is a link) and replaces a link instead of writing through it.
+
+**A pending proposal refuses the next turn.** While a proposal waits, or another turn runs in the
+same project, `session.send` fails with `project-error` / `proposal-pending`; the person applies
+or discards first. Queueing was the alternative: it would stack turns on an unreviewed state, so
+the next diff would mix two turns and Discard could no longer return to a state the person saw.
+Refusing keeps one reviewable change at a time, which is what v0.1 needs; a queue can come later
+without a contract change.
+
+**A crash mid turn keeps the change.** `proposal.json` with state `running` is the in-flight
+marker, written with the pre-turn tree before the turn starts. If the sidecar dies mid turn,
+`projects.open` finds the marker and captures the folder as it is now as a pending proposal
+(turns still running in this process are left alone). Keeping it rather than restoring the tree
+loses nothing: the person sees what the agent got done and can still Discard back to the exact
+pre-turn tree, or Apply it.
+
 ## Settings
 
 Durable app settings live in one file, `settings.json`, owned by the sidecar and reached through
