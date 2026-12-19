@@ -1,5 +1,6 @@
 import { type ExecFileException, execFile, spawn } from 'node:child_process';
 import { createWriteStream, type WriteStream } from 'node:fs';
+import { join } from 'node:path';
 
 /** Runs `git init` in a new project folder. Injected so tests never need git installed. */
 export interface GitRunner {
@@ -155,6 +156,8 @@ export interface GitToFileOptions {
   readonly maxBytes: number;
   /** `wx` refuses to open an existing path (or a link someone put there). */
   readonly flags: 'w' | 'wx';
+  /** Write into this already open file instead of opening `file` (left open for the caller). */
+  readonly fd?: number;
   readonly env?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
 }
@@ -172,7 +175,26 @@ export interface GitPlumbing {
 }
 
 const subcommandOf = (args: readonly string[]): string =>
-  args.find((arg) => !arg.startsWith('-')) ?? 'git';
+  args.find((arg, index) => !arg.startsWith('-') && args[index - 1] !== '-c') ?? 'git';
+
+/**
+ * A hooks folder that cannot exist: a path below the running program's own file. Git looks for
+ * hooks there, finds none, and so runs no hook from the project or the person's config.
+ */
+export const NO_HOOKS_PATH = join(process.execPath, 'frisket-no-hooks');
+
+/**
+ * Settings on every plumbing call so git runs no program a repository's config names: no
+ * file system monitor, and no hooks (reference-transaction, post-index-change and the rest).
+ * Filters and textconv never run either, because no call reads files through them: hashing uses
+ * `--no-filters`, diffs use `--no-textconv --no-ext-diff`, and nothing checks files out.
+ */
+export const SAFE_CONFIG: readonly string[] = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  `core.hooksPath=${NO_HOOKS_PATH}`,
+];
 
 function failureOf(
   args: readonly string[],
@@ -209,7 +231,7 @@ export function createGitPlumbing(options: Omit<GitRunnerOptions, 'execFile'> = 
         const timeout = commandOptions.timeoutMs ?? defaultTimeout;
         const child = execFile(
           'git',
-          [...args],
+          [...SAFE_CONFIG, ...args],
           {
             cwd,
             env: { ...base, ...commandOptions.env },
@@ -245,12 +267,15 @@ export function createGitPlumbing(options: Omit<GitRunnerOptions, 'execFile'> = 
         const timeout = fileOptions.timeoutMs ?? defaultTimeout;
         let output: WriteStream;
         try {
-          output = createWriteStream(file, { flags: fileOptions.flags });
+          output =
+            fileOptions.fd === undefined
+              ? createWriteStream(file, { flags: fileOptions.flags })
+              : createWriteStream(file, { fd: fileOptions.fd, autoClose: false });
         } catch (error) {
           reject(error instanceof Error ? error : new Error(String(error)));
           return;
         }
-        const child = spawn('git', [...args], {
+        const child = spawn('git', [...SAFE_CONFIG, ...args], {
           cwd,
           env: { ...base, ...fileOptions.env },
           windowsHide: true,
