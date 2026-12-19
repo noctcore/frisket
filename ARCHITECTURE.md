@@ -736,7 +736,7 @@ keeps the folder; the stop runs before and after, so a start that arrived in bet
 too), and when
 the sidecar shuts down (stdin closed, a signal, or an uncaught exception, which is logged and
 takes the same path; `Sidecar.shutdown`). The UI that starts a server (the proofs canvas) calls
-`devserver.stop` when its project closes.
+`devserver.stop` when its project closes (see "The workspace and its proofs").
 
 The environment is the agent CLI's allowlist of system variables without the agent's own
 `ANTHROPIC_*` and `CLAUDE_*` variables (install scripts, `vite.config.ts` and its plugins run in
@@ -960,6 +960,58 @@ webview can still open that dialog and use what the person picks there. Detectio
 file with fixed arguments and sessions with the SDK's arguments. Network paths are refused, and the
 check and the spawn are not atomic. `FRISKET_CLAUDE_PATH` in the environment Frisket starts with
 still wins over the setting.
+
+## The workspace and its proofs
+
+The Design stage is the workspace (`apps/desktop/src/features/proofs/`): a toolbar with the
+Preview and Code switch, and the proofs canvas. Home opens a new sample project there. The canvas
+shows every device of the project manifest (new projects get desktop 1440 x 900, tablet
+820 x 1180 and mobile 390 x 844) as an iframe of the one dev server, at the device's real CSS
+width and height, scaled with a CSS transform into a grid cell. In Fit, a frame's column is a
+share of the canvas weighted by `width ** 0.85` with a floor (a quarter of the device, at least
+180 px), so the desktop stays the largest frame and the phone stays legible; a fixed zoom (25 to
+100 percent) gives the column the scaled width, and the canvas scrolls sideways when the frames
+do not fit. Each frame is a subgrid of three rows (label, controls, page), so labels and controls
+line up across frames, and the controls come before the page in the tab order. Order, hidden
+frames and zoom persist per project in localStorage (`proof-layout.ts`, key
+`frisket:proofs:<id>`), like the last route: view state for this machine that changes on every
+click, which should never land in the project folder, its git status or a proposal.
+
+**Lifetime.** The workspace takes a lease on the project's server when it mounts and returns it
+when it unmounts (`dev-server-leases.ts`). The first lease sends `devserver.start`; the last
+release sends `devserver.stop` one task later, so a remount in the same tick (React's development
+double mount) keeps the server instead of racing a stop and a start in the sidecar. When the
+sidecar restarts, held servers are started again. App close needs nothing: the sidecar stops
+every server on shutdown. While the server installs or starts, the canvas shows one starting
+state with the phase and the newest log line; on `failed` (or a refused address) it shows one
+failure state with the message, the log tail without terminal codes, and Start again, which stops
+and starts the server. Agent edits reach the frames through Vite's hot reload inside each frame;
+the shell never reloads.
+
+**Origin and sandbox.** A frame loads only `http://127.0.0.1:<port>/`, rebuilt from the status
+after checking that the reported URL is exactly that, with the port the supervisor picked
+(`proof-origin.ts`; `localhost`, other hosts, https, credentials, paths and other ports are
+refused and show the failure state). The Tauri CSP allows frames from `http://127.0.0.1:*` only
+(`frame-src`, checked by `src-tauri/tests/capabilities.rs`), so a page that navigates its frame
+elsewhere is blocked too. The sandbox is `allow-scripts allow-same-origin`: scripts run the page
+and its hot reload client, and the page keeps its own origin (the dev server's port), which Vite
+needs for its modules and socket. That origin differs from the shell's, so the two tokens cannot
+lift the sandbox from inside. Top navigation, popups, modals, forms and downloads are left out. A
+later overlay talks to the shell with `postMessage`, which needs no token.
+
+**Code view.** Code shows one project file read only, through `projects.readFile { projectId,
+path }`: a relative path with `/` separators and no `.`, `..` or dot-prefixed segment (so `.git`,
+`.env` and `.frisket` are out of reach), resolved with the native realpath under the project's
+real root, opened without following a link where the platform can, refused when it has more than
+one hard link, is larger than 256 KiB, or is not UTF-8 text (`apps/sidecar/src/projects/read-file.ts`).
+Until selection lands the view opens `app/src/App.tsx`; the view takes a file and a line, which
+the selection will pass.
+
+**Enforced by:** `proof-origin.test.ts` (the loopback origin only), `proof-layout.test.ts`
+(order, hide and zoom survive a restart), `dev-server-leases.test.ts`, `Workspace.test.tsx`
+(three sandboxed frames of the loopback server, one starting and one failure state, Start again,
+the stop on close, the Code view), `read-file.test.ts` (links, hard links, size and binary files)
+and the contract test of the path schema.
 
 ## The gate
 
