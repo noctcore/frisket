@@ -34,8 +34,8 @@ describe('resolveInvocation', () => {
   it('quotes a .cmd shim path with spaces and cmd metacharacters the way cmd /s expects', () => {
     const shim = 'C:\\Users\\John Doe\\R&D\\npm\\claude.cmd';
     expect(resolveInvocation(shim, ['--version'], 'win32')).toEqual({
-      file: 'cmd.exe',
-      args: ['/d', '/s', '/c', `""${shim}" ^^^"--version^^^""`],
+      file: 'C:\\Windows\\System32\\cmd.exe',
+      args: ['/d', '/s', '/v:off', '/c', `""${shim}" ^^^"--version^^^""`],
       verbatim: true,
     });
   });
@@ -46,7 +46,7 @@ describe('resolveInvocation', () => {
       ['a&b', 'x y', 'q"z', '100%'],
       'win32',
     );
-    expect(args[3]).toBe(
+    expect(args[4]).toBe(
       '""C:\\npm\\claude.cmd" ^^^"a^^^&b^^^" ^^^"x^^^ y^^^" ^^^"q\\^^^"z^^^" ^^^"100^^^%^^^""',
     );
   });
@@ -59,7 +59,12 @@ describe('resolveInvocation', () => {
   });
 
   it('treats .bat like .cmd and leaves .exe alone on Windows', () => {
-    expect(resolveInvocation('C:\\x\\tool.BAT', [], 'win32').file).toBe('cmd.exe');
+    expect(resolveInvocation('C:\\x\\tool.BAT', [], 'win32', {}).file).toBe(
+      'C:\\Windows\\System32\\cmd.exe',
+    );
+    expect(resolveInvocation('C:\\x\\tool.BAT', [], 'win32', { SystemRoot: 'D:\\WIN' }).file).toBe(
+      'D:\\WIN\\System32\\cmd.exe',
+    );
     expect(resolveInvocation('C:\\x\\claude.exe', ['--version'], 'win32')).toEqual({
       file: 'C:\\x\\claude.exe',
       args: ['--version'],

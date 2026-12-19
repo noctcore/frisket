@@ -120,8 +120,8 @@ describe('the toolchain detector', () => {
     const tools = await detect();
     expect(tools.find((tool) => tool.toolId === 'bun')).toMatchObject({ installed: true });
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.file).toBe('cmd.exe');
-    expect(calls[0]?.args.slice(0, 3)).toEqual(['/d', '/s', '/c']);
+    expect(calls[0]?.file).toMatch(/System32[\\/]cmd\.exe$/);
+    expect(calls[0]?.args.slice(0, 4)).toEqual(['/d', '/s', '/v:off', '/c']);
     expect(calls[0]?.options.windowsVerbatimArguments).toBe(true);
   });
 
