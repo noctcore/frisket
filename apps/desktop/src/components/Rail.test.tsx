@@ -30,4 +30,26 @@ describe('Rail', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Checks' }));
     expect(onSelect).toHaveBeenCalledWith('checks');
   });
+
+  it('names a short label in full and draws a dashed item for a proposal', () => {
+    render(
+      <Rail
+        label="Panels"
+        core={CORE}
+        footer={[
+          {
+            id: 'review',
+            label: 'Review',
+            icon: <svg />,
+            description: 'the waiting proposal',
+            dashed: true,
+          },
+        ]}
+        current="pages"
+        onSelect={vi.fn()}
+      />,
+    );
+    const review = screen.getByRole('button', { name: 'Review the waiting proposal' });
+    expect(review.className).toContain('border-dashed');
+  });
 });

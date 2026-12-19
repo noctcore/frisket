@@ -17,6 +17,9 @@ import { Composer } from './Composer.tsx';
 import { useLastCall } from './PermissionCard.hooks.ts';
 import { folderName } from './permission-copy.ts';
 import { TurnView, type TurnViewProps } from './TurnView.tsx';
+import { type PlacedNotes, placeNotes } from '../proposals/notes.ts';
+import { PendingProposal, ProposalNotes } from '../proposals/ProposalChat.tsx';
+import { useProposals } from '../proposals/Proposals.hooks.ts';
 
 export interface AgentPanelProps {
   readonly client: SidecarClient;
@@ -29,10 +32,13 @@ export interface AgentPanelProps {
    * and a first message waiting for it is sent once the folder is open.
    */
   readonly projectId?: string;
+  /** Opens the waiting proposal for review (the Design stage's proposal panel). */
+  readonly onReviewProposal?: () => void;
   readonly className?: string;
 }
 
 const ERROR_ID = 'agent-error';
+const PENDING_ID = 'agent-pending-proposal';
 
 /** Prompts offered before the first message; choosing one fills the composer for editing. */
 const STARTERS = [
@@ -50,10 +56,12 @@ function SegmentView({
   segment,
   index,
   turnProps,
+  notes,
 }: {
   readonly segment: ChatSegment;
   readonly index: number;
   readonly turnProps: SegmentTurnProps;
+  readonly notes: PlacedNotes['byTurn'];
 }) {
   const { latestTurn, ...shared } = turnProps;
   const dividerText =
@@ -63,15 +71,15 @@ function SegmentView({
         ? 'Started again'
         : 'Started again, without the earlier messages'
       : null);
-  const turns = segment.turns.map((turn) => (
-    <TurnView
-      key={turn.turnId}
-      {...shared}
-      turn={turn}
-      turnKey={`${String(index)}:${String(turn.turnId)}`}
-      latest={turn === latestTurn}
-    />
-  ));
+  const turns = segment.turns.map((turn) => {
+    const turnKey = `${String(index)}:${String(turn.turnId)}`;
+    return (
+      <div key={turn.turnId} className="flex flex-col gap-3">
+        <TurnView {...shared} turn={turn} turnKey={turnKey} latest={turn === latestTurn} />
+        <ProposalNotes notes={notes.get(turnKey) ?? []} />
+      </div>
+    );
+  });
   return (
     <div className="flex flex-col gap-6">
       {dividerText === null ? null : (
@@ -97,14 +105,36 @@ export function AgentPanel({
   cwd,
   folderProblem = null,
   projectId,
+  onReviewProposal,
   className,
 }: AgentPanelProps) {
   const chat = useAgentChat(client, cwd, projectId ?? null);
+  const proposals = useProposals(client, projectId ?? null);
+  // A waiting proposal refuses the next request, so the composer keeps the draft but cannot send.
+  const waiting = proposals.proposal !== null;
+  const showPending = waiting && onReviewProposal !== undefined;
+  const describedIds = [
+    ...(chat.error === null ? [] : [ERROR_ID]),
+    ...(showPending ? [PENDING_ID] : []),
+  ];
+  const describedBy = describedIds.length === 0 ? {} : { describedBy: describedIds.join(' ') };
+  const placedNotes = placeNotes(
+    chat.segments.flatMap((segment, index) =>
+      segment.turns.map((turn) => ({
+        key: `${String(index)}:${String(turn.turnId)}`,
+        prompt: turn.prompt,
+      })),
+    ),
+    proposals.notes,
+  );
   const { draft, setDraft, fieldRef, fill } = useComposerDraft();
   useFirstMessage(projectId, cwd, chat.send, setDraft);
   const { isOpen, toggle } = useOpenSet();
   const scrollRef = useStickToBottom(chat.segments);
-  const empty = chat.segments.every((segment) => segment.turns.length === 0);
+  // A proposal note (an Apply directly, say) counts as conversation, so it is never hidden.
+  const empty =
+    chat.segments.every((segment) => segment.turns.length === 0) &&
+    placedNotes.trailing.length === 0;
   const latestTurn = chat.lastTurn;
   const lastCall = useLastCall(chat.openPermission?.deadline ?? null);
 
@@ -125,6 +155,7 @@ export function AgentPanel({
       key={segment.sessionId}
       segment={segment}
       index={segmentIndex}
+      notes={placedNotes.byTurn}
       turnProps={{
         cwd,
         latestTurn,
@@ -213,7 +244,10 @@ export function AgentPanel({
             )}
           </div>
         ) : (
-          <div className="flex flex-col gap-6">{conversation}</div>
+          <div className="flex flex-col gap-6">
+            {conversation}
+            <ProposalNotes notes={placedNotes.trailing} />
+          </div>
         )}
       </div>
       <div className="flex flex-col gap-2 border-t border-line p-3">
@@ -227,6 +261,13 @@ export function AgentPanel({
             </Button>
           </div>
         ) : null}
+        {proposals.proposal === null || onReviewProposal === undefined ? null : (
+          <PendingProposal
+            id={PENDING_ID}
+            proposal={proposals.proposal}
+            onReview={onReviewProposal}
+          />
+        )}
         {chat.error === null ? null : (
           <p id={ERROR_ID} className="flex items-start gap-1.5 text-sm text-fail">
             <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -242,16 +283,22 @@ export function AgentPanel({
           }}
           onStop={chat.interrupt}
           running={chat.running}
-          blocked={cwd === null || chat.sending}
+          blocked={cwd === null || chat.sending || waiting}
           sending={chat.sending}
-          placeholder={chat.running ? 'Draft your next request' : 'Ask for a change to this site'}
+          placeholder={
+            waiting
+              ? 'Apply or discard the proposal to send'
+              : chat.running
+                ? 'Draft your next request'
+                : 'Ask for a change to this site'
+          }
           modelChoice={{
             models: chat.models,
             model: chat.model,
             locked: chat.modelLocked,
             onChange: chat.setModel,
           }}
-          {...(chat.error === null ? {} : { describedBy: ERROR_ID })}
+          {...describedBy}
         />
       </div>
       <p aria-live="polite" aria-atomic="true" className="sr-only" data-testid="agent-announcer">

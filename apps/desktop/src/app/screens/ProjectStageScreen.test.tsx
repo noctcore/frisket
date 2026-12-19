@@ -12,6 +12,7 @@ const route = vi.hoisted((): { client: SidecarClient | null } => ({ client: null
 
 vi.mock('@tanstack/react-router', () => ({
   useRouteContext: () => ({ client: route.client }),
+  useNavigate: () => () => Promise.resolve(),
 }));
 
 const NOW = '2026-12-04T00:00:00.000Z';
@@ -51,6 +52,7 @@ function mount(open: () => unknown) {
     'settings.get': () => ({ settings: DEFAULT_SETTINGS, recovery: null }),
     'session.start': () => ({ sessionId: 'stage-session' }),
     'session.send': () => ({ turnId: 1 }),
+    'proposals.list': () => ({ proposals: [] }),
   };
   const transport: SidecarTransport = {
     name: 'test',
