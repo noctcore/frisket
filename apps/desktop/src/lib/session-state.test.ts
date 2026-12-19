@@ -315,3 +315,95 @@ describe('pending starts', () => {
     expect(settled.pendingStarts).toEqual({});
   });
 });
+
+describe('permission requests', () => {
+  const ids = { sessionId: RECORDED_SESSION, turnId: 1 };
+  const started: SessionEvent = { type: 'started', ...ids, providerId: 'claude' };
+  const request = (requestId: string): SessionAction => ({
+    type: 'session-event',
+    receivedAt: 1_000,
+    event: {
+      type: 'permission-request',
+      ...ids,
+      requestId,
+      toolName: 'Bash',
+      inputSummary: '{"command":"ls"}',
+      projectPath: START.cwd,
+      timeoutMs: 120_000,
+      preview: { kind: 'command', command: 'ls', truncated: false },
+    },
+  });
+  const statuses = (state: SessionsState) =>
+    session(state).turns[0]?.blocks.flatMap((block) =>
+      block.kind === 'permission' ? [[block.requestId, block.status]] : [],
+    );
+
+  it('adds the request where it was asked, with its deadline, and records the answer', () => {
+    const state = run([
+      opened,
+      ...events([started]),
+      request('p1'),
+      ...events([{ type: 'permission-resolved', ...ids, requestId: 'p1', outcome: 'deny' }]),
+    ]);
+    expect(session(state).turns[0]?.blocks[0]).toMatchObject({
+      kind: 'permission',
+      toolName: 'Bash',
+      deadline: 121_000,
+      preview: { kind: 'command', command: 'ls' },
+      status: 'deny',
+    });
+  });
+
+  it('records an open request as timed out when the turn fails with permission-timeout', () => {
+    const state = run([
+      opened,
+      ...events([started]),
+      request('p1'),
+      ...events([
+        {
+          type: 'error',
+          ...ids,
+          code: 'permission-timeout',
+          message: 'no answer',
+          retryable: false,
+        },
+      ]),
+    ]);
+    expect(statuses(state)).toEqual([['p1', 'timed-out']]);
+  });
+
+  it('records open requests as cancelled when the turn ends or is cut off', () => {
+    const done = run([
+      opened,
+      ...events([started]),
+      request('p1'),
+      ...events([{ type: 'done', ...ids, reason: 'interrupted', durationMs: 5 }]),
+    ]);
+    expect(statuses(done)).toEqual([['p1', 'cancelled']]);
+    const closed = run([
+      opened,
+      ...events([started]),
+      request('p1'),
+      { type: 'session-closed', sessionId: RECORDED_SESSION },
+    ]);
+    expect(statuses(closed)).toEqual([['p1', 'cancelled']]);
+  });
+
+  it('has no deadline when the provider gave no timeout', () => {
+    const state = run([
+      opened,
+      ...events([
+        started,
+        {
+          type: 'permission-request',
+          ...ids,
+          requestId: 'p1',
+          toolName: 'Bash',
+          inputSummary: 'ls',
+          projectPath: START.cwd,
+        },
+      ]),
+    ]);
+    expect(session(state).turns[0]?.blocks[0]).toMatchObject({ deadline: null, preview: null });
+  });
+});

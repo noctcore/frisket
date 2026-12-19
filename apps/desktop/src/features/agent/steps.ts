@@ -1,4 +1,4 @@
-import type { ToolBlock, TurnBlock } from '../../lib/session-state.ts';
+import type { PermissionBlock, ToolBlock, TurnBlock } from '../../lib/session-state.ts';
 
 /** The input fields that name what a tool worked on, most specific first. */
 const TARGET_FIELDS = ['file_path', 'path', 'notebook_path', 'pattern', 'command', 'url', 'query'];
@@ -22,7 +22,8 @@ export function stepTarget(input: unknown, cwd: string | null): string {
 /** A turn's blocks with consecutive tool calls grouped, so each run of steps collapses as one. */
 export type TurnPart =
   | { readonly kind: 'text'; readonly text: string; readonly last: boolean }
-  | { readonly kind: 'steps'; readonly steps: readonly ToolBlock[] };
+  | { readonly kind: 'steps'; readonly steps: readonly ToolBlock[] }
+  | { readonly kind: 'permission'; readonly block: PermissionBlock };
 
 export function groupBlocks(blocks: readonly TurnBlock[]): readonly TurnPart[] {
   const parts: TurnPart[] = [];
@@ -30,6 +31,10 @@ export function groupBlocks(blocks: readonly TurnBlock[]): readonly TurnPart[] {
   blocks.forEach((block, index) => {
     if (block.kind === 'text') {
       parts.push({ kind: 'text', text: block.text, last: index === lastText });
+      return;
+    }
+    if (block.kind === 'permission') {
+      parts.push({ kind: 'permission', block });
       return;
     }
     const previous = parts.at(-1);

@@ -1,5 +1,7 @@
 import type {
   FileEditOperation,
+  PermissionOutcome,
+  PermissionPreview,
   ProviderErrorCode,
   SessionEvent,
   SessionEventOf,
@@ -23,7 +25,28 @@ export interface TextBlock {
   readonly text: string;
 }
 
-export type TurnBlock = TextBlock | ToolBlock;
+/** Where a permission request is: waiting for the person, or how it ended. */
+export type PermissionStatus = 'open' | PermissionOutcome;
+
+/**
+ * A tool call the agent asked to make, in the order it asked, with how it ended: the transcript
+ * keeps every answer and every timeout.
+ */
+export interface PermissionBlock {
+  readonly kind: 'permission';
+  readonly requestId: string;
+  readonly toolName: string;
+  readonly inputSummary: string;
+  readonly projectPath: string;
+  readonly preview: PermissionPreview | null;
+  /** How long the request waits before it is denied; null when the provider did not say. */
+  readonly timeoutMs: number | null;
+  /** When the request is denied unless answered (epoch ms, the UI's clock); null when unknown. */
+  readonly deadline: number | null;
+  readonly status: PermissionStatus;
+}
+
+export type TurnBlock = TextBlock | ToolBlock | PermissionBlock;
 
 export interface FileEdit {
   readonly toolUseId: string;
@@ -134,7 +157,12 @@ export type SessionAction =
       readonly text: string;
     }
   | { readonly type: 'send-failed'; readonly sessionId: string; readonly message: string }
-  | { readonly type: 'session-event'; readonly event: SessionEvent }
+  | {
+      readonly type: 'session-event';
+      readonly event: SessionEvent;
+      /** When the UI got the event (epoch ms), to place a permission request's deadline. */
+      readonly receivedAt?: number;
+    }
   | { readonly type: 'session-closed'; readonly sessionId: string }
   /** A session that opened on a sidecar process that has since restarted. */
   | { readonly type: 'session-lost'; readonly sessionId: string }
@@ -209,12 +237,50 @@ function withToolResult(
   );
 }
 
+function permissionBlock(
+  event: SessionEventOf<'permission-request'>,
+  receivedAt: number | undefined,
+): PermissionBlock {
+  const timeoutMs = event.timeoutMs ?? null;
+  return {
+    kind: 'permission',
+    requestId: event.requestId,
+    toolName: event.toolName,
+    inputSummary: event.inputSummary,
+    projectPath: event.projectPath,
+    preview: event.preview ?? null,
+    timeoutMs,
+    deadline: timeoutMs === null || receivedAt === undefined ? null : receivedAt + timeoutMs,
+    status: 'open',
+  };
+}
+
+/** Set how open permission requests ended; `requestId` null means every open one. */
+function settlePermissions(
+  blocks: readonly TurnBlock[],
+  requestId: string | null,
+  status: PermissionOutcome,
+): readonly TurnBlock[] {
+  return blocks.map((block) =>
+    block.kind === 'permission' &&
+    block.status === 'open' &&
+    (requestId === null || block.requestId === requestId)
+      ? { ...block, status }
+      : block,
+  );
+}
+
+/** A turn that ends with a request still open: it timed out, or the turn ended under it. */
+function closeOpenRequests(turn: Turn, outcome: PermissionOutcome): Turn {
+  return { ...turn, blocks: settlePermissions(turn.blocks, null, outcome) };
+}
+
 /**
  * Fold one event into its turn. A turn that has ended takes nothing more: an error after done
- * does not flip it, late text does not append. A permission request does not change the turn
- * yet: the prompt that answers it is a separate UI piece.
+ * does not flip it, late text does not append. A permission request becomes a block where it
+ * was asked, and its resolved event records the answer on it.
  */
-function foldTurn(turn: Turn, event: SessionEvent): Turn {
+function foldTurn(turn: Turn, event: SessionEvent, receivedAt?: number): Turn {
   if (turn.status !== 'running') return turn;
   switch (event.type) {
     case 'started':
@@ -257,17 +323,19 @@ function foldTurn(turn: Turn, event: SessionEvent): Turn {
         },
       };
     case 'permission-request':
-      return turn;
+      return { ...turn, blocks: [...turn.blocks, permissionBlock(event, receivedAt)] };
+    case 'permission-resolved':
+      return { ...turn, blocks: settlePermissions(turn.blocks, event.requestId, event.outcome) };
     case 'done':
       return {
-        ...turn,
+        ...closeOpenRequests(turn, 'cancelled'),
         status: event.reason,
         result: event.result ?? null,
         durationMs: event.durationMs,
       };
     case 'error':
       return {
-        ...turn,
+        ...closeOpenRequests(turn, event.code === 'permission-timeout' ? 'timed-out' : 'cancelled'),
         status: 'failed',
         error: { code: event.code, message: event.message, retryable: event.retryable },
       };
@@ -291,7 +359,11 @@ function liveStatus(turns: readonly Turn[]): SessionStatus {
 }
 
 function cutOff(turns: readonly Turn[]): readonly Turn[] {
-  return turns.map((turn) => (turn.status === 'running' ? { ...turn, status: 'cut-off' } : turn));
+  return turns.map((turn) =>
+    turn.status === 'running'
+      ? { ...closeOpenRequests(turn, 'cancelled'), status: 'cut-off' }
+      : turn,
+  );
 }
 
 /**
@@ -389,7 +461,9 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
         if (session.closedBy === 'sidecar-restart') return session;
         return withTurns(
           session,
-          updateTurn(session.turns, action.event.turnId, (turn) => foldTurn(turn, action.event)),
+          updateTurn(session.turns, action.event.turnId, (turn) =>
+            foldTurn(turn, action.event, action.receivedAt),
+          ),
         );
       });
     case 'session-closed':
