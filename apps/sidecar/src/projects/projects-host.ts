@@ -848,11 +848,18 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         }
         // A transcript that cannot be deleted (a link in place of its folder, a lock) is logged
         // and never keeps the project in the list.
-        const root = described.get(projectId)?.entry.rootPath;
-        if (root !== undefined) {
-          await deps.removeTranscripts?.(root).catch((error: unknown) => {
+        // Only a folder whose manifest was read and carries this id is touched: a missing or
+        // network folder is never reached, and a folder that now holds another project keeps
+        // that project's transcripts.
+        const item = described.get(projectId);
+        if (item?.manifest != null) {
+          await deps.removeTranscripts?.(item.entry.rootPath).catch((error: unknown) => {
             log(`sidecar: transcripts of a removed project were not deleted: ${String(error)}`);
           });
+        } else {
+          log(
+            'sidecar: transcripts of a removed project were left alone: its folder is not readable',
+          );
         }
         await deps.recents.save({
           ...recents,

@@ -1,4 +1,4 @@
-import { appendFile, lstat, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { SessionIdSchema, type TranscriptLine, TranscriptLineSchema } from '@frisket/contracts';
@@ -10,6 +10,8 @@ import { readBounded } from '../fs/bounded-read.ts';
 export const TRANSCRIPT_MAX_BYTES = 2 * 1024 * 1024;
 /** How many rotated files (`<session>.1.ndjson` to `<session>.3.ndjson`) are kept beside the live one. */
 export const TRANSCRIPT_ROTATED_KEPT = 3;
+/** A text longer than this is cut when a line is written, so one line cannot fill the budget. */
+export const TRANSCRIPT_TEXT_MAX_CHARS = 32 * 1024;
 /** The most transcript bytes a read loads, newest files first, so a long history stays cheap. */
 export const TRANSCRIPT_READ_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -62,7 +64,46 @@ async function transcriptsDir(projectRoot: string, create: boolean): Promise<str
       throw new Error(`${current} is not a plain folder`);
     }
   }
+  if (create) await keepOutOfGit(current);
   return current;
+}
+
+const IGNORE_FILE = '.gitignore';
+
+/**
+ * A transcript holds prompts, whole files the agent wrote and what its tools read (a `.env`, say),
+ * so the folder ignores itself: `git add .` in the project never commits it, whatever the
+ * project's own `.gitignore` says (an imported project may have none).
+ */
+async function keepOutOfGit(dir: string): Promise<void> {
+  const path = join(dir, IGNORE_FILE);
+  if ((await lstat(path).catch(() => null)) !== null) return;
+  await writeFile(path, '*\n', { flag: 'wx' }).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error;
+  });
+}
+
+/** True when `path` is a regular file (not a link, junction or other reparse point). */
+async function isRegularFile(path: string): Promise<boolean | null> {
+  const info = await lstat(path).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
+    throw error;
+  });
+  return info === null ? null : info.isFile();
+}
+
+/** Cut every long string of a line, so one huge tool result cannot fill a file. */
+function shortened(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.length > TRANSCRIPT_TEXT_MAX_CHARS
+      ? `${value.slice(0, TRANSCRIPT_TEXT_MAX_CHARS)}... [cut]`
+      : value;
+  }
+  if (Array.isArray(value)) return value.map(shortened);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, shortened(item)]));
+  }
+  return value;
 }
 
 const fileName = (sessionId: string, generation: number): string =>
@@ -99,10 +140,16 @@ export function createTranscriptStore(options: TranscriptStoreOptions = {}): Tra
     const dir = await transcriptsDir(projectRoot, true);
     if (dir === null) return;
     const path = join(dir, fileName(sessionId, 0));
-    const text = `${JSON.stringify(line)}\n`;
+    // A link planted at the file name would send the append somewhere else: refuse it.
+    if ((await isRegularFile(path)) === false) {
+      throw new Error(`${path} is not a regular file`);
+    }
+    let text = `${JSON.stringify(line)}\n`;
+    if (text.length > TRANSCRIPT_TEXT_MAX_CHARS) text = `${JSON.stringify(shortened(line))}\n`;
     const bytes = Buffer.byteLength(text);
+    if (bytes > maxBytes) throw new Error('a line is larger than the transcript file bound');
     let size = sizes.get(path);
-    size ??= (await stat(path).catch(() => null))?.size ?? 0;
+    size ??= (await lstat(path).catch(() => null))?.size ?? 0;
     if (size > 0 && size + bytes > maxBytes) {
       await rotate(dir, sessionId);
       size = 0;
@@ -110,6 +157,9 @@ export function createTranscriptStore(options: TranscriptStoreOptions = {}): Tra
     await appendFile(path, text, 'utf8');
     sizes.set(path, size + bytes);
   }
+
+  /** Roots being removed: nothing is written there until the delete is done. */
+  const removing = new Set<string>();
 
   const enqueue = (projectRoot: string, task: () => Promise<void>): Promise<void> => {
     const next = (queues.get(projectRoot) ?? Promise.resolve())
@@ -130,7 +180,9 @@ export function createTranscriptStore(options: TranscriptStoreOptions = {}): Tra
         log('sidecar: a transcript line was dropped: the session id is not usable as a file name');
         return Promise.resolve();
       }
-      return enqueue(projectRoot, () => write(projectRoot, sessionId, line));
+      return enqueue(projectRoot, () =>
+        removing.has(projectRoot) ? Promise.resolve() : write(projectRoot, sessionId, line),
+      );
     },
 
     flush,
@@ -146,7 +198,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions = {}): Tra
         const files: { name: string; mtime: number; size: number }[] = [];
         for (const name of await readdir(dir)) {
           if (!FILE_PATTERN.test(name)) continue;
-          const info = await stat(join(dir, name)).catch(() => null);
+          // lstat: a link or junction named like a transcript is skipped, never followed.
+          const info = await lstat(join(dir, name)).catch(() => null);
           if (info?.isFile() === true) files.push({ name, mtime: info.mtimeMs, size: info.size });
         }
         files.sort((a, b) => b.mtime - a.mtime);
@@ -154,7 +207,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions = {}): Tra
         let skippedLines = 0;
         let budget = readMaxBytes;
         for (const file of files) {
-          if (file.size > budget) continue;
+          // Stop at the first file that does not fit: skipping it would leave a hole.
+          if (file.size > budget) break;
           budget -= file.size;
           const read = await readBounded(join(dir, file.name), file.size + 1).catch(() => null);
           if (read === null || 'tooLarge' in read) continue;
@@ -179,11 +233,16 @@ export function createTranscriptStore(options: TranscriptStoreOptions = {}): Tra
     },
 
     async remove(projectRoot) {
-      await flush(projectRoot);
-      const dir = await transcriptsDir(projectRoot, false);
-      if (dir === null) return;
-      await rm(dir, { recursive: true, force: true });
-      for (const path of [...sizes.keys()]) if (path.startsWith(dir)) sizes.delete(path);
+      removing.add(projectRoot);
+      try {
+        await flush(projectRoot);
+        const dir = await transcriptsDir(projectRoot, false);
+        if (dir === null) return;
+        await rm(dir, { recursive: true, force: true });
+        for (const path of [...sizes.keys()]) if (path.startsWith(dir)) sizes.delete(path);
+      } finally {
+        removing.delete(projectRoot);
+      }
     },
   };
 }

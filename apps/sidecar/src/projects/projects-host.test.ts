@@ -836,6 +836,42 @@ describe('projects.remove', () => {
   });
 });
 
+describe('projects.remove and other projects transcripts', () => {
+  it('leaves a folder that now holds another project, and a network root, alone', async () => {
+    const removed: string[] = [];
+    const removeTranscripts = (root: string) => {
+      removed.push(root);
+      return Promise.resolve();
+    };
+    const projects = host({ removeTranscripts });
+    const picked = join(base, 'picked');
+    const { project } = await projects.create({
+      name: 'A',
+      templateId: 'landing',
+      location: { kind: 'picked', path: picked },
+    });
+    const raw = JSON.parse(await readFile(join(picked, 'project.json'), 'utf8')) as object;
+    await writeFile(join(picked, 'project.json'), JSON.stringify({ ...raw, id: 'other' }));
+    await projects.remove(project.id);
+    expect(removed).toEqual([]);
+
+    const share = process.platform === 'win32' ? '\\\\nas\\share\\net' : 'C:\\mapped';
+    await mkdir(configDir, { recursive: true });
+    await writeFile(
+      join(configDir, RECENTS_FILE),
+      JSON.stringify({
+        version: 1,
+        projects: [
+          { id: 'net', rootPath: share, name: 'Net', lastOpenedAt: '2026-12-03T09:00:00.000Z' },
+        ],
+        forgotten: [],
+      }),
+    );
+    await host({ removeTranscripts }).remove('net');
+    expect(removed).toEqual([]);
+  });
+});
+
 describe('projects.locate and projects.saveSession', () => {
   it('finds a project folder and saves the provider session in its manifest', async () => {
     const projects = host();

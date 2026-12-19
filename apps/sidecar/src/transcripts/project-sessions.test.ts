@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,6 +48,7 @@ function harness() {
     },
     memorySettings(),
     stubProjects({
+      remove: () => Promise.resolve(),
       locate: (id) =>
         id === 'p1'
           ? Promise.resolve({ rootPath: root, manifest: manifest() })
@@ -114,9 +115,14 @@ describe('project sessions', () => {
 
     // A later run of the app: the stored lines are served and the saved session is resumed.
     const second = harness();
-    expect(await second.request('transcripts.read', { projectId: 'p1' })).toMatchObject({
-      skippedLines: 0,
-    });
+    const stored = await second.request('transcripts.read', { projectId: 'p1' });
+    expect(stored.skippedLines).toBe(0);
+    const storedLines = stored.lines as { kind: string; text?: string }[];
+    expect(storedLines.map((line) => line.kind)).toContain('prompt');
+    expect(storedLines.find((line) => line.kind === 'prompt')?.text).toBe('make it blue');
+    expect(storedLines.filter((line) => line.kind === 'event').length).toBe(
+      (await first.store.read(root)).lines.filter((line) => line.kind === 'event').length,
+    );
     const again = await second.request('session.start', {
       providerId: 'fake',
       cwd: root,
@@ -166,6 +172,26 @@ describe('project sessions', () => {
     const { request, sidecar } = harness();
     const started = await request('session.start', { providerId: 'fake', cwd: root });
     expect(started.resumed).toBe(false);
+    await sidecar.shutdown();
+  });
+
+  it('stops writing for a project once it is removed, even if its session goes on', async () => {
+    const { request, store, sidecar, turnEnded } = harness();
+    const started = await request('session.start', {
+      providerId: 'fake',
+      cwd: root,
+      projectId: 'p1',
+    });
+    await request('session.send', { sessionId: started.sessionId, text: 'one' });
+    await turnEnded();
+    await store.settled();
+    await request('projects.remove', { projectId: 'p1' });
+    await store.remove(root);
+    // The session is still open and sends another turn after the project was removed.
+    await request('session.send', { sessionId: started.sessionId, text: 'two' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await store.settled();
+    expect(await readdir(join(root, '.frisket'))).toEqual([]);
     await sidecar.shutdown();
   });
 });
