@@ -11,6 +11,14 @@
  * only to it and takes `show` and `view` only from it. A hello from any other origin, or from a
  * window that is not the parent, is ignored, so a page that frames the dev server gets no reply at
  * all, for a stamp that exists or one that does not. Outside a frame it does nothing.
+ *
+ * When the studio sends a command about the selection it asks for a `capture`: the element's
+ * text, outer HTML and styles as they are now, and a crop. The studio cannot read the pixels of
+ * a frame from another origin, so the page paints the crop itself: a copy of the element with
+ * every computed style written inline, drawn through an SVG image onto a canvas, as a PNG of at
+ * most 768 pixels a side. That copy has no pseudo-elements, no images from another origin, no
+ * CSS background images and only the fonts installed on the machine, so the crop is close to the
+ * proof, not exact. When it cannot be taken the answer says why and the request goes without it.
  */
 
 const VERSION = 1;
@@ -25,6 +33,22 @@ const MAX_SCALE = 8;
 /** The hover outline's width on screen, in screen pixels, whatever the frame's scale. */
 const HOVER_WIDTH = 1.5;
 const STAMP_FORMAT = /^[^\n\r]+:[1-9][0-9]{0,8}:[1-9][0-9]{0,8}$/;
+/** The bounds of a capture answer; the studio refuses anything larger. */
+const MAX_DETAIL_TEXT = 2_000;
+const MAX_HTML = 8_000;
+const MAX_FAILURE = 200;
+const CROP_MAX_EDGE = 768;
+const CROP_MAX_CHARS = 700_000;
+const THUMBNAIL_MAX_EDGE = 120;
+const THUMBNAIL_MAX_CHARS = 24_000;
+/** The most elements a crop copies; a bigger element goes without a crop. */
+const CROP_MAX_ELEMENTS = 2_000;
+/** The most same-origin images a crop inlines, and the longest data URL for one. */
+const CROP_MAX_IMAGES = 8;
+const CROP_IMAGE_MAX_CHARS = 1_000_000;
+/** How long the crop's image may take to load. */
+const CROP_LOAD_MS = 3_000;
+const CAPTURE_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 /** The computed styles sent with a selection, so the studio and its agent see how it renders. */
 const STYLES = [
@@ -93,9 +117,14 @@ function withStamp(document: Document, stamp: string): Element[] {
   );
 }
 
-function textOf(element: Element): string {
+/** The element's visible text, with runs of white space as one space. */
+function fullTextOf(element: Element): string {
   const text = element instanceof HTMLElement ? element.innerText : (element.textContent ?? '');
-  return text.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function textOf(element: Element): string {
+  return fullTextOf(element).slice(0, MAX_TEXT);
 }
 
 function stylesOf(window: Window, element: Element): { name: string; value: string }[] {
@@ -109,6 +138,215 @@ function stylesOf(window: Window, element: Element): { name: string; value: stri
 function componentOf(element: Element): string | null {
   const name = element.getAttribute(COMPONENT);
   return name !== null && /^[A-Z][A-Za-z0-9]{0,79}$/.test(name) ? name : null;
+}
+
+/** A window with its own constructors (`Image`, `XMLSerializer`), so a test can stand them in. */
+type PageWindow = Window & typeof globalThis;
+
+interface Crop {
+  png: string;
+  width: number;
+  height: number;
+  thumbnail: string;
+}
+
+type CropResult = { crop: Crop } | { failure: string };
+
+const failed = (failure: string): CropResult => ({ failure: failure.slice(0, MAX_FAILURE) });
+
+/** The element's text, outer HTML and styles now, each cut to its bound with a flag saying so. */
+function detailOf(window: Window, element: Element) {
+  const text = fullTextOf(element);
+  const html = element.outerHTML;
+  return {
+    text: text.slice(0, MAX_DETAIL_TEXT),
+    textCut: text.length > MAX_DETAIL_TEXT,
+    html: html.slice(0, MAX_HTML),
+    htmlCut: html.length > MAX_HTML,
+    styles: stylesOf(window, element),
+  };
+}
+
+/** Every computed style of `element` as one inline style. */
+function inlineStyle(window: PageWindow, element: Element): string {
+  const computed = window.getComputedStyle(element);
+  const parts: string[] = [];
+  for (let at = 0; at < computed.length; at += 1) {
+    const name = computed.item(at);
+    parts.push(`${name}:${computed.getPropertyValue(name)}`);
+  }
+  return parts.join(';');
+}
+
+/** A same-origin image that has loaded, as a data URL; null for any other image. */
+function imageData(window: PageWindow, image: HTMLImageElement): string | null {
+  try {
+    if (!image.complete || image.naturalWidth === 0) return null;
+    if (
+      new URL(image.currentSrc || image.src, window.location.href).origin !== window.location.origin
+    ) {
+      return null;
+    }
+    const canvas = window.document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    if (context === null) return null;
+    context.drawImage(image, 0, 0);
+    const data = canvas.toDataURL('image/png');
+    return data.length <= CROP_IMAGE_MAX_CHARS ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A copy of the element for the crop: every computed style inline, no scripts, same-origin
+ * images inlined (an SVG image cannot load anything), and the outer box pinned to its size.
+ */
+function copyFor(window: PageWindow, element: Element, width: number, height: number): Element {
+  const copy = element.cloneNode(true) as Element;
+  const originals = [element, ...element.querySelectorAll('*')];
+  const copies = [copy, ...copy.querySelectorAll('*')];
+  let images = 0;
+  originals.forEach((original, at) => {
+    const target = copies[at];
+    if (target === undefined) return;
+    target.setAttribute('style', inlineStyle(window, original));
+    if (original instanceof window.HTMLImageElement) {
+      const data = images < CROP_MAX_IMAGES ? imageData(window, original) : null;
+      images += 1;
+      target.removeAttribute('srcset');
+      if (data === null) target.removeAttribute('src');
+      else target.setAttribute('src', data);
+    }
+  });
+  for (const script of copy.querySelectorAll('script')) script.remove();
+  if (copy.localName === 'script') copy.textContent = '';
+  const box = copy as Element & { style?: CSSStyleDeclaration };
+  if (box.style !== undefined) {
+    Object.assign(box.style, {
+      margin: '0',
+      position: 'relative',
+      inset: 'auto',
+      transform: 'none',
+      boxSizing: 'border-box',
+      width: `${String(width)}px`,
+      height: `${String(height)}px`,
+    });
+    if (box.style.display === 'inline') box.style.display = 'inline-block';
+  }
+  return copy;
+}
+
+/**
+ * The colour behind the element: the nearest ancestor's non-transparent background, so the crop
+ * keeps the element's own rounded corners and shadows against what the page shows around it.
+ */
+function backdropOf(window: PageWindow, element: Element): string {
+  for (let node = element.parentElement; node !== null; node = node.parentElement) {
+    const color = window.getComputedStyle(node).backgroundColor;
+    if (color !== '' && color !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(color)) return color;
+  }
+  return '#ffffff';
+}
+
+function loadImage(window: PageWindow, src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new window.Image();
+    const timer = window.setTimeout(() => {
+      reject(new Error('The crop took too long to draw.'));
+    }, CROP_LOAD_MS);
+    image.onload = () => {
+      window.clearTimeout(timer);
+      resolve(image);
+    };
+    image.onerror = () => {
+      window.clearTimeout(timer);
+      reject(new Error('The page could not draw the crop.'));
+    };
+    image.src = src;
+  });
+}
+
+/** Draws `source` scaled into a new canvas of the given size and returns it as a PNG data URL. */
+function drawn(
+  window: PageWindow,
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  backdrop: string | null,
+): string {
+  const canvas = window.document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (context === null) throw new Error('This page cannot draw the crop.');
+  if (backdrop !== null) {
+    context.fillStyle = backdrop;
+    context.fillRect(0, 0, width, height);
+  }
+  context.drawImage(source, 0, 0, width, height);
+  try {
+    return canvas.toDataURL('image/png');
+  } catch {
+    // The browser counts the canvas as tainted; the request then goes without the crop.
+    throw new Error('This browser does not let the page read its own crop.');
+  }
+}
+
+/** The size that fits `width` by `height` into `edge` pixels a side at `scale`, at least 1 px. */
+function fitted(width: number, height: number, edge: number, scale: number) {
+  const factor = Math.min(scale, edge / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.min(edge, Math.round(width * factor))),
+    height: Math.max(1, Math.min(edge, Math.round(height * factor))),
+  };
+}
+
+/** Paints a crop of the element, or says why it could not. Never throws. */
+async function cropOf(window: PageWindow, element: Element): Promise<CropResult> {
+  try {
+    const box = element.getBoundingClientRect();
+    const width = Math.ceil(box.width);
+    const height = Math.ceil(box.height);
+    if (width < 1 || height < 1) return failed('The element has no size on this page.');
+    if (element.querySelectorAll('*').length + 1 > CROP_MAX_ELEMENTS) {
+      return failed('The element holds too many others to crop.');
+    }
+    const copy = copyFor(window, element, width, height);
+    const markup = new window.XMLSerializer().serializeToString(copy);
+    // Sharp on a dense screen, smaller when the PNG would be too large. The SVG is drawn at the
+    // first size, so the browser rasterises the text at that resolution, not at 1x.
+    let scale = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
+    const first = fitted(width, height, CROP_MAX_EDGE, scale);
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${String(first.width)}" height="${String(first.height)}" viewBox="0 0 ${String(width)} ${String(height)}">` +
+      `<foreignObject x="0" y="0" width="100%" height="100%">${markup}</foreignObject></svg>`;
+    const image = await loadImage(
+      window,
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    );
+    const backdrop = backdropOf(window, element);
+    for (let tries = 0; tries < 4; tries += 1) {
+      const size = fitted(width, height, CROP_MAX_EDGE, scale);
+      const png = drawn(window, image, size.width, size.height, backdrop);
+      if (png.length <= CROP_MAX_CHARS) {
+        const small = fitted(width, height, THUMBNAIL_MAX_EDGE, 1);
+        const thumbnail = drawn(window, image, small.width, small.height, backdrop);
+        if (thumbnail.length > THUMBNAIL_MAX_CHARS) return failed('The crop is too detailed.');
+        return { crop: { png, width: size.width, height: size.height, thumbnail } };
+      }
+      scale /= 2;
+    }
+    return failed('The crop is too large to send.');
+  } catch (error) {
+    return failed(
+      error instanceof Error && error.message !== ''
+        ? error.message
+        : 'The page could not draw the crop.',
+    );
+  }
 }
 
 const HOVER_STYLE = `
@@ -156,6 +394,25 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
     lastReport = key;
     post({ type: 'rect', stamp: target.stamp, index: target.index, rect, text });
   };
+  /** Answers a capture: the element's detail and crop now, or a null element when it is gone. */
+  const capture = async (id: string, stamp: string, index: number): Promise<void> => {
+    const element = withStamp(document, stamp)[index] ?? null;
+    if (element === null) {
+      post({ type: 'captured', id, stamp, index, element: null, crop: null, cropFailure: null });
+      return;
+    }
+    const detail = detailOf(window, element);
+    const result = await cropOf(window as PageWindow, element);
+    post({
+      type: 'captured',
+      id,
+      stamp,
+      index,
+      element: detail,
+      crop: 'crop' in result ? result.crop : null,
+      cropFailure: 'failure' in result ? result.failure : null,
+    });
+  };
   const schedule = (): void => {
     if (target === null || frame !== null) return;
     frame = window.requestAnimationFrame(report);
@@ -171,6 +428,7 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
       stamp?: unknown;
       index?: unknown;
       scale?: unknown;
+      id?: unknown;
     };
     if (message.frisket !== VERSION) return;
     if (message.type === 'hello') {
@@ -186,6 +444,22 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
       const width = `${String(round(HOVER_WIDTH / scale))}px`;
       hover.style.borderWidth = width;
       hover.style.outlineWidth = width;
+      return;
+    }
+    if (message.type === 'capture') {
+      const { id, stamp, index } = message;
+      if (
+        typeof id === 'string' &&
+        CAPTURE_ID.test(id) &&
+        typeof stamp === 'string' &&
+        stamp.length <= MAX_STAMP &&
+        typeof index === 'number' &&
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index <= MAX_INDEX
+      ) {
+        void capture(id, stamp, index);
+      }
       return;
     }
     if (message.type !== 'show') return;
