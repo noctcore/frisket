@@ -311,9 +311,20 @@ mod job_tests {
 
     impl Launcher for TreeLauncher {
         fn launch(&self) -> std::io::Result<Launched> {
+            // A relaunch (the supervisor restarts a crashed sidecar) must not see the previous
+            // stand-in's handshake or pid.
+            for name in ["go", "grandchild.pid", "grandchild.pid.tmp"] {
+                match std::fs::remove_file(self.dir.join(name)) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error)
+                    }
+                    _ => {}
+                }
+            }
             let mut command = Command::new(std::env::current_exe()?);
             command
                 .args([
+                    "--ignored",
                     "--exact",
                     "sidecar::launcher::job_tests::job_tree_child",
                     "--test-threads=1",
@@ -330,6 +341,7 @@ mod job_tests {
     /// The sidecar stand-in. Under a normal test run it does nothing; the launcher runs it with
     /// [`CHILD_DIR_ENV`] set.
     #[test]
+    #[ignore = "helper process for shutdown_kills_the_sidecar_and_its_grandchild"]
     fn job_tree_child() {
         let Some(dir) = std::env::var_os(CHILD_DIR_ENV).map(PathBuf::from) else {
             return;
@@ -410,7 +422,12 @@ mod job_tests {
 
     #[tokio::test]
     async fn shutdown_kills_the_sidecar_and_its_grandchild() {
-        let dir = std::env::temp_dir().join(format!("frisket-job-{}", std::process::id()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let dir = std::env::temp_dir().join(format!("frisket-job-{}-{nanos}", std::process::id()));
+        // A folder left by a hard-killed earlier run must not leak its pid file into this one.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let cleanup = Cleanup {
             dir: dir.clone(),
