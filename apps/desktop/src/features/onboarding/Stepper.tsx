@@ -61,7 +61,7 @@ export function Stepper({ current }: StepperProps) {
     <StepItem key={step.id} step={step} isCurrent={index === at} done={index < at} />
   ));
   return (
-    <nav
+    <aside
       aria-label="Setup steps"
       className="flex flex-col gap-3 rounded-panel border border-line bg-surface p-4 shadow-panel"
     >
@@ -69,10 +69,10 @@ export function Stepper({ current }: StepperProps) {
         <p className="text-sm text-ink-2">
           Setup, step {at + 1} of {STEP_COUNT}
         </p>
-        <h2 className="text-md font-semibold text-ink">Make Frisket yours</h2>
+        <p className="text-md font-semibold text-ink">Make Frisket yours</p>
       </header>
       <ol className="flex flex-col gap-1">{items}</ol>
       <p className="px-1 text-sm text-ink-2">Everything here can be changed later in Settings.</p>
-    </nav>
+    </aside>
   );
 }

@@ -9,7 +9,7 @@ import { CliCard } from '../first-boot/CliCard.tsx';
 import { NextStep } from '../first-boot/NextStep.tsx';
 import { useOnboardingFlow } from './Onboarding.hooks.ts';
 import { ProjectsFolderBody, StepHeading } from './StepBody.tsx';
-import { adjacentStep, STEP_COUNT, stepIndex, stepInfo } from './steps.ts';
+import { adjacentStep, stepInfo } from './steps.ts';
 import { Stepper } from './Stepper.tsx';
 import { ToolRows } from './ToolRows.tsx';
 
@@ -177,9 +177,6 @@ function OnboardingSteps({ client, settings, update, onFinish, onSetPath }: Onbo
     <div className="mx-auto grid w-full max-w-[64rem] items-start grid-cols-[minmax(0,1fr)] gap-4 pt-8 sm:pt-12 lg:grid-cols-[19rem_minmax(0,1fr)]">
       <Stepper current={step} />
       <div className="flex min-w-0 flex-col gap-4">
-        <p role="status" className="sr-only">
-          Step {stepIndex(step) + 1} of {STEP_COUNT}: {info.title}
-        </p>
         {body}
         <div className="flex flex-wrap items-center gap-3 rounded-panel border border-line bg-surface px-4 py-3 shadow-panel">
           <div className="min-w-0 flex-1 basis-60">

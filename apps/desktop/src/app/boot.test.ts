@@ -46,6 +46,9 @@ describe('bootState', () => {
     const noFolder = { ...ONBOARDED, onboarded: false };
     expect(bootState({ providers: [READY_CLI], settings: noFolder })).toBe('not-onboarded');
     expect(bootRoute({ providers: [READY_CLI], settings: null })).toBe('/onboarding');
+    // Onboarded without a projects folder (an edited file) cannot reach home either.
+    const noFolderSaved = { ...ONBOARDED, projectsFolder: null };
+    expect(bootState({ providers: [READY_CLI], settings: noFolderSaved })).toBe('not-onboarded');
   });
 
   it('ready: a usable CLI and finished onboarding goes home', () => {

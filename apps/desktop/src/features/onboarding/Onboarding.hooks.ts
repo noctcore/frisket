@@ -106,6 +106,11 @@ export function useOnboardingFlow({ client, settings, update, onFinish }: Onboar
     [update, toast],
   );
   const finishSetup = useCallback(async () => {
+    // Finishing needs a projects folder: without one, send the person back to choose it.
+    if (settings.projectsFolder === null) {
+      goTo('projects-folder');
+      return;
+    }
     setFinish({ status: 'saving' });
     try {
       await update({ onboarded: true, onboardingStep: 'check-mac' });
@@ -113,7 +118,7 @@ export function useOnboardingFlow({ client, settings, update, onFinish }: Onboar
     } catch (error) {
       setFinish({ status: 'failed', message: messageOf(error) });
     }
-  }, [update, onFinish]);
+  }, [update, onFinish, settings.projectsFolder, goTo]);
   const recheck = useCallback(() => {
     detection.retry();
     toolchain.retry();

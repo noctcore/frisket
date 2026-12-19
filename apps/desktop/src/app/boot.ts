@@ -4,10 +4,12 @@ import { cliProblems } from '../features/first-boot/detection.ts';
 
 /**
  * The part of the settings the boot decision reads. The full `Settings` from the settings store
- * fits it; `onboarded` stays false until onboarding is finished.
+ * fits it; `onboarded` stays false until onboarding is finished, and a saved projects folder is
+ * required either way (new projects have nowhere to go without one).
  */
 export interface BootSettings {
   readonly onboarded: boolean;
+  readonly projectsFolder: string | null;
   readonly defaultProviderId: string;
 }
 
@@ -46,7 +48,7 @@ export function bootState({ providers, settings }: BootInput): BootState {
   const cli = providers?.find((detection) => detection.providerId === providerId);
   if (cli === undefined || !cli.installed || cliProblems(cli).length > 0) return 'cli-missing';
   if (cli.auth === 'logged-out') return 'signed-out';
-  if (settings?.onboarded !== true) return 'not-onboarded';
+  if (settings?.onboarded !== true || settings.projectsFolder === null) return 'not-onboarded';
   return 'ready';
 }
 
