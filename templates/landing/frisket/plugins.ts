@@ -3,10 +3,34 @@ import { normalizePath, parseSync, type PluginOption } from 'vite';
 
 /**
  * The build hooks Frisket adds to this app. Frisket owns this file: it is where the source
- * location stamps for click to select are added, so components never carry them by hand.
+ * location stamps for click to select are added, so components never carry them by hand, and
+ * where the selection overlay joins the page on the dev server.
  */
 export function frisketPlugins(): PluginOption[] {
-  return [sourceStamps()];
+  return [sourceStamps(), selectionOverlay()];
+}
+
+/** The module the dev server adds to the page: `frisket/overlay.ts`, served from the app root. */
+export const OVERLAY_MODULE = '/frisket/overlay.ts';
+
+/**
+ * Adds the selection overlay (`frisket/overlay.ts`) to the page the dev server serves. Dev server
+ * only (`apply: 'serve'`): a production build never loads it. The overlay does nothing outside a
+ * Frisket proof frame.
+ */
+export function selectionOverlay(): PluginOption {
+  return {
+    name: 'frisket:selection-overlay',
+    apply: 'serve',
+    transformIndexHtml: () => [
+      {
+        tag: 'script',
+        attrs: { type: 'module' },
+        children: `import { installOverlay } from ${JSON.stringify(OVERLAY_MODULE)};\ninstallOverlay(window);`,
+        injectTo: 'body',
+      },
+    ],
+  };
 }
 
 /**
