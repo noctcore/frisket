@@ -10,12 +10,14 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
+import type { FileHandle } from 'node:fs/promises';
+import { open as openFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import type { TranscriptLine } from '@frisket/contracts';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createTranscriptStore,
@@ -245,6 +247,22 @@ describe('transcript store', () => {
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
+  });
+
+  it('rewrites a huge .gitignore without reading it', async () => {
+    const store = createTranscriptStore();
+    await store.append(root, 's1', notice(1));
+    await store.settled();
+    await writeFile(join(dir(), '.gitignore'), 'x'.repeat(4 * 1024 * 1024));
+    const probe = await openFile(join(dir(), '.gitignore'));
+    const proto = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const spy = vi.spyOn(proto, 'readFile');
+    await store.append(root, 's1', notice(2));
+    await store.settled();
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    expect(await readFile(join(dir(), '.gitignore'), 'utf8')).toBe('*\n');
   });
 
   it('rewrites an empty or wrong .gitignore and refuses a linked one', async () => {
