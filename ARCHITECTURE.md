@@ -451,44 +451,71 @@ Previews need each open project's Vite dev server. The sidecar runs and supervis
 - `devserver.start { projectId }` returns at once with the current status, because an install can
   outlast a request. It installs the app's dependencies (`pnpm install --frozen-lockfile`), then
   starts `pnpm exec vite --host 127.0.0.1 --port <n> --strictPort` in `<project>/app`. Starting a
-  server that is installing, starting or running changes nothing.
+  server that is installing, starting or running changes nothing. The project folder comes from
+  the projects host's read only `rootOf` (no lock, nothing saved), not from `projects.open`.
 - `devserver.stop { projectId }` resolves once the whole process tree is gone.
 - `devserver.status { projectId }` returns the status: `state` (`installing`, `starting`,
   `running`, `restarting`, `failed`, `stopped`), `url` (`http://127.0.0.1:<port>/`), `port`,
   `restarts`, `packageManager` (`pnpm` or `corepack`) and `failure`.
 - `devserver.status` events carry every state change, so install progress shows as `installing`,
   then `starting`, then `running`. `devserver.log` events carry each line the install
-  (`phase: 'install'`) or the server (`phase: 'server'`) writes.
+  (`phase: 'install'`) or the server (`phase: 'server'`) writes, at most 200 per 100 ms; the rest
+  are counted and reported in one `[frisket] <n> log lines were not shown` line, and still count
+  for `lastLines`.
+
+**Concurrent requests.** The sidecar handles requests concurrently. A second start for a project
+joins the pending one. A stop (and `projects.remove`, which stops first, and shutdown) bumps the
+project's epoch, and a start that was still resolving the folder sees the change and returns
+`stopped` without spawning anything. A start waits for a stop that is still ending its tree.
 
 **Loopback only.** The sidecar picks a port by binding port 0 on 127.0.0.1 and releasing it, and
 Vite binds that address and port only (`--strictPort` makes it exit instead of drifting to another
 port). A port another program takes in between is detected (the server exits before it answers and
 the port is still busy) and a new one is picked, up to five times. Ports reserved for one project
-are never handed to another, so two open projects always get different ports.
+are never handed to another, so two open projects always get different ports. `--host` wins over
+`server.host` in `vite.config.ts`, but a plugin can still change the host and the agent edits that
+file, so once the server answers the sidecar also tries its port on every non-loopback address
+of the machine (`os.networkInterfaces()`); if one accepts, the tree is stopped and the status is
+`failed` with `not-loopback`. Extra listeners a project's config opens on other ports (an HMR
+websocket port, for example) are not covered by this check.
 
 **Crashes.** The server counts as up once it answers any HTTP request on its port (within 60
 seconds). A server that exits, or never answers, is restarted after a backoff of 500 ms doubling
-each time; after three restarts it reports `failed` with `failure.code: 'crashed'` and the last 50
-log lines in `failure.lastLines`. A server that ran for 30 seconds starts a fresh budget. A restart
-keeps its port when it is still free. Other failures: `install-failed` (with the install's last
-lines), `app-missing` (no `app/package.json`), `package-manager-missing` and `port-unavailable`.
+each time; a stop cancels a pending backoff. After three restarts the next crash reports `failed`
+with `failure.code: 'crashed'` and the last 50 log lines in `failure.lastLines` (a last line
+without a newline included); `restarts` then reads 3, the budget. A server that ran for 30
+seconds starts a fresh budget. A restart keeps its port when it is still free. Other failures:
+`install-failed` (with the install's last lines; a lockfile that disagrees with `package.json`
+says so in plain words), `app-missing` (no `app/package.json`), `package-manager-missing`
+(no pnpm, no corepack, or no Node) and `port-unavailable`.
 
-**Stopping the tree.** On macOS and Linux each server starts as the leader of its own process
-group, and a stop signals the group (SIGTERM, then SIGKILL after three seconds) and waits until no
-process of it is left, so Vite does not outlive the package manager that started it. On Windows a
-`.cmd` shim runs through `cmd.exe` the way the provider runs one, a stop runs `taskkill /T /F`, and
-the sidecar's job object ends the whole tree when the app exits. Servers stop on `devserver.stop`,
-before `projects.remove` deletes the folder, and when the sidecar shuts down (stdin closed or a
-signal; `Sidecar.shutdown`). The UI that starts a server (the proofs canvas) calls `devserver.stop` when its project closes. A sidecar
-killed outright on macOS or Linux leaves its servers running, since they are in their own groups;
-the shell's normal exit closes stdin and waits for the sidecar, which stops them.
+**Stopping the tree.** On macOS and Linux the root of each tree is a lifeline: `node -e` with a
+short inline script (`LIFELINE_SCRIPT` in `process-tree.ts`) that leads a new process group,
+starts the real command inside it, and holds a stdin pipe from the sidecar. Node is required
+anyway (pnpm and Vite run on it), and an inline script runs the same way from the compiled
+sidecar, from `bun run` and from the tests, with no file to ship and no pid file. A stop signals
+the group (SIGTERM, then SIGKILL after three seconds) and waits until no process of it is left;
+the lifeline ignores SIGTERM and leaves with the command's exit code. When the sidecar dies
+without shutting down (a crash, an out of memory kill, SIGKILL), the pipe closes and the lifeline
+signals its own group the same way, so no Vite outlives it. On Windows a `.cmd` shim runs through
+`cmd.exe` the way the provider runs one, a stop runs `%SystemRoot%\System32\taskkill.exe /T /F`
+on a root that is still running (once the root has exited its pid may belong to another program,
+so taskkill is skipped), and the sidecar's job object ends the whole tree when the sidecar or the
+app exits. Servers stop on `devserver.stop`, before `projects.remove` deletes the folder, and when
+the sidecar shuts down (stdin closed, a signal, or an uncaught exception, which is logged and
+takes the same path; `Sidecar.shutdown`). The UI that starts a server (the proofs canvas) calls
+`devserver.stop` when its project closes.
 
-The environment is the agent CLI's allowlist plus the package manager's own `NPM_CONFIG_*`,
+The environment is the agent CLI's allowlist of system variables without the agent's own
+`ANTHROPIC_*` and `CLAUDE_*` variables (install scripts, `vite.config.ts` and its plugins run in
+it, and those can carry the person's credentials), plus the package manager's `NPM_CONFIG_*`,
 `PNPM_*` and `COREPACK_*` variables, with colour codes off.
 
 **Enforced by:** `apps/sidecar/src/devserver/*.test.ts` with a small fake server (loopback bind,
-two projects on different ports, crash and backoff to `failed` with the last lines, a taken port,
-a failed install, no process left after stop and shutdown) and the opt-in real template test,
+two projects on different ports, a server that answers beyond loopback, crash and backoff to
+`failed` with the last lines, a taken port, a failed install, concurrent starts, a stop or removal
+during a pending start, the lifeline ending the tree when its pipe closes, the Windows taskkill
+guard, the log cap, no process left after stop and shutdown) and the opt-in real template test,
 which installs from the network: `FRISKET_DEVSERVER_TEMPLATE=1 pnpm --filter @frisket/sidecar test
 src/devserver/template-devserver.test.ts`. CI never sets it.
 
