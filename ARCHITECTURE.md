@@ -584,12 +584,16 @@ Review item in the rail and a line in the chat while a proposal waits. The diff 
 wire patch, which is made without rename detection, so a deleted and an added file with the same
 text are shown as one rename. Files start open in list order while they fit a 60 line budget; a file
 over 80 diff lines starts collapsed, and every file does when the whole diff is over 400; an open
-file renders 300 lines at a time and cuts a line at 400 characters, saying how much is hidden. Lines
+file renders 300 lines at a time and cuts a line at 400 characters, and the diff renders 200 file
+rows at a time, each saying how much is hidden. Lines
 carry a + or - sign and a spoken word, not only a tint, and syntax tints are checked for 4.5:1 on
 every line background in both themes. Apply has a shortcut (Cmd+Enter, Ctrl+Enter on Windows and
-Linux) that fires only from the panel or with nothing focused, never while typing in a field.
-Discard that the sidecar refuses with `proposal-conflict` asks in the panel before it is sent again
-with `overwrite`. What each action did is a line in the chat under the turn that made the change;
+Linux) that fires only from the panel, or with nothing focused while the Apply button is in the
+window, never while typing in a field. Discard that the sidecar refuses with `proposal-conflict`
+asks in the panel before it is sent again with `overwrite`; the question belongs to that proposal
+and goes when another one waits. After a failed action the panel lists again, so a Compare cut
+short shows as `switching`, and an Apply that finds the proposal already settled (Apply directly
+got there first) only lists again instead of reporting a failure. What each action did is a line in the chat under the turn that made the change;
 those lines live for the app session and are not written to the transcript. The empty panel shows
 the last one too.
 
@@ -642,8 +646,9 @@ onboarding picks one), `defaultProviderId`, `defaultModel` (null for the provide
 - **Proposal modes** decide what happens when a turn changed files: `propose-first` (the
   default, version 3 of the file) leaves a pending proposal for review; `apply-directly` applies
   it as soon as the capture ends, and when that Apply is refused the proposal simply waits, with
-  the reason on the `proposals.changed` event. Either way the change is one commit, and the next
-  request waits until nothing is pending.
+  the reason on the `proposals.changed` event. A turn recovered when the project opens is never
+  applied directly: it waits for review in either mode. Either way an applied change is one
+  commit, and the next request waits until nothing is pending.
 - **The API key opt-in** comes from `allowApiKey`, read each time the Claude CLI starts.
   `FRISKET_ALLOW_API_KEY` still wins when it is set: `1` allows, any other value refuses.
 
@@ -1082,9 +1087,10 @@ Escape clears the selection unless focus is in a field, a picker, a dialog or a 
 or menu is open. Selecting is by pointer only; a keyboard path comes with the Layers panel.
 
 **Inspector.** `features/inspector/Inspector.tsx` is the column beside the proofs (below them under
-the 2xl breakpoint, 400 px wide there so the proposal's diff stays readable): a stack of
-sections, the Selection section first and the Proposal section under it. The Selection section names the element, opens the Code
-view at the stamp's file and line, lists its size in each shown proof and its text, and reads each
+the 2xl breakpoint; 18rem wide, and 400 px from 1700 px windows so the proposal's diff reads
+better while the proofs still fit): a stack of sections, the Selection section first and the
+Proposal section under it. The Selection section names the element, opens the Code view at the
+stamp's file and line, lists its size in each shown proof and its text, and reads each
 new selection once through one polite live region.
 
 **Code view.** Code shows one project file read only, through `projects.readFile { projectId,
