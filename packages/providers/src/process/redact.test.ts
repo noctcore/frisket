@@ -31,6 +31,12 @@ describe('redactSecrets', () => {
     );
   });
 
+  it('never alters the missing conversation message', () => {
+    const phrase = 'No conversation found with session ID: 0a1b2c3d-4e5f-6789-abcd-ef0123456789';
+    expect(redactSecrets(phrase)).toBe(phrase);
+    expect(describeStderr(`${phrase}\n`)).toBe(phrase);
+  });
+
   it('stays fast on hostile 2 KB input', () => {
     const inputs = [
       'key-'.repeat(512),
