@@ -464,6 +464,7 @@ describe.runIf(hasGit)('the handlers around proposals', () => {
       projects,
       createGrantStore({ now: () => new Date() }),
       unusedDevServers(),
+      undefined,
       createTurnProposals({ projects, store: proposalStore }),
     );
     // Before the open the marker is still running, so the store lists nothing.
@@ -474,6 +475,60 @@ describe.runIf(hasGit)('the handlers around proposals', () => {
       status: 'pending',
       files: [{ path: 'index.html', change: 'modified' }],
     });
+  });
+
+  it('stops ending turns as proposals in a project being removed', async () => {
+    const detached: string[] = [];
+    const turns = {
+      detachProject: (projectId: string) => detached.push(projectId),
+    } as unknown as TurnProposals;
+    const handlers = createHandlers(
+      { registry: undefined as never, sessions: new Map(), onSessionEvent: () => undefined },
+      memorySettings(DEFAULT_SETTINGS),
+      { ...stubProjects(), remove: () => Promise.resolve() },
+      createGrantStore({ now: () => new Date() }),
+      unusedDevServers(),
+      undefined,
+      turns,
+    );
+    await handlers['projects.remove']({ projectId: 'project-1' });
+    // Before the removal, and again after for a session that started in between.
+    expect(detached).toEqual(['project-1', 'project-1']);
+  });
+
+  it('runs a detached project session turn without a proposal', async () => {
+    const projects = {
+      list: () =>
+        Promise.resolve([
+          {
+            status: 'available' as const,
+            id: 'project-1',
+            name: 'Demo',
+            rootPath: root,
+            stage: 'references' as const,
+            createdAt: '2026-12-19T10:00:00.000Z',
+            updatedAt: '2026-12-19T10:00:00.000Z',
+            lastOpenedAt: '2026-12-19T10:00:00.000Z',
+          },
+        ]),
+    };
+    const proposalStore = createProposalStore({ git: createGitPlumbing(), now: () => new Date() });
+    const turns = createTurnProposals({ projects, store: proposalStore });
+    await turns.attachSession('s1', root);
+    turns.detachProject('project-1');
+    let sent = 0;
+    const session = {
+      send: () => {
+        sent += 1;
+        return { turnId: 1, finished: new Promise(() => undefined) };
+      },
+      onEvent: () => () => undefined,
+    } as unknown as ProviderSession;
+    await turns.send('s1', session, 'After removal');
+    expect(sent).toBe(1);
+    // No marker was written, so the next turn is not refused.
+    const here = { id: 'project-1', root };
+    await proposalStore.abandonTurn(here, await proposalStore.beginTurn(here, 'Next'));
   });
 
   it('closes a new session when linking it to its project fails (F10)', async () => {
@@ -502,6 +557,7 @@ describe.runIf(hasGit)('the handlers around proposals', () => {
       stubProjects(),
       createGrantStore({ now: () => new Date() }),
       unusedDevServers(),
+      undefined,
       turns,
     );
     await expect(handlers['session.start']({ providerId: 'claude', cwd: root })).rejects.toThrow(
