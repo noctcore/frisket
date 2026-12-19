@@ -31,6 +31,7 @@ import { readBounded } from '../fs/bounded-read.ts';
 
 const FIXTURE_V1 = fileURLToPath(new URL('../fixtures/settings/settings-v1.json', import.meta.url));
 const FIXTURE_V2 = fileURLToPath(new URL('../fixtures/settings/settings-v2.json', import.meta.url));
+const FIXTURE_V3 = fileURLToPath(new URL('../fixtures/settings/settings-v3.json', import.meta.url));
 const CLOCK = new Date('2026-12-03T09:15:30.123Z');
 
 let dir: string;
@@ -321,10 +322,11 @@ describe('the shipped format', () => {
     await writeFile(path, original);
     const settings = await loaded();
     expect(settings.current()).toMatchObject({
-      version: 2,
+      version: 3,
       theme: 'dark',
       onboarded: true,
       onboardingStep: 'check-mac',
+      proposalMode: 'propose-first',
     });
     expect(settings.recovery()).toBeNull();
     const backup = `${SETTINGS_FILE}.v1-2026-12-03T09-15-30-123Z.bak`;
@@ -338,11 +340,29 @@ describe('the shipped format', () => {
     expect(settings.current()).toMatchObject({ onboarded: false, projectsFolder: null });
   });
 
-  it('loads the version 2 fixture unchanged and without a backup', async () => {
-    await writeFile(path, await readFile(FIXTURE_V2));
+  it('migrates the version 2 fixture to propose first and keeps the old file', async () => {
+    const original = await readFile(FIXTURE_V2, 'utf8');
+    await writeFile(path, original);
+    const settings = await loaded();
+    expect(settings.current()).toEqual({
+      ...(JSON.parse(original) as object),
+      version: 3,
+      proposalMode: 'propose-first',
+    });
+    expect(settings.recovery()).toBeNull();
+    const backup = `${SETTINGS_FILE}.v2-2026-12-03T09-15-30-123Z.bak`;
+    expect(await readFile(join(dir, backup), 'utf8')).toBe(original);
+  });
+
+  it('loads the version 3 fixture unchanged and without a backup', async () => {
+    await writeFile(path, await readFile(FIXTURE_V3));
     const settings = await loaded();
     expect(settings.current()).toEqual(SettingsSchema.parse(await readJson(SETTINGS_FILE)));
-    expect(settings.current()).toMatchObject({ theme: 'dark', permissionMode: 'always-ask' });
+    expect(settings.current()).toMatchObject({
+      theme: 'dark',
+      permissionMode: 'always-ask',
+      proposalMode: 'apply-directly',
+    });
     expect(settings.recovery()).toBeNull();
     expect(await files()).toEqual([SETTINGS_FILE]);
   });
@@ -368,7 +388,8 @@ describe('a version bump', () => {
   const renameTheme: SettingsMigrations = {
     2: (raw) => {
       const { theme: old, ...others } = raw;
-      return { ...others, version: 3, appearance: old };
+      // The real step to 3 also adds the proposal mode, which the stand-in keeps.
+      return { ...others, version: 3, appearance: old, proposalMode: 'propose-first' };
     },
   };
 
