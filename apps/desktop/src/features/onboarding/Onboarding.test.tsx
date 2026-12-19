@@ -55,6 +55,7 @@ interface FakeOptions {
 function fakeClient(options: FakeOptions = {}) {
   let settings: Settings = { ...DEFAULT_SETTINGS, ...options.settings };
   const updates: Record<string, unknown>[] = [];
+  let checkFails = options.failCheck !== undefined;
   const methods: string[] = [];
   const transport: SidecarTransport = {
     name: 'test',
@@ -67,9 +68,7 @@ function fakeClient(options: FakeOptions = {}) {
         return Promise.resolve({ tools: options.tools ?? ALL_TOOLS });
       }
       if (method === 'projects.checkFolder') {
-        return options.failCheck === undefined
-          ? Promise.resolve({})
-          : Promise.reject(new Error(options.failCheck));
+        return checkFails ? Promise.reject(new Error(options.failCheck)) : Promise.resolve({});
       }
       if (method === 'settings.get') return Promise.resolve({ settings, recovery: null });
       if (method === 'settings.update') {
@@ -80,6 +79,8 @@ function fakeClient(options: FakeOptions = {}) {
         if (patch.projectsFolder !== undefined && options.refuseFolder !== undefined) {
           return Promise.reject(new Error(options.refuseFolder));
         }
+        // A saved folder is probed again by the sidecar, so a pick that lands mends the check.
+        if (patch.projectsFolder !== undefined) checkFails = false;
         const { projectsFolder, ...rest } = patch;
         settings = {
           ...settings,
@@ -260,6 +261,21 @@ describe('step 2, projects folder', () => {
     await screen.findByText(/does not exist/);
     expect(button('Continue').hasAttribute('disabled')).toBe(true);
     expect(button('Choose another folder')).toBeTruthy();
+  });
+
+  it('checks the folder again when the same path is picked after a failed check', async () => {
+    const { user } = setup({
+      settings: { onboardingStep: 'projects-folder', projectsFolder: '/Users/ada/Gone' },
+      failCheck: 'That folder does not exist. Pick a folder that is there.',
+    });
+    await screen.findByText(/does not exist/);
+    expect(button('Continue').hasAttribute('disabled')).toBe(true);
+
+    choosing('/Users/ada/Gone');
+    await user.click(button('Choose another folder'));
+    await screen.findByText('This folder exists and Frisket can write to it.');
+    expect(screen.queryByText(/does not exist/)).toBeNull();
+    expect(button('Continue').hasAttribute('disabled')).toBe(false);
   });
 
   it.each([
