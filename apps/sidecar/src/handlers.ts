@@ -17,7 +17,11 @@ import type { ProjectSessions } from './transcripts/project-sessions.ts';
 import type { TranscriptStore } from './transcripts/transcript-store.ts';
 import type { GrantStore } from './grants/grant-store.ts';
 import { createToolchainDetector } from './toolchain/detect.ts';
+import { now } from './clock.ts';
+import { createGitCommand } from './projects/git.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
+import { createProposalStore } from './proposals/proposal-store.ts';
+import { createTurnProposals, type TurnProposals } from './proposals/turn-proposals.ts';
 
 type ParsedParams<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
 type Handler<M extends MethodName> = (params: ParsedParams<M>) => Promise<MethodResult<M>>;
@@ -64,6 +68,10 @@ export function createHandlers(
   grants: GrantStore,
   devServers: DevServers,
   transcripts: TranscriptHost | undefined,
+  turns: TurnProposals = createTurnProposals({
+    projects,
+    store: createProposalStore({ git: createGitCommand(), now }),
+  }),
   detectTools: () => Promise<ToolDetection[]> = createToolchainDetector(),
 ): Handlers {
   const transcriptsOrThrow = (): TranscriptHost => {
@@ -112,13 +120,15 @@ export function createHandlers(
       // Recording attaches first, so the transcript sees an event before the shell does.
       if (prepared !== null) transcriptsOrThrow().sessions.attach(prepared, session);
       session.onEvent(host.onSessionEvent);
+      await turns.attachSession(session.id, cwd);
       return { sessionId: session.id, resumed: prepared?.resumeSessionId != null };
     },
 
-    'session.send': ({ sessionId, text }) => {
-      const { turnId } = sessionOf(host, sessionId).send({ text });
+    // A turn in a project folder is refused while a proposal waits, and ends as a proposal.
+    'session.send': async ({ sessionId, text }) => {
+      const { turnId } = await turns.send(sessionId, sessionOf(host, sessionId), text);
       transcripts?.sessions.recordPrompt(sessionId, turnId, text);
-      return Promise.resolve({ turnId });
+      return { turnId };
     },
 
     'session.interrupt': async ({ sessionId }) => {
@@ -139,6 +149,7 @@ export function createHandlers(
       const session = sessionOf(host, sessionId);
       host.sessions.delete(sessionId);
       transcripts?.sessions.forget(sessionId);
+      turns.detachSession(sessionId);
       await session.close();
       return {};
     },
@@ -202,7 +213,12 @@ export function createHandlers(
 
     'projects.list': async () => ({ projects: await projects.list() }),
 
-    'projects.open': async ({ projectId }) => wireProject(await projects.open(projectId)),
+    'projects.open': async ({ projectId }) => {
+      const opened = await projects.open(projectId);
+      // A turn that crashed mid way becomes a pending proposal, so the tree stays recoverable.
+      await turns.recover(projectId);
+      return wireProject(opened);
+    },
 
     'projects.rename': async ({ projectId, name }) =>
       wireProject(await projects.rename(projectId, name)),
@@ -223,6 +239,19 @@ export function createHandlers(
       }
       return {};
     },
+
+    'proposals.list': async ({ projectId }) => ({ proposals: await turns.list(projectId) }),
+
+    'proposals.apply': ({ projectId, proposalId }) => turns.apply(projectId, proposalId),
+
+    'proposals.discard': async ({ projectId, proposalId }) => {
+      await turns.discard(projectId, proposalId);
+      return {};
+    },
+
+    'proposals.compare': async ({ projectId, proposalId, show }) => ({
+      proposal: await turns.compare(projectId, proposalId, show),
+    }),
 
     // Shell only: the shell's relay refuses it from the webview, so every grant follows a pick in
     // a native dialog.
