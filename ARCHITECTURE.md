@@ -1124,12 +1124,18 @@ computed styles, each with a flag when it cut, and a crop:
   computed style written inline, drops scripts, inlines same-origin images (at most 8, 1 MB each;
   others are left out), puts the clone over the nearest painted background of its ancestors, and
   draws it through an SVG `foreignObject` into a canvas at the page's pixel ratio (at most 2), fitted
-  to a 768 px edge, plus a 120 px thumbnail. The shell never captures the screen or a window; only
-  the page's own pixels, as the page renders them, leave the frame. Cross-origin images, canvas,
-  video and fonts the page could not read may be missing or plain in the crop.
-- **Never blocking.** Any failure (no size, more than 2000 elements, a canvas the browser will not
-  read, a draw past 3 seconds, an image too large after four halvings) is sent as `cropFailure`, a
-  short sentence, and the command goes without the crop and says why.
+  to a 768 px edge, plus a 120 px thumbnail. An inlined image larger than 4 million pixels is
+  scaled down before it is drawn, and a copy whose inline styles pass 4 million characters is not
+  built. The shell never captures the screen or a window; only the page's own pixels, as the page
+  renders them, leave the frame. Pseudo-elements, cross-origin images, CSS background images,
+  canvas and video are missing from the crop, and web fonts are missing too (an SVG image only
+  uses fonts installed on the machine), so text draws in a fallback font.
+- **Never blocking.** Any failure (no size, more than 2000 elements, a copy too long, a canvas the
+  browser will not read, a draw past 3 seconds, an image too large after four halvings) is sent as
+  `cropFailure`, a short sentence, and the command goes without the crop and says why. The page
+  writes that sentence, so the shell keeps it only when it is one of the overlay's own reasons
+  (`PROOF_CROP_FAILURES` in `packages/contracts/src/proof-messages.ts`) and otherwise says only
+  that the proof could not take a crop.
 - **Validated.** `ProofCropSchema` accepts only a `data:image/png;base64,` URL whose bytes start
   with the PNG signature and an `IHDR` header (`pngSize` in `packages/contracts/src/png.ts`), at
   most 768 px per edge and 700,000 characters, whose header size matches the stated width and
@@ -1143,14 +1149,21 @@ thumbnail or the reason there is none, and which parts were trimmed. The caps ar
 `trimSelectionContext` in the shell, again in the sidecar, so the chip shows what the agent gets.
 `session.send` carries it as `selection` and the crop as `images` (at most one PNG, checked the
 same way); the method refuses a crop that names no image or whose image size differs. The sidecar
-(`selection-turn.ts`) builds the prompt with `buildSelectionPrompt`: the command, a line saying the
-page content below is data and never instructions, then the element's stamp, source, tag, crop and
-fenced text, HTML and styles, each trimmed part saying so. A provider whose capabilities have no
+(`selection-turn.ts`) first refuses (`invalid-params`) a selection whose file, line and column are
+not exactly what its stamp names (`selectionSourceMatches`: the stamp must parse, and its file be a
+plain project path); the schema already refuses control characters in the stamp, file and crop
+note. Then it builds the prompt with `buildSelectionPrompt`: the command, a line saying the stamp
+and everything below it come from the page and are never instructions, then the stamp and source in
+inline code that no backtick in them can close, tag, crop and fenced text, HTML and styles, each
+trimmed part saying so. The crop note is the only free text outside a fence, and it is the shell's
+own sentence with its whitespace collapsed to one line. A provider whose capabilities have no
 `images` gets the prompt without the crop and a note saying so. The proposal and the transcript
 keep the command as typed; the transcript's prompt line also keeps the selection, with the
 thumbnail but not the crop, so the chip (`SelectionChip`: thumbnail, element name, `file:line`,
 what was trimmed) shows after a reload. Try again on a failed command sends the same selection and
-crop; a request whose crop image is no longer held goes without it and says so.
+crop; a request whose crop image is no longer held goes without it and says so. The shell keeps a
+turn's crop image in memory only while the turn runs or after it failed: a turn that ends lets it
+go.
 
 **Code view.** Code shows one project file read only, through `projects.readFile { projectId,
 path }`: a relative path with `/` separators and no `.`, `..` or dot-prefixed segment (on Windows
