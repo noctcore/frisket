@@ -8,6 +8,28 @@ export type PinRects = ReadonlyMap<string, ReadonlyMap<string, ProofRect | null>
 
 const EMPTY: PinRects = new Map();
 
+function sameRects(
+  before: ReadonlyMap<string, ProofRect | null> | undefined,
+  after: ReadonlyMap<string, ProofRect | null>,
+): boolean {
+  if (before?.size !== after.size) return false;
+  for (const [key, rect] of after) {
+    const old = before.get(key);
+    if (old === undefined) return false;
+    if (old === null || rect === null) {
+      if (old !== rect) return false;
+    } else if (
+      old.x !== rect.x ||
+      old.y !== rect.y ||
+      old.width !== rect.width ||
+      old.height !== rect.height
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Where the proofs show the elements comments are pinned to, from each frame's `pinRects`
  * answers. A proof that has not answered has no entry; a reloaded or hidden proof's answer is
@@ -29,6 +51,8 @@ export class PinRectsStore {
   /** A frame's answer replaces what it said before. */
   report(device: string, message: ProofPinRectsMessage): void {
     const rects = new Map(message.pins.map((pin) => [pinKey(pin.stamp, pin.index), pin.rect]));
+    // A frame repeats its answer while it scrolls; the same answer changes nothing to draw.
+    if (sameRects(this.state.get(device), rects)) return;
     const next = new Map(this.state);
     next.set(device, rects);
     this.set(next);

@@ -27,4 +27,20 @@ describe('pin rects', () => {
     store.forget('desktop');
     expect(pinPlace(store.getSnapshot(), key)).toBe('unknown');
   });
+
+  it('does not notify again for an answer identical to the last one of that proof', () => {
+    const store = new PinRectsStore();
+    let calls = 0;
+    store.subscribe(() => {
+      calls += 1;
+    });
+    store.report('desktop', answer(RECT));
+    store.report('desktop', answer({ ...RECT }));
+    expect(calls).toBe(1);
+    store.report('desktop', answer({ ...RECT, x: 2 }));
+    expect(calls).toBe(2);
+    store.report('desktop', answer(null));
+    store.report('desktop', answer(null));
+    expect(calls).toBe(3);
+  });
 });
