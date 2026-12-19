@@ -1,5 +1,6 @@
 import {
   ArrowUp,
+  Check,
   CircleAlert,
   MessageSquarePlus,
   RotateCcw,
@@ -66,13 +67,31 @@ function RemoveQuestion({
       }}
     >
       <p className="mr-auto text-sm text-ink">Remove this comment for good?</p>
-      <Button size="sm" icon={<Trash2 />} onClick={onRemove}>
+      <Button
+        size="sm"
+        icon={<Trash2 />}
+        onClick={onRemove}
+        // The fail ink marks the button that destroys; the label says so without the colour.
+        className="text-fail hover:bg-fail-soft hover:text-fail"
+      >
         Remove
       </Button>
       <Button ref={safeRef} size="sm" variant="ghost" onClick={onKeep}>
         Keep
       </Button>
     </div>
+  );
+}
+
+/** The disc a resolved row shows where an open one has its number, so the names line up. */
+function ResolvedMark() {
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-5 shrink-0 place-items-center rounded-full border border-line-2 text-ink-2 forced-colors:border-[ButtonText]"
+    >
+      <Check className="size-3" strokeWidth={2.5} />
+    </span>
   );
 }
 
@@ -108,10 +127,13 @@ function CommentRow({
           }}
           className="focus-ring mt-0.5 size-4 shrink-0 accent-ink"
         />
-      ) : null}
+      ) : (
+        // Holds the checkbox column so resolved names line up with open ones.
+        <span aria-hidden="true" className="size-4 shrink-0" />
+      )}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <CommentNumber number={number} />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          {isOpen ? <CommentNumber number={number} /> : <ResolvedMark />}
           <button
             type="button"
             disabled={!isOpen || shown.place === 'orphaned'}
@@ -119,7 +141,7 @@ function CommentRow({
             onClick={() => {
               view.setActive(view.active === comment.id ? null : comment.id);
             }}
-            className="focus-ring -mx-1 min-w-0 truncate rounded-ctl px-1 text-left font-medium text-ink enabled:hover:bg-surface-2 disabled:cursor-default"
+            className="focus-ring -mx-1 min-w-32 flex-[1_1_8rem] truncate rounded-ctl px-1 text-left font-medium text-ink enabled:hover:bg-surface-2 disabled:cursor-default"
           >
             <span className="sr-only">{isOpen ? 'Show on the proof: ' : ''}</span>
             {name}
