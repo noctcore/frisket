@@ -376,4 +376,62 @@ describe('ClaudeSession', () => {
     await session.close();
     expect(calls[1]?.resume).toBe(SDK_SESSION);
   });
+  it('continues a saved session and reports the id the SDK gives it', async () => {
+    const { query, calls } = scriptedQuery([[sdk.init(), sdk.success('back')]]);
+    const provider = new ClaudeProvider({
+      query,
+      locate: () => '/bin/claude',
+      runner: readyRunner,
+      env: { PATH: '/bin' },
+    });
+    const session = await provider.startSession({ cwd: '/work', resumeSessionId: 'saved-1' });
+    const seen: string[] = [];
+    session.onProviderSessionId((id) => seen.push(id));
+    expect(session.providerSessionId).toBeNull();
+    await session.send({ text: 'hi' }).finished;
+    await session.close();
+    expect(calls[0]?.resume).toBe('saved-1');
+    expect(seen).toEqual([SDK_SESSION]);
+    expect(session.providerSessionId).toBe(SDK_SESSION);
+  });
+
+  it('starts a new conversation and says so when the saved session cannot be resumed', async () => {
+    const { query, calls } = scriptedQuery([
+      [sdk.failure(['No conversation found with session ID: saved-1'])],
+      [sdk.init(), sdk.success('fresh')],
+    ]);
+    const provider = new ClaudeProvider({
+      query,
+      locate: () => '/bin/claude',
+      runner: readyRunner,
+      env: { PATH: '/bin' },
+    });
+    const session = await provider.startSession({ cwd: '/work', resumeSessionId: 'saved-1' });
+    const events: SessionEvent[] = [];
+    session.onEvent((event) => events.push(event));
+    const done = await session.send({ text: 'hi' }).finished;
+    await session.close();
+    expect(done.type).toBe('done');
+    expect(calls[0]?.resume).toBe('saved-1');
+    expect(calls[1]?.resume).toBeUndefined();
+    const text = events.filter((event) => event.type === 'text');
+    expect(text[0]?.type === 'text' ? text[0].text : '').toContain('new one');
+  });
+
+  it('does not retry a resumed turn that already answered before failing', async () => {
+    const { query, calls } = scriptedQuery([
+      [sdk.init(), sdk.delta('partial'), sdk.failure(['boom'])],
+    ]);
+    const provider = new ClaudeProvider({
+      query,
+      locate: () => '/bin/claude',
+      runner: readyRunner,
+      env: { PATH: '/bin' },
+    });
+    const session = await provider.startSession({ cwd: '/work', resumeSessionId: 'saved-1' });
+    const done = await session.send({ text: 'hi' }).finished;
+    await session.close();
+    expect(done.type).toBe('error');
+    expect(calls).toHaveLength(1);
+  });
 });
