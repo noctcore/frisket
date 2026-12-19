@@ -30,6 +30,28 @@ describe('segmentsFromTranscript', () => {
     expect(segments[1]?.turns[0]?.status).toBe('cut-off');
   });
 
+  it('replays a stored permission request as one that can no longer be answered', () => {
+    const ids = { sessionId: 's1', turnId: 1 };
+    const lines: TranscriptLine[] = [
+      { kind: 'prompt', at: AT, sessionId: 's1', turnId: 1, text: 'Build it' },
+      ...events('s1', [
+        { type: 'started', ...ids, providerId: 'claude' },
+        {
+          type: 'permission-request',
+          ...ids,
+          requestId: 'perm-1',
+          toolName: 'Bash',
+          inputSummary: '{"command":"pnpm build"}',
+          projectPath: '/work/site',
+          timeoutMs: 120_000,
+        },
+      ]),
+    ];
+    const block = segmentsFromTranscript(lines)[0]?.turns[0]?.blocks[0];
+    // No receive time on replay: not live and no deadline, so no card takes focus.
+    expect(block).toMatchObject({ kind: 'permission', live: false, deadline: null });
+  });
+
   it('gives nothing for an empty transcript', () => {
     expect(segmentsFromTranscript([])).toEqual([]);
   });
