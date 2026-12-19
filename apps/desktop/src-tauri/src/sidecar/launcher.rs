@@ -268,7 +268,10 @@ mod tests {
         );
         assert_eq!(source.templates_dir, None);
         #[cfg(debug_assertions)]
-        assert_eq!(source.studio_origin.as_deref(), Some("http://127.0.0.1:5173"));
+        assert_eq!(
+            source.studio_origin.as_deref(),
+            Some("http://127.0.0.1:5173")
+        );
         #[cfg(not(debug_assertions))]
         assert_eq!(source.studio_origin, None);
     }
