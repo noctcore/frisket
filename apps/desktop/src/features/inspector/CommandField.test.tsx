@@ -295,7 +295,11 @@ describe('the inspector command field', () => {
     const { emit, sent, user } = mount({ proposals: [PROPOSAL] });
     const windows = await selected(emit);
     await screen.findByText(COMMAND_BLOCKED.proposal);
+    expect(screen.getAllByText(COMMAND_BLOCKED.proposal)).toHaveLength(1);
     await user.type(field(), 'Make this bolder{Enter}');
+    // Enter anyway says the reason again, in the live region.
+    const [live] = screen.getAllByText(COMMAND_BLOCKED.proposal);
+    expect(live?.closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite');
     expect((sendButton() as HTMLButtonElement).disabled).toBe(true);
     expect(windows.flatMap(capturesTo)).toEqual([]);
     expect(sent('session.send')).toHaveLength(0);
@@ -317,7 +321,7 @@ describe('the inspector command field', () => {
       expect(screen.getAllByText('Apply or discard the waiting proposal.')).toHaveLength(2);
     });
     const [live, shown] = screen.getAllByText('Apply or discard the waiting proposal.');
-    expect(live?.getAttribute('aria-live')).toBe('polite');
+    expect(live?.closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite');
     expect(field().getAttribute('aria-describedby')).toContain(shown?.id);
     expect((field() as HTMLTextAreaElement).value).toBe('Make this bolder');
   });
