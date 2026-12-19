@@ -100,3 +100,27 @@ fn the_opener_may_only_open_https_urls() {
     assert_eq!(grant["allow"], serde_json::json!([{ "url": "https://*" }]));
     assert!(grant.get("deny").is_none());
 }
+
+/// The proofs frame the project's dev server, which the sidecar binds to 127.0.0.1 on a port it
+/// picks. The CSP lets frames load from that loopback address only: no other host, no https or
+/// file pages, and nothing for objects. The release config has no CSP of its own; it merges
+/// over this one.
+#[test]
+fn frames_load_only_from_the_loopback_dev_server() {
+    assert!(read_json("tauri.release.conf.json")["app"]["security"].is_null());
+    let config = read_json("tauri.conf.json");
+    let csp = config["app"]["security"]["csp"]
+        .as_str()
+        .expect("a CSP string");
+    let directive = |name: &str| -> Vec<&str> {
+        csp.split(';')
+            .map(str::trim)
+            .find_map(|part| part.strip_prefix(name))
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect()
+    };
+    assert_eq!(directive("frame-src "), ["http://127.0.0.1:*"]);
+    assert_eq!(directive("object-src "), ["'none'"]);
+    assert_eq!(directive("default-src "), ["'self'"]);
+}
