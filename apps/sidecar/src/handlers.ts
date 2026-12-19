@@ -199,6 +199,8 @@ export function createHandlers(
       wireProject(await projects.rename(projectId, name)),
 
     'projects.remove': async ({ projectId }) => {
+      // Open sessions stop writing first, so none brings the deleted transcripts back.
+      transcripts?.sessions.detachProject(projectId);
       // Removing forgets the project (the folder stays). Its server stops first, and again after:
       // a start that arrived in between still found the project and must not keep running.
       await devServers.stop(projectId);

@@ -8,14 +8,17 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 import type { TranscriptLine } from '@frisket/contracts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   createTranscriptStore,
+  TRANSCRIPT_TEXT_MAX_CHARS,
   TRANSCRIPT_MAX_BYTES,
   TRANSCRIPT_ROTATED_KEPT,
 } from './transcript-store.ts';
@@ -29,6 +32,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
+
+const files = async (): Promise<string[]> =>
+  (await readdir(dir())).filter((name) => name !== '.gitignore').sort();
 
 const dir = (): string => join(root, '.frisket', 'transcripts');
 
@@ -50,7 +56,7 @@ describe('transcript store', () => {
     await store.append(root, 's1', notice(1, 'a'));
     await store.append(root, 's1', notice(2, 'b'));
     await store.append(root, 's2', notice(3, 'c'));
-    expect((await readdir(dir())).sort()).toEqual(['s1.ndjson', 's2.ndjson']);
+    expect(await files()).toEqual(['s1.ndjson', 's2.ndjson']);
     const read = await store.read(root);
     expect(read.skippedLines).toBe(0);
     expect(read.lines.map((line) => (line.kind === 'notice' ? line.text : ''))).toEqual([
@@ -85,7 +91,7 @@ describe('transcript store', () => {
     const store = createTranscriptStore({ maxBytes: 400, rotatedKept: 2 });
     for (let at = 0; at < 30; at += 1)
       await store.append(root, 's1', notice(at, `line-${String(at)}`));
-    const names = (await readdir(dir())).sort();
+    const names = await files();
     expect(names).toEqual(['s1.1.ndjson', 's1.2.ndjson', 's1.ndjson']);
     for (const name of names) {
       expect((await readFile(join(dir(), name), 'utf8')).length).toBeLessThanOrEqual(400);
@@ -102,7 +108,7 @@ describe('transcript store', () => {
     await createTranscriptStore({ maxBytes: 300 }).append(root, 's1', notice(1, 'x'.repeat(150)));
     const again = createTranscriptStore({ maxBytes: 300 });
     await again.append(root, 's1', notice(2, 'y'.repeat(150)));
-    expect((await readdir(dir())).sort()).toEqual(['s1.1.ndjson', 's1.ndjson']);
+    expect(await files()).toEqual(['s1.1.ndjson', 's1.ndjson']);
   });
 
   it('refuses a session id that is not a safe file name', async () => {
@@ -148,5 +154,78 @@ describe('transcript store', () => {
     const { lines } = await store.read(root);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ kind: 'notice', text: 'n'.repeat(200) });
+  });
+
+  it('keeps the transcripts folder out of git, whatever the project ignores', async () => {
+    const git = promisify(execFile);
+    await git('git', ['init', '-q'], { cwd: root });
+    const store = createTranscriptStore();
+    await store.append(root, 's1', notice(1));
+    expect(await readFile(join(dir(), '.gitignore'), 'utf8')).toBe('*\n');
+    // check-ignore exits 0 and prints the path when it is ignored, and the rule file is ignored too.
+    const checked = await git('git', ['check-ignore', '.frisket/transcripts/s1.ndjson'], {
+      cwd: root,
+    });
+    expect(checked.stdout.trim()).toBe('.frisket/transcripts/s1.ndjson');
+    // The ignore file is not read back as a transcript, and removal deletes it with the rest.
+    expect(await store.read(root)).toMatchObject({ skippedLines: 0 });
+    await store.remove(root);
+    await expect(readFile(join(dir(), '.gitignore'), 'utf8')).rejects.toThrow();
+  });
+
+  it('refuses to append through a link planted at the transcript file, and skips it on read', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'frisket-outside-'));
+    try {
+      const target = join(outside, 'victim.txt');
+      await writeFile(target, 'keep\n');
+      await mkdir(dir(), { recursive: true });
+      await symlink(target, join(dir(), 's1.ndjson'), 'file');
+      const logs: string[] = [];
+      const store = createTranscriptStore({ log: (message) => logs.push(message) });
+      await store.append(root, 's1', notice(1));
+      expect(await readFile(target, 'utf8')).toBe('keep\n');
+      expect(logs).toHaveLength(1);
+      await writeFile(join(outside, 'forged.ndjson'), `${JSON.stringify(notice(2, 'forged'))}\n`);
+      await symlink(join(outside, 'forged.ndjson'), join(dir(), 's2.ndjson'), 'file');
+      expect(await store.read(root)).toEqual({ lines: [], skippedLines: 0 });
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('cuts a huge string so one line cannot fill the budget, and rejects one that cannot fit', async () => {
+    const logs: string[] = [];
+    const tiny = createTranscriptStore({ maxBytes: 4096, log: (message) => logs.push(message) });
+    await tiny.append(root, 'tiny', notice(1, 'x'.repeat(TRANSCRIPT_TEXT_MAX_CHARS * 2)));
+    expect(logs).toHaveLength(1);
+    const store = createTranscriptStore({ maxBytes: 100_000 });
+    await store.append(root, 's1', notice(1, 'x'.repeat(TRANSCRIPT_TEXT_MAX_CHARS * 2)));
+    const { lines } = await store.read(root);
+    const text = lines[0]?.kind === 'notice' ? lines[0].text : '';
+    expect(text.length).toBeLessThan(TRANSCRIPT_TEXT_MAX_CHARS * 2);
+    expect(text.endsWith('[cut]')).toBe(true);
+  });
+
+  it('stops at the first file the read budget cannot hold instead of leaving a hole', async () => {
+    const store = createTranscriptStore({ readMaxBytes: 700 });
+    await store.append(root, 'old', notice(1, 'o'.repeat(100)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await store.append(root, 'mid', notice(2, 'm'.repeat(600)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await store.append(root, 'new', notice(3, 'n'.repeat(100)));
+    const texts = (await store.read(root)).lines.map((line) =>
+      line.kind === 'notice' ? line.text[0] : '',
+    );
+    // "mid" does not fit after "new"; "old" would, but reading it would skip over the hole.
+    expect(texts).toEqual(['n']);
+  });
+
+  it('writes nothing for a root while it is being removed', async () => {
+    const store = createTranscriptStore();
+    await store.append(root, 's1', notice(1));
+    const removal = store.remove(root);
+    await store.append(root, 's1', notice(2, 'late'));
+    await removal;
+    expect(await readdir(join(root, '.frisket'))).toEqual([]);
   });
 });

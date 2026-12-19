@@ -42,6 +42,11 @@ export interface ProjectSessions {
   ): Promise<PreparedProject>;
   /** Start recording `session`'s events; it ends when the session closes. */
   attach(prepared: PreparedProject, session: ProviderSession): void;
+  /**
+   * Stop recording the open sessions of a project and saving their ids, such as before the
+   * project is removed: a session that goes on must not bring its transcript folder back.
+   */
+  detachProject(projectId: string): void;
   /** Stop recording prompts for a closed session. */
   forget(sessionId: string): void;
   /** Record what the person sent in a turn of an attached session. */
@@ -53,6 +58,8 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
   const at = (): string => deps.now().toISOString();
   /** The attached sessions' writers, by Frisket session id. */
   const writers = new Map<string, (line: TranscriptLine) => void>();
+  /** The attached sessions of each project. */
+  const byProject = new Map<string, Set<string>>();
 
   return {
     async prepare(projectId, cwd, providerId, fresh) {
@@ -83,6 +90,11 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
         waiting = [];
       };
       writers.set(session.id, write);
+      const siblings = byProject.get(projectId) ?? new Set<string>();
+      siblings.add(session.id);
+      byProject.set(projectId, siblings);
+      /** False once the session was forgotten or its project detached. */
+      const attached = (): boolean => writers.get(session.id) === write;
 
       if (prepared.fresh) {
         write({
@@ -93,6 +105,7 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
         });
       }
       session.onProviderSessionId((id) => {
+        if (!attached()) return;
         if (key === null) settle(id);
         else key = id;
         projects.saveSession(projectId, id).catch((error: unknown) => {
@@ -100,14 +113,21 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
         });
       });
       session.onEvent((event: SessionEvent) => {
+        if (!attached()) return;
         write({ kind: 'event', at: at(), event });
         // A turn that ended before the provider named its conversation still gets recorded.
         if (key === null && isTerminalEvent(event)) settle(session.id);
       });
     },
 
+    detachProject(projectId) {
+      for (const sessionId of byProject.get(projectId) ?? []) writers.delete(sessionId);
+      byProject.delete(projectId);
+    },
+
     forget(sessionId) {
       writers.delete(sessionId);
+      for (const ids of byProject.values()) ids.delete(sessionId);
     },
 
     recordPrompt(sessionId, turnId, text) {
