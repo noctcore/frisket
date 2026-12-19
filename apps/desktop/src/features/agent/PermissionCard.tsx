@@ -79,7 +79,6 @@ function Outcome({
 const REFUSAL_TEXT = {
   hidden:
     'This contains characters that do not show on screen, marked above. Check it closely: it can only be allowed once.',
-  cut: 'Part of this is not shown, so it can only be allowed once.',
   protected: 'Files in a .git or .frisket folder always ask, so this can only be allowed once.',
 } as const;
 
@@ -105,7 +104,8 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
   const offerSession = allowSession && refusal === null;
   // Hidden characters are worth a warning in every mode; the other reasons only explain a
   // missing button.
-  const showRefusal = refusal === 'hidden' || (allowSession && refusal !== null);
+  // A cut value already says so under the preview.
+  const showRefusal = refusal === 'hidden' || (allowSession && refusal === 'protected');
   const hintId = `${idBase}-allow-hint`;
   const scopeId = `${idBase}-scope`;
 
@@ -200,10 +200,17 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
         >
           Allow once
         </Button>
-        {offerSession ? (
+      </div>
+      <p id={hintId} className="-mt-1 text-sm text-ink-3">
+        Space or click to allow. Enter does not allow.
+      </p>
+      {offerSession ? (
+        // The wider approval sits apart, with its scope right under it.
+        <div className="flex flex-col items-start gap-0.5 border-t border-line pt-2">
           <Button
             size="sm"
             variant="ghost"
+            className="-ml-3"
             busy={pending === 'allow-session'}
             disabled={busy || expired}
             onKeyDown={blockEnter}
@@ -214,12 +221,11 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
           >
             {sessionButtonText(block)}
           </Button>
-        ) : null}
-      </div>
-      <div className="flex flex-col gap-0.5 text-sm text-ink-3">
-        {offerSession ? <p id={scopeId}>{sessionScopeText(block)}</p> : null}
-        <p id={hintId}>Space or click to allow. Enter does not allow.</p>
-      </div>
+          <p id={scopeId} className="text-sm text-ink-3">
+            {sessionScopeText(block)}
+          </p>
+        </div>
+      ) : null}
     </section>
   );
 }

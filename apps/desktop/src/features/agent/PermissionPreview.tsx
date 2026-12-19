@@ -132,11 +132,17 @@ function Note({
 }
 
 /** The note for a value that was cut before it reached the prompt. */
-function cutNote(fullLength: number | undefined, shown: number, what: string): string {
+function cutNote(
+  fullLength: number | undefined,
+  shown: number,
+  what: string,
+  onlyOnce = true,
+): string {
+  const once = onlyOnce ? ', so it can only be allowed once' : '';
   if (fullLength === undefined || fullLength <= shown) {
-    return `Cut short: the full ${what} is longer than shown, and only the shown part can be checked here.`;
+    return `Cut short: the full ${what} is longer than shown${once}.`;
   }
-  return `Cut short: ${plural(fullLength - shown, 'character')} of the ${what} are not shown.`;
+  return `Cut short: ${plural(fullLength - shown, 'character')} of the ${what} are not shown${once}.`;
 }
 
 export interface PermissionPreviewProps {
@@ -188,7 +194,7 @@ export function PermissionPreview({
           <Note>Keeps running in the background after the agent moves on.</Note>
         ) : null}
         {preview === null && inputSummaryFullLength !== null ? (
-          <Note warn>{cutNote(inputSummaryFullLength, raw.length, 'tool input')}</Note>
+          <Note warn>{cutNote(inputSummaryFullLength, raw.length, 'tool input', false)}</Note>
         ) : null}
         {preview?.truncated === true ? (
           <Note warn>{cutNote(preview.fullLength, raw.length, 'command')}</Note>
