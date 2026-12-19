@@ -35,7 +35,7 @@ export interface ConformanceTarget {
      * stepping). Checked once the forced stop has reported, so a provider whose stop hook does
      * not really stop the work fails the suite.
      */
-    readonly workRunning: () => boolean | Promise<boolean>;
+    readonly workRunning: () => boolean;
   };
   /** Required when the provider's `permissions` capability is true. */
   readonly permissions?: {
@@ -188,13 +188,21 @@ export function describeProviderConformance(name: string, target: ConformanceTar
         });
         open.push(session);
         const events = collect(session);
+        // Sampled inside the terminal event, the first moment anyone can react to the end.
+        let runningAtTerminal: boolean | null = null;
+        session.onEvent((event) => {
+          if (event.type === 'done' || event.type === 'error') {
+            runningAtTerminal = target.abortIgnoring.workRunning();
+          }
+        });
         const handle = session.send({ text: target.longPrompt });
         await session.interrupt();
         const terminal = await handle.finished;
         expect(terminal).toMatchObject({ type: 'error', code: 'interrupt-timeout' });
+        expect(runningAtTerminal).toBe(false);
         expect(session.state).toBe('idle');
         // Idle means the old work is gone: a new turn must never overlap a survivor.
-        expect(await target.abortIgnoring.workRunning()).toBe(false);
+        expect(target.abortIgnoring.workRunning()).toBe(false);
         for (const event of events) SessionEventSchema.parse(event);
         const terminals = events.filter((event) => event.type === 'done' || event.type === 'error');
         expect(terminals).toEqual([terminal]);

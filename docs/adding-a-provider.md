@@ -89,8 +89,9 @@ class CodexSession extends ProviderSession {
     return mapper.finish(); // { reason: 'completed', result } or throws a ProviderError
   }
 
-  protected override terminateTurn(turnId: number): void {
-    // the turn ignored its abort for interruptMs: kill its CLI child now, without waiting
+  protected override async terminateTurn(turnId: number): Promise<void> {
+    // the turn ignored its abort for interruptMs: kill its CLI child and return once it has
+    // really exited (the session stays busy until you do, bounded by terminateMs)
   }
 
   protected override async dispose(): Promise<void> {
@@ -103,7 +104,12 @@ Map failures onto `ProviderError` codes (`not-authenticated`, `rate-limited`, `t
 `provider-failure`, ...). The base class turns a thrown error into one `error` event; an abort
 becomes `done { reason: "interrupted" }`. If `runTurn` ignores the abort for `interruptMs`, the base
 class calls `terminateTurn` and ends the turn with one `error { code: "interrupt-timeout" }`; a
-provider that runs a process must kill it there, or the process outlives the turn.
+provider that runs a process must kill it there and wait for its exit before returning, or the
+process outlives the turn and the next turn can start next to it. The base class does not end the
+turn before `terminateTurn` returns (or `terminateMs`, 3 s, passes), and it never calls the hook for
+a turn that already ended. Keep the child handle yourself (the Claude session starts the CLI through
+the SDK's `spawnClaudeCodeProcess` option) and register it with `trackChild`, so the process exit
+hook kills it even when the sidecar leaves through `process.exit` before any timer fires.
 
 If the CLI asks before using tools, set the `permissions` capability and answer its callback with
 `context.requestPermission({ toolName, input, paths, signal })`. Pass every path the call touches in
@@ -145,6 +151,9 @@ describe.runIf(live)('codex against the real CLI', () => {
     abortIgnoring: {
       createProvider: () => new CodexProvider({ dropAbort: true }),
       closeWithinMs: 6_000,
+      // True while any work of the stuck turn is still alive, such as its CLI child. Checked
+      // inside the terminal event, so a stop hook that does not wait for the exit fails too.
+      workRunning: () => stuckChildren.some((child) => child.exitCode === null),
     },
     // Required when the provider sets the `permissions` capability.
     permissions: {
