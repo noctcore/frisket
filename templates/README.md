@@ -58,7 +58,7 @@ stamps. The smoke test checks both the dev stamps and their absence from the bui
 `selectionOverlay` plugin in `frisket/plugins.ts` adds it to the page on the dev server only; a
 production build never loads it (checked by `packages/templates` and the smoke test). On the dev
 server the plugin also sends `Content-Security-Policy: frame-ancestors` with the studio origins
-(the desktop app's own, plus the exact origins in `FRISKET_STUDIO_ORIGIN`, which the sidecar sets
+(the desktop app's own, plus the exact loopback origins in `FRISKET_STUDIO_ORIGIN`, which the sidecar sets
 only for a dev build of the studio), and the overlay talks only to a parent window that said hello
 from one of them. Its messages follow `packages/contracts/src/proof-messages.ts`, and the desktop
 tests run it against that schema. How the studio trusts those messages: ARCHITECTURE.md, The
