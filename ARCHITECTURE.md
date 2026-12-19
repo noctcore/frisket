@@ -441,15 +441,45 @@ writes it from `.frisket/tokens/`. `src/styles/index.css` maps them into Tailwin
 `@theme inline` and clears the default palette, so only token utilities exist and a token change
 restyles the page without a rebuild.
 
-**Stamps.** `app/frisket/plugins.ts` returns the Vite plugins Frisket adds, run before the React
-plugin; the source stamp plugin (#26) goes there without editing component files.
+**Source stamps.** `app/frisket/plugins.ts` returns the Vite plugins Frisket adds, run before the
+React plugin, so no component file carries a stamp by hand. Its `sourceStamps` plugin runs on the
+dev server only (`apply: 'serve'`; a production build has none). It parses each of the app's own
+`.jsx` and `.tsx` modules with the parser Vite already ships (no Babel or SWC dependency; its one
+extra package, `magic-string`, keeps the source map right) and adds to the opening tag of every
+host element (`<div>`, `<button>`, a lower case name):
+
+- `data-src="<file>:<line>:<column>"`: `<file>` is relative to the app folder with forward
+  slashes (`src/sections/Hero.tsx`), the same on every OS; line and column count from 1, the
+  column in UTF-16 code units, and point at the `<` of the tag. A stamp written by hand is kept.
+- `data-component="<Name>"` on the outermost host elements a component returns (each top level
+  element of a returned fragment, each branch of a conditional). The name is the function's, or
+  the variable's for `memo(...)` and `forwardRef(...)`; only PascalCase names count.
+
+Component elements (`<Hero />`, `<motion.div>`) get nothing: their props may not reach the DOM.
+`packages/core/src/source-stamp.ts` is the one parser for the selection overlay, the inspector and
+the diff: `parseSourceStamp` reads the last two colon separated fields as line and column, so a
+Windows drive or a colon in a file name stays in the path, and refuses anything malformed;
+`formatSourceStamp` writes it back unchanged; `stampProjectPath` joins the file to
+`PROJECT_LAYOUT.app`. `findStampedElement` returns the element itself or its nearest stamped
+ancestor, which is how a click on markup a third party component rendered still selects the
+closest element the app's own code wrote.
+
+A component used many times renders many DOM nodes with one stamp (each `<li>` a `.map` returns,
+each copy of a `Card`). A stamp names a place in the source, not an instance, so selection treats
+those nodes as one target: the overlay outlines every node with the clicked stamp, the inspector
+and the agent are given that location, and an edit there changes every copy. To change one copy,
+the user selects an element whose stamp belongs to that copy alone, usually an ancestor from the
+calling file (the call site), or says which copy in the chat; the clicked node's text and position
+among its siblings go to the agent to tell the copies apart.
 
 **Agent instructions.** `packages/providers/src/project-layout.ts` holds the project layout block
 and `withProjectLayout`, which prefixes it to a caller's system prompt. Sessions do not carry a
 project yet, so the Claude session wires it in with the first project session (#21).
 
 **Enforced by:** the `template smoke` CI job (writes a project, installs from the frozen lockfile,
-type checks, builds and checks the built page), the `@frisket/templates` tests (the manifest lists
+type checks, builds and checks the built page, finds no stamp in it, then renders the page through
+the app's own dev server and checks that every element carries a stamp that points at its tag),
+the `@frisket/core` stamp parser tests, the `@frisket/templates` tests (the manifest lists
 exactly the template's files, versions are exact, the writer's path rules), and Prettier. The repo
 ESLint config ignores `templates/**`. Updating a template's dependencies: `templates/README.md`.
 
