@@ -1,6 +1,7 @@
 import type { ProjectEntry } from '@frisket/contracts';
 import { Link } from '@tanstack/react-router';
 import { FolderOpen, FolderX, RotateCw } from 'lucide-react';
+import { useId } from 'react';
 
 import { Button } from '../../components/index.ts';
 import { STAGE_LABELS } from '../../app/stages.ts';
@@ -64,6 +65,7 @@ export function RecentProjects({
     recent.status === 'ready'
       ? recent.projects.map((entry) => <ProjectRow key={entry.id} entry={entry} now={now} />)
       : [];
+  const headingId = useId();
   let body;
   if (recent.status === 'loading') {
     body = <p className="text-sm text-ink-3">Loading your projects.</p>;
@@ -96,8 +98,8 @@ export function RecentProjects({
     body = <ul className="-mx-3 flex flex-col">{rows}</ul>;
   }
   return (
-    <section aria-labelledby="recent-projects" className="flex flex-col gap-3">
-      <h2 id="recent-projects" className="text-md font-semibold text-ink">
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <h2 id={headingId} className="text-md font-semibold text-ink">
         Recent projects
       </h2>
       {body}

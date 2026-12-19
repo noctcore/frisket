@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { RECORDED_SESSION, RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
-import { setFirstMessage, peekFirstMessage } from './first-message.ts';
+import { clearFirstMessage, peekFirstMessage, setFirstMessage } from './first-message.ts';
 import { AgentPanel } from './AgentPanel.tsx';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
@@ -176,6 +176,31 @@ describe('AgentPanel', () => {
       ]);
     });
     expect(peekFirstMessage('ledgerly')).toBeNull();
+  });
+
+  it('puts a refused first message back in the composer and keeps it for the project', async () => {
+    setFirstMessage('refused', 'A bakery site');
+    const { field } = setup(CWD, null, 'The agent is busy.', 'refused');
+    expect(await screen.findByText('The agent is busy.')).toBeTruthy();
+    await waitFor(() => {
+      expect(field().value).toBe('A bakery site');
+    });
+    expect(peekFirstMessage('refused')).toBe('A bakery site');
+    clearFirstMessage('refused');
+  });
+
+  it('waits for the project folder, then sends the first message exactly once', async () => {
+    setFirstMessage('waiting', 'A docs site');
+    const { sent, moveTo } = setup(null, null, null, 'waiting');
+    expect(sent('session.send')).toHaveLength(0);
+    moveTo(CWD);
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(1);
+    });
+    expect(sent('session.send')[0]).toEqual([
+      'session.send',
+      { sessionId: RECORDED_SESSION, text: 'A docs site' },
+    ]);
   });
 
   it('streams the reply, steps and changes, offering Stop until the turn ends', async () => {
