@@ -1,0 +1,88 @@
+import { ArrowRight } from 'lucide-react';
+import { useId } from 'react';
+
+import { Button, Chip, Textarea } from '../../components/index.ts';
+import { PROJECT_TYPES, type ProjectTypeId } from './copy.ts';
+import { usePromptForm } from './PromptBox.hooks.ts';
+
+export interface PromptBoxProps {
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly onStart: (prompt: string, type: ProjectTypeId | null) => void;
+}
+
+/** The centred prompt: what to make, what kind of site, and the one primary action. */
+export function PromptBox({ busy, error, onStart }: PromptBoxProps) {
+  const { prompt, setPrompt, type, toggleType, ready } = usePromptForm();
+  const questionId = useId();
+  const typesId = useId();
+  const errorId = useId();
+
+  const submit = () => {
+    if (!ready || busy) return;
+    onStart(prompt, type);
+  };
+
+  const chips = PROJECT_TYPES.map((entry) => (
+    <Chip
+      key={entry.id}
+      selected={type === entry.id}
+      onToggle={() => {
+        toggleType(entry.id);
+      }}
+    >
+      {entry.label}
+    </Chip>
+  ));
+
+  return (
+    <form
+      aria-label="Start a project"
+      className="flex w-full flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <p id={questionId} className="text-center text-lg font-semibold leading-snug text-ink">
+        What do you want to make?
+      </p>
+      <Textarea
+        label="What do you want to make?"
+        hideLabel
+        aria-labelledby={questionId}
+        rows={4}
+        value={prompt}
+        placeholder="A landing page for a small bakery, warm and simple"
+        aria-describedby={error === null ? undefined : errorId}
+        onChange={(event) => {
+          setPrompt(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+          event.preventDefault();
+          submit();
+        }}
+      />
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-3">
+        <span id={typesId} className="text-sm text-ink-2">
+          It is a
+        </span>
+        <div role="group" aria-labelledby={typesId} className="flex flex-wrap justify-center gap-2">
+          {chips}
+        </div>
+      </div>
+      {error === null ? null : (
+        <p id={errorId} role="alert" className="text-sm text-fail">
+          The project could not be started: {error}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3">
+        <Button type="submit" variant="primary" icon={<ArrowRight />} busy={busy} disabled={!ready}>
+          Start the project
+        </Button>
+        <span className="text-sm text-ink-3">Ctrl or Cmd with Enter also starts it.</span>
+      </div>
+    </form>
+  );
+}
