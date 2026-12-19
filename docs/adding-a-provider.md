@@ -140,6 +140,9 @@ Add a conformance run next to the provider:
 const live = process.env.FRISKET_LIVE_CODEX === '1';
 
 describe.runIf(live)('codex against the real CLI', () => {
+  // The children the abort-ignoring variant started (kept by whatever spawns them).
+  const stuckChildren: { exitCode: number | null }[] = [];
+
   describeProviderConformance('codex', {
     createProvider: () => new CodexProvider(),
     prompt: 'Reply with the single word: ready',
