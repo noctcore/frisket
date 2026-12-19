@@ -98,6 +98,17 @@ export interface SessionsState {
    * it as sending and a second prompt joins it instead of starting another session.
    */
   readonly pendingStarts: Readonly<Record<string, true>>;
+  /**
+   * Why the last start for a place failed and the prompt that started it (null once handed back
+   * to a composer), kept per place so the panel showing that place, not the one that was open
+   * when it failed, reports it. Cleared by the next start for the place.
+   */
+  readonly startFailures: Readonly<Record<string, StartFailure>>;
+}
+
+export interface StartFailure {
+  readonly message: string;
+  readonly prompt: string | null;
 }
 
 export type SessionAction =
@@ -123,7 +134,18 @@ export type SessionAction =
   /** Point a place's conversation at a session, or forget it with null. */
   | { readonly type: 'conversation-set'; readonly key: string; readonly sessionId: string | null }
   /** A session start for a place went out, or came back (settled). */
-  | { readonly type: 'start-pending'; readonly key: string; readonly pending: boolean };
+  | { readonly type: 'start-pending'; readonly key: string; readonly pending: boolean }
+  /** A start for a place failed; `prompt` is what the person asked, to hand back. */
+  | {
+      readonly type: 'start-failed';
+      readonly key: string;
+      readonly message: string;
+      readonly prompt: string | null;
+    }
+  /** The failed start's prompt went back to a composer; the reason stays. */
+  | { readonly type: 'start-prompt-taken'; readonly key: string }
+  /** Forget a place's failed start. */
+  | { readonly type: 'start-failure-cleared'; readonly key: string };
 
 export const INITIAL_SESSIONS_STATE: SessionsState = {
   sidecar: null,
@@ -131,6 +153,7 @@ export const INITIAL_SESSIONS_STATE: SessionsState = {
   order: [],
   conversations: {},
   pendingStarts: {},
+  startFailures: {},
 };
 
 /** True when a closed session can be started again with the same settings. */
@@ -371,10 +394,34 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       return setConversation(state, action.key, action.sessionId);
     case 'start-pending':
       return setPendingStart(state, action.key, action.pending);
+    case 'start-failed':
+      return setStartFailure(state, action.key, { message: action.message, prompt: action.prompt });
+    case 'start-prompt-taken': {
+      const failure = state.startFailures[action.key];
+      return failure === undefined || failure.prompt === null
+        ? state
+        : setStartFailure(state, action.key, { ...failure, prompt: null });
+    }
+    case 'start-failure-cleared':
+      return setStartFailure(state, action.key, null);
   }
 }
 
+function setStartFailure(
+  state: SessionsState,
+  key: string,
+  failure: StartFailure | null,
+): SessionsState {
+  if (failure === null && state.startFailures[key] === undefined) return state;
+  const others = Object.entries(state.startFailures).filter(([place]) => place !== key);
+  const kept = failure === null ? others : [...others, [key, failure] as const];
+  return { ...state, startFailures: Object.fromEntries(kept) };
+}
+
 function setPendingStart(state: SessionsState, key: string, pending: boolean): SessionsState {
+  if (pending && state.startFailures[key] !== undefined) {
+    return setPendingStart(setStartFailure(state, key, null), key, true);
+  }
   if ((state.pendingStarts[key] === true) === pending) return state;
   const others = Object.entries(state.pendingStarts).filter(([place]) => place !== key);
   const kept = pending ? [...others, [key, true as const] as const] : others;

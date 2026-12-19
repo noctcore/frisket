@@ -31,12 +31,16 @@ export interface AgentChat {
   /** The sidecar restarted under this conversation; it can start again. */
   readonly lost: boolean;
   readonly error: string | null;
+  /** The prompt of a start that failed for this folder and was not handed back yet. */
+  readonly startFailedPrompt: string | null;
+  /** Hands that prompt back once (to the composer); the reason keeps showing. */
+  takeStartPrompt: () => string | null;
   readonly models: readonly ModelDescriptor[];
   readonly model: string | null;
   /** The model is fixed once a conversation starts; New chat frees it. */
   readonly modelLocked: boolean;
   setModel: (model: string) => void;
-  /** Resolves true when the prompt was accepted, false when it was refused. */
+  /** Resolves false when the prompt was refused and belongs back in the composer. */
   send: (text: string) => Promise<boolean>;
   interrupt: () => void;
   resume: () => void;
@@ -92,6 +96,7 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
   const models = useModels(client);
   const sessionId = cwd === null ? null : (state.conversations[cwd] ?? null);
   const starting = cwd !== null && state.pendingStarts[cwd] === true;
+  const startFailure = cwd === null ? undefined : state.startFailures[cwd];
   const [startError, setStartError] = useState<string | null>(null);
   const [chosenModel, setChosenModel] = useState<string | null>(null);
 
@@ -127,19 +132,23 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
       if (id === null) {
         try {
           // After a restart the next prompt continues the same conversation on a new session.
-          id = await store.startConversation(cwd, () =>
-            current !== null && canResume(current)
-              ? store.resume(current.sessionId)
-              : store.start({
-                  providerId: AGENT_PROVIDER,
-                  cwd,
-                  systemPrompt: AGENT_SYSTEM_PROMPT,
-                  ...(model === null ? {} : { model }),
-                }),
+          id = await store.startConversation(
+            cwd,
+            () =>
+              current !== null && canResume(current)
+                ? store.resume(current.sessionId)
+                : store.start({
+                    providerId: AGENT_PROVIDER,
+                    cwd,
+                    systemPrompt: AGENT_SYSTEM_PROMPT,
+                    ...(model === null ? {} : { model }),
+                  }),
+            text,
           );
-        } catch (error) {
-          setStartError(messageOf(error));
-          return false;
+        } catch {
+          // The store keeps the reason and the prompt for this folder and hands them to the panel
+          // showing it (useReturnedStartPrompt), so the caller has nothing to give back.
+          return true;
         }
       }
       try {
@@ -151,6 +160,11 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
       }
     },
     [cwd, current, model, store],
+  );
+
+  const takeStartPrompt = useCallback(
+    () => (cwd === null ? null : store.takeStartPrompt(cwd)),
+    [cwd, store],
   );
 
   const interrupt = useCallback(() => {
@@ -180,7 +194,10 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
         // Closed in the store either way; nothing to show for a session already gone.
       });
     }
-    if (cwd !== null) store.setConversation(cwd, null);
+    if (cwd !== null) {
+      store.setConversation(cwd, null);
+      store.clearStartFailure(cwd);
+    }
     setStartError(null);
   }, [current, cwd, store]);
 
@@ -191,7 +208,9 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
     running: current?.status === 'running',
     sending: starting || current?.status === 'sending',
     lost: current !== null && canResume(current),
-    error: startError ?? current?.sendError ?? null,
+    error: startFailure?.message ?? startError ?? current?.sendError ?? null,
+    startFailedPrompt: startFailure?.prompt ?? null,
+    takeStartPrompt,
     models,
     model,
     modelLocked: current !== null,
