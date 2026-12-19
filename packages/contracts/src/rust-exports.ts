@@ -17,6 +17,12 @@ import {
   SessionStartResultSchema,
 } from './methods.ts';
 import {
+  ToolchainDetectParamsSchema,
+  ToolchainDetectResultSchema,
+  ToolDetectionSchema,
+  ToolIdSchema,
+} from './toolchain.ts';
+import {
   ErrorEnvelopeSchema,
   EventEnvelopeSchema,
   RequestEnvelopeSchema,
@@ -59,6 +65,10 @@ export const RUST_EXPORTS: readonly (readonly [string, z.ZodType])[] = [
   ['SessionEvent', SessionEventSchema],
   ['MethodName', MethodNameSchema],
   ['ProvidersListResult', ProvidersListResultSchema],
+  ['ToolId', ToolIdSchema],
+  ['ToolDetection', ToolDetectionSchema],
+  ['ToolchainDetectParams', ToolchainDetectParamsSchema],
+  ['ToolchainDetectResult', ToolchainDetectResultSchema],
   ['ProvidersDetectParams', ProvidersDetectParamsSchema],
   ['ProvidersDetectResult', ProvidersDetectResultSchema],
   ['ProvidersModelsParams', ProvidersModelsParamsSchema],

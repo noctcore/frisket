@@ -12,6 +12,7 @@ import { type ProviderRegistry, type ProviderSession, ProviderError } from '@fri
 import type { z } from 'zod';
 
 import type { GrantStore } from './grants/grant-store.ts';
+import { detectToolchain } from './toolchain/detect.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 
 type ParsedParams<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
@@ -105,6 +106,8 @@ export function createHandlers(
       await session.close();
       return {};
     },
+
+    'toolchain.detect': async () => ({ tools: await detectToolchain() }),
 
     'settings.get': () =>
       Promise.resolve({ settings: settings.current(), recovery: settings.recovery() }),

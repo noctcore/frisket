@@ -265,6 +265,8 @@ pub enum MethodName {
     SessionInterrupt,
     #[serde(rename = "session.close")]
     SessionClose,
+    #[serde(rename = "toolchain.detect")]
+    ToolchainDetect,
     #[serde(rename = "settings.get")]
     SettingsGet,
     #[serde(rename = "settings.update")]
@@ -289,6 +291,36 @@ pub enum MethodName {
 #[serde(rename_all = "camelCase")]
 pub struct ProvidersListResult {
     pub providers: Vec<ProviderSummary>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ToolId {
+    #[serde(rename = "node")]
+    Node,
+    #[serde(rename = "bun")]
+    Bun,
+    #[serde(rename = "git")]
+    Git,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolDetection {
+    pub tool_id: ToolId,
+    pub display_name: String,
+    pub installed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolchainDetectParams {}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolchainDetectResult {
+    pub tools: Vec<ToolDetection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
