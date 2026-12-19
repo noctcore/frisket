@@ -41,7 +41,7 @@ export function CommentPin({ pin, scale, frameWidth, frameHeight, onOpen }: Comm
   return (
     <button
       type="button"
-      data-comment-pin=""
+      data-comment-pin={pin.id}
       aria-label={pin.label}
       aria-pressed={pin.active}
       onClick={() => {

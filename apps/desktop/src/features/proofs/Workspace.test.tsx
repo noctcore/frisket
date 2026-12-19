@@ -50,24 +50,40 @@ const STORED = {
   resolvedAt: null,
 };
 
-/** What the fake sidecar answers for the comment methods. */
-function commentAnswer(method: MethodName, params: unknown): unknown {
-  const { element, text, resolved } = params as {
+/** A second open comment, on another element of the tablet proof. */
+const FOOTER = {
+  ...STORED,
+  id: 'comment-3',
+  element: {
+    ...STORED.element,
+    stamp: 'src/sections/Footer.tsx:5:3',
+    tag: 'a',
+    component: 'Footer',
+  },
+  text: 'The footer link is too faint.',
+};
+
+/** What the fake sidecar answers for the comment methods, over the comments the project holds. */
+function commentAnswer(method: MethodName, params: unknown, stored: readonly object[]): unknown {
+  const { element, text, resolved, commentId } = params as {
     element?: unknown;
     text?: string;
     resolved?: boolean;
+    commentId?: string;
   };
-  if (method === 'comments.list') return { comments: [STORED] };
+  if (method === 'comments.list') return { comments: stored };
   if (method === 'comments.add') {
     return { comment: { ...STORED, id: 'comment-2', element, text } };
   }
   if (method === 'comments.resolve') {
-    return { comment: { ...STORED, resolvedAt: resolved === true ? STORED.createdAt : null } };
+    const comment = stored.find((each) => (each as { id: string }).id === commentId) ?? STORED;
+    return { comment: { ...comment, resolvedAt: resolved === true ? STORED.createdAt : null } };
   }
+  if (method === 'comments.remove') return {};
   return undefined;
 }
 
-function mount(initial: DevServerStatus = status({})) {
+function mount(initial: DevServerStatus = status({}), stored: readonly object[] = [STORED]) {
   const calls: [MethodName, unknown][] = [];
   const listeners = new Set<(signal: SidecarSignal) => void>();
   const client = new SidecarClient({
@@ -78,7 +94,7 @@ function mount(initial: DevServerStatus = status({})) {
         return Promise.resolve({ path: 'app/src/App.tsx', text: 'export function App() {\n}\n' });
       }
       if (method === 'proposals.list') return Promise.resolve({ proposals: [] });
-      const comments = commentAnswer(method, params);
+      const comments = commentAnswer(method, params, stored);
       if (comments !== undefined) return Promise.resolve(comments);
       return Promise.resolve({ status: initial });
     },
@@ -479,6 +495,113 @@ describe('Workspace', () => {
           text: 'Make it 48 px tall',
         },
       ]);
+    });
+  });
+  it('asks before Remove deletes a comment, and moves focus to the row that takes its place', async () => {
+    const { methods } = mount(RUNNING, [STORED, FOOTER]);
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    const trash = await within(inspector).findByRole('button', {
+      name: 'Remove comment 1 on button',
+    });
+    // The first press only asks; Keep takes focus, so a second press or Enter removes nothing.
+    fireEvent.click(trash);
+    expect(methods()).not.toContain('comments.remove');
+    const keep = within(inspector).getByRole('button', { name: 'Keep' });
+    expect(document.activeElement).toBe(keep);
+    fireEvent.click(keep);
+    expect(within(inspector).queryByRole('button', { name: 'Keep' })).toBeNull();
+    expect(document.activeElement).toBe(trash);
+    expect(methods()).not.toContain('comments.remove');
+    // Escape in the question keeps the comment too.
+    fireEvent.click(trash);
+    fireEvent.keyDown(within(inspector).getByRole('button', { name: 'Keep' }), { key: 'Escape' });
+    expect(within(inspector).queryByRole('button', { name: 'Keep' })).toBeNull();
+    fireEvent.click(trash);
+    fireEvent.click(within(inspector).getByRole('button', { name: 'Remove' }));
+    // The footer comment is now the first row; focus lands on it, not on the page.
+    const next = await within(inspector).findByRole('checkbox', {
+      name: 'Send comment 1 on footer',
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(next);
+    });
+    expect(methods()).toContain('comments.remove');
+  });
+
+  it('moves focus to the next row after Resolve and Reopen in the list', async () => {
+    mount(RUNNING, [STORED, FOOTER]);
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    await within(inspector).findByRole('checkbox', { name: 'Send comment 2 on footer' });
+    fireEvent.click(within(inspector).getAllByRole('button', { name: 'Resolve' })[0] as Element);
+    const footer = await within(inspector).findByRole('checkbox', {
+      name: 'Send comment 1 on footer',
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(footer);
+    });
+    // Resolving the last open comment leaves the section itself focused.
+    fireEvent.click(within(inspector).getByRole('button', { name: 'Resolve' }));
+    const section = within(inspector).getByRole('region', { name: /^Comments/ });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(section);
+    });
+    // Reopen moves focus to the resolved row that takes its place.
+    const [first, second] = within(inspector).getAllByRole('button', { name: 'Reopen' });
+    fireEvent.click(first as Element);
+    await waitFor(() => {
+      expect(within(inspector).getAllByRole('button', { name: 'Reopen' })).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(second);
+    });
+  });
+
+  it('returns focus to the pin when its card closes, and to the next pin after Resolve', async () => {
+    mount(RUNNING, [STORED, FOOTER]);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const tablet = frameWindows()[1];
+    fireEvent.change(screen.getByLabelText('Tablet zoom'), { target: { value: '0.5' } });
+    act(() => {
+      post(
+        {
+          frisket: 1,
+          type: 'pinRects',
+          pins: [
+            {
+              stamp: STORED.element.stamp,
+              index: 0,
+              rect: { x: 10, y: 10, width: 26, height: 10 },
+            },
+            {
+              stamp: FOOTER.element.stamp,
+              index: 0,
+              rect: { x: 10, y: 90, width: 26, height: 10 },
+            },
+          ],
+        },
+        tablet,
+      );
+    });
+    const pin = await screen.findByRole('button', { name: /^Comment 1 on Button: Two bars/ });
+    fireEvent.click(pin);
+    fireEvent.click(screen.getByRole('button', { name: 'Close the comment' }));
+    expect(screen.queryByRole('group', { name: 'Comment 1 on Button' })).toBeNull();
+    expect(document.activeElement).toBe(pin);
+    // Escape closes it the same way.
+    fireEvent.click(pin);
+    fireEvent.keyDown(screen.getByRole('group', { name: 'Comment 1 on Button' }), {
+      key: 'Escape',
+    });
+    expect(document.activeElement).toBe(pin);
+    // Resolving on the card takes the pin away; focus moves to the pin after it.
+    fireEvent.click(pin);
+    const card = screen.getByRole('group', { name: 'Comment 1 on Button' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Resolve' }));
+    const footerPin = await screen.findByRole('button', { name: /^Comment 1 on Footer/ });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(footerPin);
     });
   });
 });

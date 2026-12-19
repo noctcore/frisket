@@ -6,12 +6,14 @@ import {
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
-import { useId } from 'react';
+import { type RefObject, useId } from 'react';
 
 import { Button, IconButton, Panel } from '../../components/index.ts';
+import type { CommentList } from './comment-focus.ts';
 import { commentFileLine, commentName, commentWhere } from './comment-request.ts';
 import { CommentNumber } from './CommentCard.tsx';
 import type { CommentsView, ShownComment } from './Comments.hooks.ts';
+import { useRemoveConfirm } from './CommentsSection.hooks.ts';
 
 /** The time a comment was sent, as the list shows it: `Sent 10:42`. */
 function sentText(at: string): string {
@@ -37,16 +39,59 @@ function CommentState({ shown }: { readonly shown: ShownComment }) {
   );
 }
 
+/**
+ * The question Remove asks in the row before the comment goes for good. Keep takes focus and sits
+ * where the Remove button was, so a second click or Enter keeps the comment; Escape keeps it too.
+ */
+function RemoveQuestion({
+  safeRef,
+  onKeep,
+  spoken,
+  onRemove,
+}: {
+  readonly safeRef: RefObject<HTMLButtonElement | null>;
+  readonly onKeep: () => void;
+  readonly spoken: string;
+  readonly onRemove: () => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`Remove ${spoken.toLowerCase()}`}
+      className="mt-1 flex flex-wrap items-center justify-end gap-2"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        onKeep();
+      }}
+    >
+      <p className="mr-auto text-sm text-ink">Remove this comment for good?</p>
+      <Button size="sm" icon={<Trash2 />} onClick={onRemove}>
+        Remove
+      </Button>
+      <Button ref={safeRef} size="sm" variant="ghost" onClick={onKeep}>
+        Keep
+      </Button>
+    </div>
+  );
+}
+
 /** One comment in the list: its number, element, source line, text and actions. */
 function CommentRow({
   shown,
+  index,
   view,
 }: {
   readonly shown: ShownComment;
+  /** Its place in its list, so focus can land on the row that takes its place. */
+  readonly index: number;
   readonly view: CommentsView;
 }) {
   const { comment, number } = shown;
   const isOpen = comment.resolvedAt === null;
+  const list: CommentList = isOpen ? 'open' : 'resolved';
+  const after = { id: comment.id, from: list, index };
+  const { asking, ask, keep, triggerRef, safeRef } = useRemoveConfirm();
   const name = commentName(comment);
   const where = commentWhere(comment);
   const spoken = isOpen ? `Comment ${String(number)} on ${name}` : `Resolved comment on ${name}`;
@@ -54,6 +99,7 @@ function CommentRow({
     <li className="flex min-w-0 gap-2.5 py-3">
       {isOpen ? (
         <input
+          data-row-focus=""
           type="checkbox"
           aria-label={`Send ${spoken.toLowerCase()}`}
           checked={view.sender.checked.has(comment.id)}
@@ -87,30 +133,31 @@ function CommentRow({
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  view.resolve(comment.id, true);
+                  view.resolve(comment.id, true, after);
                 }}
               >
                 Resolve
               </Button>
             ) : (
               <Button
+                data-row-focus=""
                 size="sm"
                 variant="ghost"
                 icon={<RotateCcw />}
                 onClick={() => {
-                  view.resolve(comment.id, false);
+                  view.resolve(comment.id, false, after);
                 }}
               >
                 Reopen
               </Button>
             )}
             <IconButton
+              ref={triggerRef}
               size="sm"
               label={`Remove ${spoken.toLowerCase()}`}
               icon={<Trash2 />}
-              onClick={() => {
-                view.remove(comment.id);
-              }}
+              aria-expanded={asking}
+              onClick={asking ? keep : ask}
             />
           </div>
         </div>
@@ -125,6 +172,16 @@ function CommentRow({
           {comment.text}
         </p>
         <CommentState shown={shown} />
+        {asking ? (
+          <RemoveQuestion
+            safeRef={safeRef}
+            onKeep={keep}
+            spoken={spoken}
+            onRemove={() => {
+              view.remove(comment.id, after);
+            }}
+          />
+        ) : null}
       </div>
     </li>
   );
@@ -141,11 +198,11 @@ export function CommentsSection({ view }: { readonly view: CommentsView }) {
   const { open, resolved } = view;
   const count = view.sender.checked.size;
   const empty = open.length === 0 && resolved.length === 0;
-  const openRows = open.map((shown) => (
-    <CommentRow key={shown.comment.id} shown={shown} view={view} />
+  const openRows = open.map((shown, index) => (
+    <CommentRow key={shown.comment.id} shown={shown} index={index} view={view} />
   ));
-  const resolvedRows = resolved.map((shown) => (
-    <CommentRow key={shown.comment.id} shown={shown} view={view} />
+  const resolvedRows = resolved.map((shown, index) => (
+    <CommentRow key={shown.comment.id} shown={shown} index={index} view={view} />
   ));
   return (
     <Panel
@@ -159,6 +216,10 @@ export function CommentsSection({ view }: { readonly view: CommentsView }) {
       }
       flush
       bodyClassName="px-4 pb-4"
+      // Where focus lands when the last comment of a list is resolved or removed.
+      data-comments-section=""
+      tabIndex={-1}
+      className="focus-ring"
     >
       <p role="status" className="sr-only">
         {view.error ?? ''}
@@ -180,7 +241,7 @@ export function CommentsSection({ view }: { readonly view: CommentsView }) {
         </div>
       ) : null}
       {open.length === 0 ? null : (
-        <ol aria-label="Open comments" className="divide-y divide-line">
+        <ol aria-label="Open comments" data-comment-list="open" className="divide-y divide-line">
           {openRows}
         </ol>
       )}
@@ -217,7 +278,11 @@ export function CommentsSection({ view }: { readonly view: CommentsView }) {
           <summary className="focus-ring cursor-pointer rounded-ctl text-sm font-medium text-ink-2 hover:text-ink">
             Resolved <span className="tabular-nums">{resolved.length}</span>
           </summary>
-          <ol aria-label="Resolved comments" className="divide-y divide-line">
+          <ol
+            aria-label="Resolved comments"
+            data-comment-list="resolved"
+            className="divide-y divide-line"
+          >
             {resolvedRows}
           </ol>
         </details>

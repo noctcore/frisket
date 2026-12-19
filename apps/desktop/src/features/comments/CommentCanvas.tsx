@@ -1,5 +1,6 @@
 import type { CanvasComments } from '../proofs/ProofsCanvas.tsx';
 import { pinKey, type PinRects } from '../selection/pin-rects.ts';
+import { focusPin, pinPlan } from './comment-focus.ts';
 import { commentName } from './comment-request.ts';
 import { CommentCard, CommentComposer } from './CommentCard.tsx';
 import type { FramePin } from './CommentPin.tsx';
@@ -75,10 +76,12 @@ export function commentCanvas(
             view.sender.send([id]);
           }}
           onResolve={() => {
-            view.resolve(id, true);
+            view.resolve(id, true, pinPlan(device, id));
           }}
           onClose={() => {
             view.setActive(null);
+            // The pin stays; focus goes back to it, where the card was opened from.
+            focusPin(device, id);
           }}
         />
       );
