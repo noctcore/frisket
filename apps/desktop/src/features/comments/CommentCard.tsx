@@ -4,7 +4,7 @@ import { type KeyboardEvent, useId } from 'react';
 
 import { Button, IconButton } from '../../components/index.ts';
 import { elementKind } from '../selection/selection-text.ts';
-import { commentName, commentWhere } from './comment-request.ts';
+import { commentFileLine, commentName, commentWhere, shortFileLine } from './comment-request.ts';
 import { useFocusOnOpen } from './CommentCard.hooks.ts';
 import type { CommentDraft, ShownComment } from './Comments.hooks.ts';
 
@@ -73,7 +73,9 @@ export function CommentComposer({
         <label htmlFor={fieldId} className="truncate font-medium text-ink">
           Comment on {name}
         </label>
-        <span className="mono ml-auto shrink-0 text-ink-2">{`line ${String(selection.source.line)}`}</span>
+        <span className="mono ml-auto shrink-0 text-ink-2" title={selection.stamp}>
+          {shortFileLine(selection.stamp)}
+        </span>
       </div>
       <span id={hintId} className="sr-only">
         Enter pins the comment, Shift+Enter adds a line, Escape closes without saving.
@@ -148,7 +150,7 @@ export function CommentCard({
         <CommentNumber number={number} />
         <span className="truncate font-medium text-ink">{commentName(comment)}</span>
         <span className="mono ml-auto truncate text-ink-2" title={commentWhere(comment)}>
-          {`line ${commentWhere(comment).split(':').at(-1) ?? ''}`}
+          {commentFileLine(comment)}
         </span>
         <IconButton size="sm" label="Close the comment" icon={<X />} onClick={onClose} />
       </div>

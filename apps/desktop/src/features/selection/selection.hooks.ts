@@ -98,7 +98,7 @@ const OWN_ESCAPE =
 const OPEN_LAYER = 'dialog[open], [aria-modal="true"], [role="menu"]';
 
 /** True when Escape belongs to the focused control or an open dialog or menu, not the selection. */
-function escapeBelongsElsewhere(event: KeyboardEvent): boolean {
+export function escapeBelongsElsewhere(event: KeyboardEvent): boolean {
   const target = event.target instanceof Element ? event.target : null;
   if (target?.closest(OWN_ESCAPE) != null) return true;
   return document.querySelector(OPEN_LAYER) !== null;

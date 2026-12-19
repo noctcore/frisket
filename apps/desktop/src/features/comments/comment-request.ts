@@ -42,6 +42,18 @@ export function commentWhere(comment: ElementComment): string {
   return target === null ? comment.element.stamp : `${target.path}:${String(target.source.line)}`;
 }
 
+/** The element's file name and line, `Hero.tsx:18`, short enough for a card or a list row. */
+export function commentFileLine(comment: ElementComment): string {
+  return shortFileLine(comment.element.stamp);
+}
+
+/** A stamp's file name and line, `Hero.tsx:18`, or the raw stamp when it is unusable. */
+export function shortFileLine(stamp: string): string {
+  const target = stampTarget(stamp);
+  if (target === null) return stamp;
+  return `${target.path.split('/').at(-1) ?? target.path}:${String(target.source.line)}`;
+}
+
 /** The text a Send to agent goes with; each comment is the request for its element. */
 export function commentsCommand(count: number): string {
   return count === 1

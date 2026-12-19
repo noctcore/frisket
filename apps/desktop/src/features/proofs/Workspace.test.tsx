@@ -430,6 +430,7 @@ describe('Workspace', () => {
     });
     const mobile = frameWindows()[2];
     fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    expect(statusText()).toContain('Click an element to pin a comment.');
     // The click goes through the same gate: one from a window that is not a proof is dropped.
     act(() => {
       post(SELECT, window);
@@ -446,6 +447,15 @@ describe('Workspace', () => {
     fireEvent.keyDown(field, { key: 'Escape' });
     expect(screen.queryByLabelText('Comment on Hero')).toBeNull();
     expect(calls.map(([method]) => method)).not.toContain('comments.add');
+    // Escape again, with nothing open or selected, leaves comment mode.
+    act(() => {
+      post({ frisket: 1, type: 'clear' }, mobile);
+    });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Comment' }).getAttribute('aria-pressed')).toBe(
+      'false',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
 
     act(() => {
       post(SELECT, mobile);

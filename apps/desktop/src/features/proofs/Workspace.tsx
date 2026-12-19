@@ -114,6 +114,11 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
             Comment
           </Button>
         ) : null}
+        <span role="status" className="text-sm text-ink-2 empty:hidden">
+          {view === 'preview' && comments.composer.mode
+            ? 'Click an element to pin a comment. Escape stops.'
+            : ''}
+        </span>
         <span className="mono text-ink-2">
           <span className="sr-only">Dev server: </span>
           {serverLabel(src, server.status?.state)}
