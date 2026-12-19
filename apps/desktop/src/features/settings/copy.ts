@@ -42,9 +42,16 @@ export const PATH_ISSUE_COPY: Record<PathOverrideIssue, string> = {
 const WINDOWS_NOT_EXECUTABLE =
   'Windows cannot run that file. Pick a .exe, .cmd, .bat or .com file with no percent sign (%) in its path.';
 
+/** On Windows a file is also refused when its real location cannot be read, not only on a share. */
+const WINDOWS_NETWORK_PATH =
+  'Frisket cannot confirm that file is on a disk of this computer (a network share, a mapped drive, or a drive whose real location cannot be read). Put claude on a local disk such as C: and pick it there.';
+
+const WINDOWS_COPY: Partial<Record<PathOverrideIssue, string>> = {
+  'not-executable': WINDOWS_NOT_EXECUTABLE,
+  'network-path': WINDOWS_NETWORK_PATH,
+};
+
 /** The reason for `issue` on the system Frisket runs on. */
 export function pathIssueCopy(issue: PathOverrideIssue, os: DesktopOs): string {
-  return issue === 'not-executable' && os === 'windows'
-    ? WINDOWS_NOT_EXECUTABLE
-    : PATH_ISSUE_COPY[issue];
+  return (os === 'windows' ? WINDOWS_COPY[issue] : undefined) ?? PATH_ISSUE_COPY[issue];
 }

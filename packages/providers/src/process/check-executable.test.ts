@@ -61,6 +61,21 @@ describe('checkExecutable on the real file system', () => {
   });
 });
 
+const windowsOnly = process.platform === 'win32' ? it : it.skip;
+
+describe('checkExecutable on a real Windows file system', () => {
+  windowsOnly('accepts a claude.cmd in a local temp folder, with the native realpath', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'frisket-check-exec-win-'));
+    try {
+      const shim = join(dir, 'claude.cmd');
+      writeFileSync(shim, '@echo 2.1.4\r\n');
+      expect(checkExecutable(shim)).toEqual({ ok: true, path: shim });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('checkExecutable on Windows', () => {
   const files = new Set(['C:\\Tools\\claude.cmd', 'C:\\Tools\\claude.exe']);
   const options = {

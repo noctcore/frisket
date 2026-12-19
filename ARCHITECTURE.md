@@ -570,8 +570,8 @@ typed: the settings screen's Choose button opens it, tests the pick at once with
 first boot card with Re-check, on the same detection hook. On Windows the check also refuses
 network locations: UNC and device paths are refused before touching them; mapped drives and links
 are refused after resolving, and a file whose real path cannot be resolved (WebDAV and WinFsp
-drivers) is refused too, failing closed (issue `network-path`). It also refuses a `%` in the path, and a file without a `.exe`, `.cmd`, `.bat` or
-`.com` extension (issue `not-executable`).
+drivers) is refused too, failing closed (issue `network-path`). It also refuses a `%` in the path,
+and a file without a `.exe`, `.cmd`, `.bat` or `.com` extension (issue `not-executable`).
 
 Residual risk: the webview can no longer name an executable; it needs a `claude-cli` grant, which
 only follows a pick in the native file dialog (see Projects, "Grants"). Script in a compromised

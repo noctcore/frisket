@@ -82,8 +82,9 @@ export function checkExecutable(
  * The Windows rules. A network path is refused before anything touches it: a stat or a run makes
  * Windows connect over SMB and offer the person's credentials (v0.1 refuses network locations, as
  * it does for projects). A mapped drive only shows as network once resolved, so the real path of
- * the file found is checked too, and a file whose real path cannot be resolved is refused. The check and the later spawn are not atomic: a file swapped in
- * between runs, which the residual risk in ARCHITECTURE.md covers.
+ * the file found is checked too, and a file whose real path cannot be resolved is refused. The
+ * check and the later spawn are not atomic: a file swapped in between runs, which the residual
+ * risk in ARCHITECTURE.md covers.
  */
 function checkWindowsExecutable(path: string, options: CheckExecutableOptions): ExecutableCheck {
   if (isNetworkShape(path)) return { ok: false, issue: 'network-path' };
