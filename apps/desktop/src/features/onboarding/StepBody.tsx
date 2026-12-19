@@ -24,7 +24,7 @@ export function StepHeading({ title, headingRef, children }: StepHeadingProps) {
       >
         {title}
       </h1>
-      <p className="max-w-prose text-sm text-ink-2">{children}</p>
+      <p className="max-w-prose text-pretty text-sm text-ink-2">{children}</p>
     </header>
   );
 }
@@ -105,7 +105,7 @@ export function ProjectsFolderBody({ saved, pick, check, os, onChoose }: Project
         )}
         {status.text}
       </p>
-      <p className="max-w-prose text-sm text-ink-2">
+      <p className="max-w-prose text-pretty text-sm text-ink-2">
         Each project gets its own folder inside this one. Pick a folder you can find again, not your
         home folder or a drive, and not a network share.
       </p>
