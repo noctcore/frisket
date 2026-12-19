@@ -448,18 +448,19 @@ pre-commit) runs, from `.git/hooks` or from a configured hooks folder. No call r
 filters or textconv: hashing uses `--no-filters`, diffs use `--no-textconv --no-ext-diff`, nothing
 checks files out, refreshes the index or runs `diff-files`. Writing the person's index after
 Apply makes git recheck entries it cannot trust by timestamp, through the attributes' filters, so
-that one write reads attributes from the empty tree (`GIT_ATTR_SOURCE`). Apply refuses with a
-clear error when the project's local or worktree config (an included file counts as the scope of
-the file that includes it) names a signing program (`gpg.program`, `gpg.openpgp.program`,
-`gpg.x509.program`, `gpg.ssh.program`, `gpg.ssh.defaultKeyCommand`), and, on git older than
-2.40, when it defines a filter driver program (`filter.<name>.clean`, `.smudge` or `.process`),
-telling the person to update git to 2.40 or later or remove the filter from the project's git
-settings. Signing and filters in the person's global or system config (git-lfs, for example) are
-their own and still apply.
+that one call blanks every filter driver the project's local or worktree config defines
+(`-c filter.<name>.clean= -c filter.<name>.smudge= -c filter.<name>.process=
+-c filter.<name>.required=false`; an included file counts as the scope of the file that includes
+it), which works on every git version, and on git 2.40 or later also reads attributes from the
+empty tree (`GIT_ATTR_SOURCE`). Apply refuses with a clear error when the project's own config
+names a signing program (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
+`gpg.ssh.program`, `gpg.ssh.defaultKeyCommand`). Signing and filter drivers in the person's
+global or system config (git-lfs, for example) are their own and still apply.
 
-**Git versions.** `GIT_ATTR_SOURCE` needs git 2.40; older git ignores it, which is why the filter
-refusal above exists (Apple's git on a Mac without Homebrew is 2.39, Ubuntu 22.04 ships 2.34).
-The version is read once per sidecar (`git --version`); one Frisket cannot read counts as old.
+**Git versions.** `GIT_ATTR_SOURCE` needs git 2.40 and older git ignores it (Apple's git on a Mac
+without Homebrew is 2.39, Ubuntu 22.04 ships 2.34); blanking the project's filter drivers covers
+those. The version is read once per sidecar (`git --version`); one Frisket cannot read counts as
+old.
 Everything else the proposals use works on git 2.34: `config --show-scope` (2.26),
 `core.hooksPath` (2.9), `hash-object --no-filters`, `check-ignore --no-index`, `cat-file
 --batch`, `diff-tree --no-textconv --no-ext-diff` and the rest are older still. Before 2.36
@@ -514,8 +515,10 @@ proposal shows; if the person changed a file after the turn, the call fails with
 `proposal-conflict` and names the files (the first 20, then "and N more"), and nothing is
 touched. A failed proposal has no after-turn tree to compare with, so its Discard instead refuses
 when a changed file was modified (mtime or ctime) after the turn ended, the moment its capture
-started. `proposals.discard` with `overwrite: true` skips that check, for a pending or a failed
-proposal, and writes the pre-turn side over those edits: it is the only way Frisket ever
+started. File times can be coarse (1 s on HFS+, 2 s on FAT32), so a file counts as modified after
+a time when its mtime or ctime is later than that time minus 2 s; an agent write in the last 2 s
+of the turn is flagged too, and overwrite covers it. `proposals.discard` with `overwrite: true`
+skips that check, for a pending, recovered or failed proposal, and writes the pre-turn side over those edits: it is the only way Frisket ever
 overwrites edits made after a turn. Apply never needs it: it commits the captured bytes and
 leaves later edits uncommitted on disk. While Compare or Discard
 rewrites files the proposal's view is `switching`; a call cut short leaves it there, and the next
@@ -533,17 +536,37 @@ the next diff would mix two turns and Discard could no longer return to a state 
 Refusing keeps one reviewable change at a time, which is what v0.1 needs; a queue can come later
 without a contract change.
 
-**A crash mid turn keeps the change.** `proposal.json` with state `running` is the in-flight
-marker, written with the pre-turn tree before the turn starts. If the sidecar dies mid turn,
-`projects.open` (and every proposals method) finds the marker and captures the folder as it is
-now as a pending proposal (turns still running in this process are left alone). Keeping it
-rather than restoring the tree loses nothing: the person sees what the agent got done and can
-still Discard back to the exact pre-turn tree, or Apply it. A capture that fails (a git error,
+**Changes made while a turn runs are part of the turn.** Frisket cannot tell the agent's writes
+from the person's while the turn runs, so both end up in the proposal.
+
+**A stop mid turn keeps the change.** `proposal.json` with state `running` is the in-flight
+marker, written with the pre-turn tree before the turn starts. While the turn runs, the agent's
+activity is written into it (`lastActivityAt`, at most every 2 s and at the turn's end). On quit
+the sidecar waits up to 3 s (inside the shell's 5 s grace) for captures still running. If the
+sidecar stops mid turn or mid capture anyway, `projects.open` (and every proposals method) finds
+the marker and captures the folder as a pending proposal marked `recovered` (turns still running
+in this process are left alone). That capture happens later, so it may hold edits the person made
+after the stop. The turn is therefore taken to have ended at its last recorded activity: until
+Compare has rewritten the files, Discard of a recovered proposal refuses (`proposal-conflict`,
+naming the files) when a changed file was modified after that time, unless `overwrite` is set,
+and Apply commits the files as they are, later edits included. A capture that fails (a git error,
 a timeout, a file it cannot read) leaves a `failed` proposal instead of a stuck marker: it blocks
 the next turn, shows in the list, and Discard works out the changes again without needing every
 file to hash. A file that cannot be read counts as changed: Discard rewrites it from the pre-turn
 tree, or removes it when the turn created it. Every hashing error names the unreadable file, so
 the person can fix its permissions.
+
+**A record that cannot be trusted is never dropped silently.** A proposal folder with no
+`proposal.json` is removed: its turn never started. A `proposal.json` that cannot be read or
+parsed, or comes from another record version, becomes a `failed` proposal rebuilt from its base
+ref, with the reason in its failure; with no reliable time left, its Discard needs `overwrite`,
+then restores the pre-turn tree from the base ref. Only when the base ref is gone too is the
+folder removed, and the log says so. A crashed marker whose record does not match its refs is kept
+the same way as `failed`, so it can still be discarded instead of locking the project.
+
+**A turn is refused at once while the last one is still captured.** `session.send` in a project
+with a turn or capture in flight in this sidecar answers `proposal-pending` right away instead of
+waiting behind the capture until its deadline runs out.
 
 ## Settings
 
