@@ -20,6 +20,7 @@ import { createToolchainDetector } from './toolchain/detect.ts';
 import { now } from './clock.ts';
 import { createGitPlumbing } from './projects/git.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
+import { readProjectFile } from './projects/read-file.ts';
 import { createProposalStore } from './proposals/proposal-store.ts';
 import { createTurnProposals, type TurnProposals } from './proposals/turn-proposals.ts';
 
@@ -249,6 +250,11 @@ export function createHandlers(
       }
       return {};
     },
+
+    'projects.readFile': async ({ projectId, path }) => ({
+      path,
+      text: await readProjectFile(await projects.rootOf(projectId), path),
+    }),
 
     'proposals.list': async ({ projectId }) => ({ proposals: await turns.list(projectId) }),
 
