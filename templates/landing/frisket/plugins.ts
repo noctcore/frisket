@@ -22,39 +22,96 @@ export function sourceStamps(): PluginOption {
     apply: 'serve',
     enforce: 'pre',
     configResolved(config) {
-      root = `${normalizePath(config.root).replace(/\/$/, '')}/`;
+      root = config.root;
     },
     transform(code, id) {
-      const file = normalizePath(id.split('?', 1)[0] ?? id);
-      // Only the app's own JSX: never a dependency, never a file outside the app folder.
-      if (!/\.[jt]sx$/.test(file) || file.includes('/node_modules/') || !file.startsWith(root)) {
-        return null;
-      }
-      const stamped = stampSource(code, file, file.slice(root.length));
-      if (stamped === null) return null;
-      return {
-        code: stamped.toString(),
-        map: stamped.generateMap({ hires: 'boundary', source: file }),
-      };
+      return transformModule(code, id, root, (message) => this.warn(message));
     },
   };
 }
 
-type Node = { type: string; start: number; end: number; [key: string]: unknown };
-
-interface Scope {
-  /** The component the walk is inside, or null when the nearest function is not one. */
-  readonly component: string | null;
-  /** True below a JSX element of the same function, where no element is a component root. */
-  readonly insideElement: boolean;
+/**
+ * A path in the form the stamp comparison uses: no query, forward slashes, and a lower case drive
+ * letter, because on Windows the root and a module id can differ in slash direction and drive case.
+ */
+function comparablePath(path: string): string {
+  let file = path.split('?', 1)[0] ?? path;
+  if (/^[a-zA-Z]:[\\/]/.test(file)) {
+    file = `${file.charAt(0).toLowerCase()}${file.slice(1).replaceAll('\\', '/')}`;
+  }
+  return normalizePath(file);
 }
+
+/**
+ * The module id relative to the app root with forward slashes, or null for a module that is not
+ * the app's own JSX (another extension, a dependency, a file outside the app folder).
+ */
+export function appRelativePath(id: string, root: string): string | null {
+  const file = comparablePath(id);
+  const base = `${comparablePath(root).replace(/\/$/, '')}/`;
+  if (!/\.[jt]sx$/.test(file) || file.includes('/node_modules/') || !file.startsWith(base)) {
+    return null;
+  }
+  return file.slice(base.length);
+}
+
+type Parse = typeof parseSync;
+
+/**
+ * The transform hook: stamps one module of the app, or returns null to leave it as it is. A module
+ * the stamping cannot handle is served unstamped with a warning, never broken.
+ */
+export function transformModule(
+  code: string,
+  id: string,
+  root: string,
+  warn: (message: string) => void,
+  parse: Parse = parseSync,
+): { code: string; map: ReturnType<MagicString['generateMap']> } | null {
+  const path = appRelativePath(id, root);
+  if (path === null) return null;
+  try {
+    const stamped = stampSource(code, id, path, parse);
+    if (stamped === null) return null;
+    return {
+      code: stamped.toString(),
+      map: stamped.generateMap({ hires: 'boundary', source: id }),
+    };
+  } catch (error) {
+    warn(
+      `source stamps skipped for ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return null;
+  }
+}
+
+type Node = { type: string; start: number; end: number; [key: string]: unknown };
 
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const HOST_NAME = /^[a-z]/;
 
-/** Adds the stamps to one module, or returns null when it has no host element to stamp. */
-export function stampSource(code: string, filename: string, path: string): MagicString | null {
-  const parsed = parseSync(filename, code);
+/** Expressions that hand their value through, so JSX inside them is still what the function returns. */
+const PASS_THROUGH = new Set([
+  'ParenthesizedExpression',
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+  'JSXExpressionContainer',
+]);
+
+/**
+ * Adds the stamps to one module, or returns null when it has no host element to stamp. The stamp
+ * goes right after the tag name, before the written attributes, so a later spread that carries
+ * `data-src` or `data-component` (even set to undefined) replaces it; the element then falls back
+ * to its nearest stamped ancestor.
+ */
+export function stampSource(
+  code: string,
+  filename: string,
+  path: string,
+  parse: Parse = parseSync,
+): MagicString | null {
+  const parsed = parse(filename, code);
   if (parsed.errors.length > 0) return null;
   const lineStarts = [0];
   for (let index = code.indexOf('\n'); index !== -1; index = code.indexOf('\n', index + 1)) {
@@ -74,38 +131,63 @@ export function stampSource(code: string, filename: string, path: string): Magic
   const output = new MagicString(code);
   let changed = false;
 
-  const visit = (value: unknown, scope: Scope, nameHint: string | null): void => {
+  /**
+   * `component` is the component the walk is inside (null when the nearest function is not one);
+   * `returned` is true while the walk is on the value that function returns, where a host element
+   * is one of the component's outermost elements.
+   */
+  const visit = (
+    value: unknown,
+    component: string | null,
+    nameHint: string | null = null,
+    returned = false,
+  ): void => {
     if (Array.isArray(value)) {
-      for (const item of value) visit(item, scope, nameHint);
+      for (const item of value) visit(item, component, nameHint, returned);
       return;
     }
     if (typeof value !== 'object' || value === null || typeof (value as Node).type !== 'string') {
       return;
     }
     const node = value as Node;
+    if (PASS_THROUGH.has(node.type)) {
+      visit(node.expression, component, null, returned);
+      return;
+    }
     switch (node.type) {
       case 'FunctionDeclaration':
       case 'FunctionExpression':
       case 'ArrowFunctionExpression': {
         const id = node.id as { name?: string } | null | undefined;
         const name = id?.name ?? nameHint;
-        const inner = {
-          component: name !== null && COMPONENT_NAME.test(name) ? name : null,
-          insideElement: false,
-        };
-        visit(node.params, inner, null);
-        visit(node.body, inner, null);
+        const inner = name !== null && COMPONENT_NAME.test(name) ? name : null;
+        visit(node.params, inner);
+        const body = node.body as Node;
+        visit(body, inner, null, body.type !== 'BlockStatement');
         return;
       }
+      case 'ReturnStatement':
+        visit(node.argument, component, null, true);
+        return;
+      case 'ConditionalExpression':
+        visit(node.test, component);
+        visit([node.consequent, node.alternate], component, null, returned);
+        return;
+      case 'LogicalExpression':
+        visit([node.left, node.right], component, null, returned);
+        return;
+      case 'JSXFragment':
+        visit(node.children, component, null, returned);
+        return;
       case 'VariableDeclarator': {
         const id = node.id as { type: string; name?: string };
-        visit(node.init, scope, id.type === 'Identifier' ? (id.name ?? null) : null);
+        visit(node.init, component, id.type === 'Identifier' ? (id.name ?? null) : null);
         return;
       }
       case 'CallExpression':
         // `memo(function ...)` and `forwardRef((props, ref) => ...)` keep the variable's name.
-        visit(node.callee, scope, null);
-        visit(node.arguments, scope, nameHint);
+        visit(node.callee, component);
+        visit(node.arguments, component, nameHint);
         return;
       case 'JSXElement': {
         const opening = node.openingElement as Node & { name: Node; attributes: Node[] };
@@ -119,26 +201,25 @@ export function stampSource(code: string, filename: string, path: string): Magic
           if (!has('data-src')) {
             stamp += ` data-src={${JSON.stringify(`${path}:${position(node.start)}`)}}`;
           }
-          if (scope.component !== null && !scope.insideElement && !has('data-component')) {
-            stamp += ` data-component={${JSON.stringify(scope.component)}}`;
+          if (component !== null && returned && !has('data-component')) {
+            stamp += ` data-component={${JSON.stringify(component)}}`;
           }
           if (stamp !== '') {
             output.appendLeft(opening.name.end, stamp);
             changed = true;
           }
         }
-        const inner = { component: scope.component, insideElement: true };
-        visit(opening.attributes, inner, null);
-        visit(node.children, inner, null);
+        visit(opening.attributes, component);
+        visit(node.children, component);
         return;
       }
       default:
         for (const key in node) {
-          if (key !== 'type' && key !== 'start' && key !== 'end') visit(node[key], scope, null);
+          if (key !== 'type' && key !== 'start' && key !== 'end') visit(node[key], component);
         }
     }
   };
 
-  visit(parsed.program, { component: null, insideElement: false }, null);
+  visit(parsed.program, null);
   return changed ? output : null;
 }
