@@ -71,7 +71,7 @@ export function createToolchainDetector(deps: ToolchainDeps = {}): () => Promise
     new Promise((resolve) => {
       let invocation;
       try {
-        invocation = resolveInvocation(program, ['--version'], platform);
+        invocation = resolveInvocation(program, ['--version'], platform, source);
       } catch {
         resolve(null);
         return;

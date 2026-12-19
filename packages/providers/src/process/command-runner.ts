@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { win32 } from 'node:path';
 
 export interface CommandResult {
   readonly exitCode: number | null;
@@ -56,13 +57,18 @@ export function resolveInvocation(
   program: string,
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Invocation {
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(program)) {
     if (program.includes('%')) {
       throw new Error('A .cmd or .bat path with % cannot run safely through cmd.exe.');
     }
     const line = [`"${program}"`, ...args.map(escapeCmdArgument)].join(' ');
-    return { file: 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
+    // cmd.exe by its full path: a bare name would be searched for in the current folder first.
+    // `/v:off` keeps delayed expansion off even when the registry turns it on.
+    const root = environment.SystemRoot ?? environment.SYSTEMROOT ?? 'C:\\Windows';
+    const cmd = win32.join(root, 'System32', 'cmd.exe');
+    return { file: cmd, args: ['/d', '/s', '/v:off', '/c', `"${line}"`], verbatim: true };
   }
   return { file: program, args: [...args], verbatim: false };
 }
