@@ -196,7 +196,7 @@ function CommentRow({
         <p
           className={
             isOpen
-              ? 'line-clamp-3 whitespace-pre-wrap break-words text-sm text-ink'
+              ? 'whitespace-pre-wrap break-words text-sm text-ink'
               : 'line-clamp-2 whitespace-pre-wrap break-words text-sm text-ink-2'
           }
         >
