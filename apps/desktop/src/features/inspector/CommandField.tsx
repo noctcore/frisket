@@ -46,7 +46,7 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
         className={
           noSelection
             ? 'rounded-node border border-line bg-surface-2'
-            : 'rounded-node border border-ctl bg-surface focus-within:border-ink focus-within:ring-1 focus-within:ring-ink'
+            : 'rounded-node border border-ctl bg-surface transition-colors duration-150 ease-out hover:border-ink-3 focus-within:border-ink focus-within:ring-1 focus-within:ring-ink motion-reduce:transition-none'
         }
       >
         <textarea
