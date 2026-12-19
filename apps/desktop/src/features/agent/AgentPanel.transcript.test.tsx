@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { DEFAULT_SETTINGS, type MethodName, type TranscriptLine } from '@frisket/contracts';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
-import type { SidecarTransport } from '../../lib/transport.ts';
+import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
 import { AgentPanel } from './AgentPanel.tsx';
 
 const CWD = '/Users/ada/ledgerly';
@@ -24,6 +24,8 @@ const STORED: TranscriptLine[] = [
 ];
 
 function setup(lines: TranscriptLine[] = STORED, failRead = false) {
+  let listener: (signal: SidecarSignal) => void = () => undefined;
+  let sessions = 0;
   const calls: [MethodName, unknown][] = [];
   const answers: Partial<Record<MethodName, () => unknown>> = {
     'providers.models': () => ({ models: [] }),
@@ -32,7 +34,10 @@ function setup(lines: TranscriptLine[] = STORED, failRead = false) {
       if (failRead) throw new Error('no transcript');
       return { lines, skippedLines: 0 };
     },
-    'session.start': () => ({ sessionId: 'live-1', resumed: true }),
+    'session.start': () => {
+      sessions += 1;
+      return { sessionId: `live-${String(sessions)}`, resumed: true };
+    },
     'session.send': () => ({ turnId: 1 }),
     'session.close': () => ({}),
   };
@@ -46,12 +51,26 @@ function setup(lines: TranscriptLine[] = STORED, failRead = false) {
         return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }
     },
-    subscribe: () => () => undefined,
+    subscribe: (next) => {
+      listener = next;
+      return () => undefined;
+    },
   };
   const client = new SidecarClient(transport);
-  render(<AgentPanel client={client} cwd={CWD} projectId="p1" />);
+  const panel = <AgentPanel client={client} cwd={CWD} projectId="p1" />;
+  const view = render(panel);
   const sent = (method: MethodName) => calls.filter(([name]) => name === method);
-  return { sent, user: userEvent.setup() };
+  const status = (payload: unknown) => {
+    act(() => {
+      listener({ channel: 'status', payload });
+    });
+  };
+  /** Leave the screen and come back: a fresh panel on the same sidecar client. */
+  const leaveAndReturn = () => {
+    view.unmount();
+    render(panel);
+  };
+  return { sent, status, leaveAndReturn, user: userEvent.setup() };
 }
 
 const conversation = () => screen.getByRole('region', { name: 'Conversation' });
@@ -96,5 +115,62 @@ describe('AgentPanel with a stored conversation', () => {
       expect(sent('session.start')).toHaveLength(1);
     });
     expect(sent('session.start')[0]?.[1]).toMatchObject({ projectId: 'p1', fresh: true });
+  });
+
+  it('does not show a session twice when the transcript holds one the store has live', async () => {
+    const live: TranscriptLine[] = [
+      {
+        kind: 'prompt',
+        at: AT,
+        sessionId: 'live-1',
+        turnId: 1,
+        text: 'Stored copy of the live turn',
+      },
+      ...RECORDINGS.completed
+        .filter((event) => event.turnId === 1)
+        .map((event): TranscriptLine => ({
+          kind: 'event',
+          at: AT,
+          event: { ...event, sessionId: 'live-1' },
+        })),
+    ];
+    const { user } = setup([...STORED, ...live]);
+    expect(await screen.findByText('Stored copy of the live turn')).toBeTruthy();
+    await user.type(screen.getByRole('textbox', { name: 'Message the agent' }), 'Next{Enter}');
+    await waitFor(() => {
+      expect(screen.queryByText('Stored copy of the live turn')).toBeNull();
+    });
+    expect(within(conversation()).getByText('Tighten the footer spacing')).toBeTruthy();
+    expect(within(conversation()).getByText('Next')).toBeTruthy();
+  });
+
+  it('says the agent continued the conversation when it starts again after a restart', async () => {
+    const { user, status } = setup();
+    await screen.findByText('Tighten the footer spacing');
+    await user.type(screen.getByRole('textbox', { name: 'Message the agent' }), 'Next{Enter}');
+    await screen.findByText('Next');
+    status({ state: 'restarting', attempt: 1 });
+    await user.click(await screen.findByRole('button', { name: 'Start again' }));
+    expect(
+      await screen.findByText('Started again, continuing the earlier conversation'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Started again, without the earlier messages')).toBeNull();
+  });
+
+  it('keeps New chat when the panel is left before the first prompt', async () => {
+    const { sent, user, leaveAndReturn } = setup();
+    await screen.findByText('Tighten the footer spacing');
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    leaveAndReturn();
+    // The stored turns stay hidden and the next session starts a new conversation.
+    await waitFor(() => {
+      expect(sent('transcripts.read')).toHaveLength(2);
+    });
+    expect(screen.queryByText('Tighten the footer spacing')).toBeNull();
+    await user.type(screen.getByRole('textbox', { name: 'Message the agent' }), 'Fresh{Enter}');
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(1);
+    });
+    expect(sent('session.start')[0]?.[1]).toMatchObject({ fresh: true });
   });
 });
