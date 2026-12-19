@@ -206,7 +206,9 @@ describe('readProjectManifest', () => {
   });
 
   it('reports a folder that does not exist as missing', async () => {
-    expect(await readProjectManifest(join(tmpdir(), 'frisket-no-such-folder-x9'))).toMatchObject({
+    // Under a fresh private folder, not a fixed name in the shared temp folder.
+    dir = await mkdtemp(join(tmpdir(), 'frisket-manifest-'));
+    expect(await readProjectManifest(join(dir, 'no-such-folder'))).toMatchObject({
       ok: false,
       code: 'missing',
     });
