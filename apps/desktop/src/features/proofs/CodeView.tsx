@@ -65,7 +65,7 @@ export function CodeView({ client, projectId, target }: CodeViewProps) {
     });
     body = (
       <div
-        className="mono overflow-auto py-3 text-mono leading-6"
+        className="mono min-h-0 flex-1 overflow-auto py-3 text-mono leading-6"
         tabIndex={0}
         role="region"
         aria-label={`Contents of ${target.path}`}
@@ -78,7 +78,7 @@ export function CodeView({ client, projectId, target }: CodeViewProps) {
   return (
     <section
       aria-label="Code"
-      className="flex min-h-0 flex-col overflow-hidden rounded-panel border border-line bg-surface shadow-panel"
+      className="flex max-h-[calc(100dvh-140px)] min-h-0 flex-col overflow-hidden rounded-panel border border-line bg-surface shadow-panel"
     >
       <header className="flex min-h-11 items-center gap-2 border-b border-line px-4">
         <FileCode aria-hidden="true" className="size-4 text-ink-3" />
