@@ -262,6 +262,59 @@ describe('sidecar protocol', () => {
     ).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
   });
 
+  it('keeps no session approval when the mode always asks, and drops old ones on the switch', async () => {
+    const asking = new FakeProvider({
+      id: 'fake',
+      script: () => [{ type: 'permission', toolName: 'Bash', input: { command: 'ls' } }],
+    });
+    const { request, out } = harness(new ProviderRegistry().register(asking));
+    const started = await request('s1', 'session.start', { providerId: 'fake', cwd: '/tmp' });
+    const sessionId =
+      started?.kind === 'response' ? (started.result as { sessionId: string }).sessionId : '';
+    const sessionEvents = () =>
+      out.flatMap((message) =>
+        message.kind === 'event' && message.event.type === 'session.event'
+          ? [message.event.event]
+          : [],
+      );
+    const asks = () => sessionEvents().filter((event) => event.type === 'permission-request');
+    const turnsDone = () => sessionEvents().filter((event) => event.type === 'done').length;
+    const answer = async (id: string, count: number) => {
+      await expect.poll(() => asks().length).toBe(count);
+      const asked = asks().at(-1);
+      const requestId = asked?.type === 'permission-request' ? asked.requestId : '';
+      await request(id, 'session.permission-reply', {
+        sessionId,
+        requestId,
+        decision: 'allow-session',
+      });
+    };
+
+    // Default mode: allow-session holds, so the second turn runs without asking.
+    await request('t1', 'session.send', { sessionId, text: 'one' });
+    await answer('r1', 1);
+    await expect.poll(turnsDone).toBe(1);
+    await request('t2', 'session.send', { sessionId, text: 'two' });
+    await expect.poll(turnsDone).toBe(2);
+    expect(asks()).toHaveLength(1);
+
+    // Switching to always-ask forgets it, and a new allow-session counts only once.
+    await request('u1', 'settings.update', { permissionMode: 'always-ask' });
+    await request('t3', 'session.send', { sessionId, text: 'three' });
+    await answer('r3', 2);
+    await expect.poll(turnsDone).toBe(3);
+    expect(
+      sessionEvents()
+        .filter((event) => event.type === 'permission-resolved')
+        .at(-1),
+    ).toMatchObject({
+      outcome: 'allow-once',
+    });
+    await request('t4', 'session.send', { sessionId, text: 'four' });
+    await expect.poll(() => asks().length).toBe(3);
+    await request('c1', 'session.close', { sessionId });
+  });
+
   it('closes open sessions on shutdown', async () => {
     const { sidecar, request } = harness();
     await request('s1', 'session.start', { providerId: 'fake', cwd: '/tmp' });
