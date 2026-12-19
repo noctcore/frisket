@@ -253,6 +253,9 @@ describe('transcript store', () => {
     await writeFile(join(dir(), '.gitignore'), '');
     await store.append(root, 's1', notice(1));
     expect(await readFile(join(dir(), '.gitignore'), 'utf8')).toBe('*\n');
+    await writeFile(join(dir(), '.gitignore'), '# something longer than the rule\n');
+    await store.append(root, 's1', notice(2));
+    expect(await readFile(join(dir(), '.gitignore'), 'utf8')).toBe('*\n');
 
     await rm(join(dir(), '.gitignore'));
     const outside = await mkdtemp(join(tmpdir(), 'frisket-outside-'));
