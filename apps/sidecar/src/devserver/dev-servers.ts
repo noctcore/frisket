@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import type { DevServerFailure, DevServerStatus, SidecarEvent } from '@frisket/contracts';
 import { PROJECT_LAYOUT } from '@frisket/core';
-import { buildSubprocessEnv } from '@frisket/providers';
+import { buildSubprocessEnv, findExecutable } from '@frisket/providers';
 
 import {
   DevServer,
@@ -14,13 +14,22 @@ import {
 import { LOOPBACK_HOST } from './free-port.ts';
 import { type PackageManager, resolvePackageManager } from './package-manager.ts';
 import { createPortPool, type PortPool } from './port-pool.ts';
+import type { TreeCommand } from './process-tree.ts';
 
 /** Variables a package manager reads for its registry, proxy and cache, passed to the install. */
 const PACKAGE_MANAGER_ENV_PREFIXES = ['NPM_CONFIG_', 'PNPM_', 'COREPACK_'];
 
 /**
- * The environment a dev server and its install run with: the agent CLI's allowlist (no unrelated
- * secrets), the package manager's own settings, no prompts and no colour codes in the log.
+ * Prefixes the agent CLI needs and a dev server never does. They can carry the person's
+ * credentials (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, custom headers), and install
+ * scripts, `vite.config.ts` and its plugins all run in this environment.
+ */
+const AGENT_ENV_PREFIXES = ['ANTHROPIC_', 'CLAUDE_'];
+
+/**
+ * The environment a dev server and its install run with: the agent CLI's allowlist of system
+ * variables without the agent's own prefixes, the package manager's settings, no prompts and no
+ * colour codes in the log.
  */
 export function devServerEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
   const passed: Record<string, string> = {};
@@ -30,7 +39,7 @@ export function devServerEnv(parent: NodeJS.ProcessEnv): Record<string, string> 
       passed[key] = value;
     }
   }
-  return buildSubprocessEnv(parent, {
+  const allowed = buildSubprocessEnv(parent, {
     overrides: {
       ...passed,
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
@@ -39,6 +48,11 @@ export function devServerEnv(parent: NodeJS.ProcessEnv): Record<string, string> 
       BROWSER: 'none',
     },
   });
+  return Object.fromEntries(
+    Object.entries(allowed).filter(
+      ([key]) => !AGENT_ENV_PREFIXES.some((prefix) => key.toUpperCase().startsWith(prefix)),
+    ),
+  );
 }
 
 /**
@@ -50,12 +64,14 @@ export function templateCommands(
   appRoot: string,
   manager: PackageManager,
   env: Readonly<Record<string, string>>,
+  lifeline?: string,
 ): DevServerCommands {
-  const run = (args: readonly string[]) => ({
+  const run = (args: readonly string[]): TreeCommand => ({
     program: manager.program,
     args: [...manager.prefixArgs, ...args],
     cwd: appRoot,
     env,
+    ...(lifeline === undefined ? {} : { lifeline }),
   });
   return {
     runner: manager.runner,
@@ -74,6 +90,8 @@ export interface DevServersDeps {
   readonly ports?: PortPool;
   readonly timing?: Partial<DevServerTiming>;
   readonly probe?: DevServerOptions['probe'];
+  readonly sleep?: DevServerOptions['sleep'];
+  readonly exposed?: DevServerOptions['exposed'];
 }
 
 export interface DevServers {
@@ -103,71 +121,114 @@ export function packageManagerCommands(
   parentEnv: NodeJS.ProcessEnv = process.env,
 ): DevServerCommands | DevServerFailure {
   const manager = resolvePackageManager({ env: parentEnv });
-  if (manager === null) {
+  const node = findExecutable('node', { env: parentEnv });
+  if (manager === null || node === null) {
     return {
       code: 'package-manager-missing',
       message:
-        'pnpm was not found, and neither was corepack to run it. Install Node 22, which ships corepack, or pnpm.',
+        node === null
+          ? 'Node was not found. Install Node 22, which ships corepack to run pnpm.'
+          : 'pnpm was not found, and neither was corepack to run it. Install Node 22, which ships corepack, or pnpm.',
       lastLines: [],
     };
   }
-  return templateCommands(appRoot, manager, devServerEnv(parentEnv));
+  return templateCommands(appRoot, manager, devServerEnv(parentEnv), node);
 }
 
-/** Every project's dev server, by project id. Each project has at most one. */
+/**
+ * Every project's dev server, by project id. Each project has at most one. The sidecar handles
+ * requests concurrently, so a start that waits for the project's folder can overlap another
+ * start, a stop or a removal: a second start joins the pending one, and a stop (or `stopAll`)
+ * bumps the project's epoch, so a pending start that sees a changed epoch spawns nothing and
+ * reports `stopped`. A start also waits for a stop still in progress.
+ */
 export function createDevServers(deps: DevServersDeps): DevServers {
   const servers = new Map<string, DevServer>();
   const failures = new Map<string, DevServerStatus>();
+  const pending = new Map<string, Promise<DevServerStatus>>();
+  const stopping = new Map<string, Promise<unknown>>();
+  const epochs = new Map<string, number>();
+  let globalEpoch = 0;
   const ports = deps.ports ?? createPortPool();
   const commandsFor = deps.commandsFor ?? packageManagerCommands;
   const emitStatus = (status: DevServerStatus): void => {
     deps.emit({ type: 'devserver.status', status });
   };
+  const epochOf = (projectId: string): string =>
+    `${String(globalEpoch)}:${String(epochs.get(projectId) ?? 0)}`;
+
+  /** `epoch` is taken when start is called, so a stop at any later point wins. */
+  const create = async (projectId: string, epoch: string): Promise<DevServerStatus> => {
+    await stopping.get(projectId);
+    if (epochOf(projectId) !== epoch) return stoppedStatus(projectId);
+    const existing = servers.get(projectId);
+    if (existing !== undefined) return existing.start();
+    const appRoot = join(await deps.projectRoot(projectId), ...PROJECT_LAYOUT.app);
+    // A stop or a removal while the folder was being resolved wins: nothing is started.
+    if (epochOf(projectId) !== epoch) return stoppedStatus(projectId);
+    const commands = existsSync(join(appRoot, 'package.json'))
+      ? commandsFor(appRoot)
+      : ({
+          code: 'app-missing',
+          message: 'the project has no app/package.json',
+          lastLines: [],
+        } satisfies DevServerFailure);
+    if ('code' in commands) {
+      const failed: DevServerStatus = {
+        ...stoppedStatus(projectId),
+        state: 'failed',
+        failure: commands,
+      };
+      failures.set(projectId, failed);
+      emitStatus(failed);
+      return failed;
+    }
+    failures.delete(projectId);
+    const server = new DevServer({
+      projectId,
+      commands,
+      ports,
+      onStatus: emitStatus,
+      onLog: (line) => {
+        deps.emit({ type: 'devserver.log', projectId, ...line });
+      },
+      ...(deps.timing === undefined ? {} : { timing: deps.timing }),
+      ...(deps.probe === undefined ? {} : { probe: deps.probe }),
+      ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
+      ...(deps.exposed === undefined ? {} : { exposed: deps.exposed }),
+    });
+    servers.set(projectId, server);
+    return server.start();
+  };
+
+  const stopServer = async (projectId: string, server: DevServer): Promise<DevServerStatus> => {
+    const stopped = server.stop();
+    stopping.set(projectId, stopped);
+    try {
+      return await stopped;
+    } finally {
+      if (stopping.get(projectId) === stopped) stopping.delete(projectId);
+    }
+  };
 
   return {
-    async start(projectId) {
-      const existing = servers.get(projectId);
-      if (existing !== undefined) return existing.start();
-      const appRoot = join(await deps.projectRoot(projectId), ...PROJECT_LAYOUT.app);
-      const commands = existsSync(join(appRoot, 'package.json'))
-        ? commandsFor(appRoot)
-        : ({
-            code: 'app-missing',
-            message: 'the project has no app/package.json',
-            lastLines: [],
-          } satisfies DevServerFailure);
-      if ('code' in commands) {
-        const failed: DevServerStatus = {
-          ...stoppedStatus(projectId),
-          state: 'failed',
-          failure: commands,
-        };
-        failures.set(projectId, failed);
-        emitStatus(failed);
-        return failed;
-      }
-      failures.delete(projectId);
-      const server = new DevServer({
-        projectId,
-        commands,
-        ports,
-        onStatus: emitStatus,
-        onLog: (line) => {
-          deps.emit({ type: 'devserver.log', projectId, ...line });
-        },
-        ...(deps.timing === undefined ? {} : { timing: deps.timing }),
-        ...(deps.probe === undefined ? {} : { probe: deps.probe }),
+    start(projectId) {
+      const joined = pending.get(projectId);
+      if (joined !== undefined) return joined;
+      const started = create(projectId, epochOf(projectId)).finally(() => {
+        if (pending.get(projectId) === started) pending.delete(projectId);
       });
-      servers.set(projectId, server);
-      return server.start();
+      pending.set(projectId, started);
+      return started;
     },
 
     async stop(projectId) {
+      epochs.set(projectId, (epochs.get(projectId) ?? 0) + 1);
       failures.delete(projectId);
       const server = servers.get(projectId);
       if (server === undefined) return stoppedStatus(projectId);
       servers.delete(projectId);
-      return server.stop();
+      return stopServer(projectId, server);
     },
 
     status(projectId) {
@@ -177,10 +238,11 @@ export function createDevServers(deps: DevServersDeps): DevServers {
     },
 
     async stopAll() {
-      const all = [...servers.values()];
+      globalEpoch++;
+      const all = [...servers.entries()];
       servers.clear();
       failures.clear();
-      await Promise.allSettled(all.map((server) => server.stop()));
+      await Promise.allSettled(all.map(([projectId, server]) => stopServer(projectId, server)));
     },
   };
 }

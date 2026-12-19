@@ -1,4 +1,5 @@
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
+import { networkInterfaces } from 'node:os';
 
 /** The only address a dev server listens on. Never all interfaces. */
 export const LOOPBACK_HOST = '127.0.0.1';
@@ -36,6 +37,38 @@ export function isPortFree(port: number): Promise<boolean> {
       server.close(() => {
         resolve(true);
       });
+    });
+  });
+}
+
+/**
+ * This machine's addresses other than loopback, from every network interface. IPv6 link-local
+ * addresses are left out: reaching one needs a zone id, and a server bound to all interfaces
+ * also answers on the routable ones.
+ */
+export function exposedAddresses(): string[] {
+  return Object.values(networkInterfaces())
+    .flatMap((list) => list ?? [])
+    .filter((info) => !info.internal && !info.address.toLowerCase().startsWith('fe80:'))
+    .map((info) => info.address);
+}
+
+/** True when a TCP connection to `address:port` is accepted within the timeout. */
+export function reachableAt(address: string, port: number, timeoutMs = 500): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: address, port, timeout: timeoutMs });
+    const done = (reachable: boolean): void => {
+      socket.destroy();
+      resolve(reachable);
+    };
+    socket.once('connect', () => {
+      done(true);
+    });
+    socket.once('timeout', () => {
+      done(false);
+    });
+    socket.once('error', () => {
+      done(false);
     });
   });
 }

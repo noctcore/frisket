@@ -13,13 +13,14 @@ import type { DevServerCommands } from './dev-server.ts';
 import {
   createDevServers,
   type DevServers,
+  type DevServersDeps,
   devServerEnv,
   packageManagerCommands,
   templateCommands,
 } from './dev-servers.ts';
-import { LOOPBACK_HOST } from './free-port.ts';
+import { exposedAddresses, LOOPBACK_HOST } from './free-port.ts';
 import { resolvePackageManager } from './package-manager.ts';
-import { createPortPool } from './port-pool.ts';
+import { createPortPool, type PortPool } from './port-pool.ts';
 
 const FAKE_SERVER = fileURLToPath(
   new URL('../fixtures/devserver/fake-server.mjs', import.meta.url),
@@ -49,6 +50,7 @@ function fakeCommands(mode: string, install: DevServerCommands['install'] = null
       args: [FAKE_SERVER, '--host', LOOPBACK_HOST, '--port', String(port), '--strictPort'],
       cwd: appRoot,
       env: { ...devServerEnv(process.env), FAKE_MODE: mode },
+      lifeline: process.execPath,
     }),
   });
 }
@@ -56,7 +58,7 @@ function fakeCommands(mode: string, install: DevServerCommands['install'] = null
 function harness(
   commandsFor: (appRoot: string) => DevServerCommands | DevServerFailure,
   roots: Record<string, string>,
-  ports = createPortPool(),
+  extra: Partial<DevServersDeps> = {},
 ) {
   const events: SidecarEvent[] = [];
   const waiters: (() => void)[] = [];
@@ -70,8 +72,8 @@ function harness(
       for (const wake of waiters.splice(0)) wake();
     },
     commandsFor,
-    ports,
     timing: TIMING,
+    ...extra,
   });
   cleanups.push(() => servers.stopAll());
   const statuses = (projectId: string): DevServerStatus[] =>
@@ -170,7 +172,7 @@ describe('dev servers', () => {
     expect(failed.failure?.code).toBe('crashed');
     expect(failed.failure?.lastLines).toContain('fake server: boom');
     expect(failed.failure?.lastLines.at(-1)).toMatch(/exited \(code 1\)/);
-    expect(failed.restarts).toBe(TIMING.maxRestarts + 1);
+    expect(failed.restarts).toBe(TIMING.maxRestarts);
     expect(statuses('p1').filter((status) => status.state === 'restarting')).toHaveLength(
       TIMING.maxRestarts,
     );
@@ -205,7 +207,7 @@ describe('dev servers', () => {
     const { servers, until, statuses } = harness(
       fakeCommands('ok'),
       { p1: await tempProject() },
-      pool,
+      { ports: pool },
     );
     await servers.start('p1');
     const running = await until('p1', 'running');
@@ -225,7 +227,10 @@ describe('dev servers', () => {
     const { servers, until, statuses } = harness(fakeCommands('ok', install), { p1: root });
     expect((await servers.start('p1')).state).toBe('installing');
     const failed = await until('p1', 'failed');
-    expect(failed.failure).toMatchObject({ code: 'install-failed' });
+    expect(failed.failure).toMatchObject({
+      code: 'install-failed',
+      message: 'package.json and pnpm-lock.yaml disagree; run pnpm install in the project',
+    });
     expect(failed.failure?.lastLines).toEqual(['ERR_PNPM_OUTDATED_LOCKFILE']);
     expect(statuses('p1').some((status) => status.state === 'starting')).toBe(false);
   });
@@ -250,6 +255,179 @@ describe('dev servers', () => {
     expect(pids).toHaveLength(4);
     await servers.stopAll();
     for (const pid of pids) expect(await waitForExit(pid, 2_000)).toBe(true);
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/** Counts how often the commands were built, which is once per server created. */
+function counted(commandsFor: (appRoot: string) => DevServerCommands) {
+  const calls = { count: 0 };
+  return {
+    calls,
+    commandsFor: (appRoot: string) => {
+      calls.count++;
+      return commandsFor(appRoot);
+    },
+  };
+}
+
+describe('dev servers under concurrent requests', () => {
+  it('runs one server for two concurrent starts of a project', async () => {
+    const root = deferred<string>();
+    const { calls, commandsFor } = counted(fakeCommands('tree'));
+    const { servers, until, logLines } = harness(
+      commandsFor,
+      {},
+      { projectRoot: () => root.promise },
+    );
+    const first = servers.start('p1');
+    const second = servers.start('p1');
+    root.resolve(await tempProject());
+    await Promise.all([first, second]);
+    await until('p1', 'running');
+    expect(calls.count).toBe(1);
+    expect(pidsFrom(logLines('p1'), /^fake server pid (\d+)$/)).toHaveLength(1);
+    const pids = pidsFrom(logLines('p1'), /pid (\d+)$/);
+    await servers.stop('p1');
+    for (const pid of pids) expect(await waitForExit(pid, 2_000)).toBe(true);
+  });
+
+  it('starts nothing when the project is stopped while its folder is resolved', async () => {
+    const root = deferred<string>();
+    const { calls, commandsFor } = counted(fakeCommands('ok'));
+    const { servers, statuses } = harness(commandsFor, {}, { projectRoot: () => root.promise });
+    const started = servers.start('p1');
+    // Let the start reach the folder lookup before the stop arrives.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await servers.stop('p1');
+    root.resolve(await tempProject());
+    expect((await started).state).toBe('stopped');
+    expect(calls.count).toBe(0);
+    expect(statuses('p1')).toEqual([]);
+    expect(servers.status('p1').state).toBe('stopped');
+  });
+
+  it('starts nothing when shutdown runs while a start resolves its folder', async () => {
+    const root = deferred<string>();
+    const { calls, commandsFor } = counted(fakeCommands('ok'));
+    const { servers } = harness(commandsFor, {}, { projectRoot: () => root.promise });
+    const started = servers.start('p1');
+    // Let the start reach the folder lookup before the stop arrives.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await servers.stopAll();
+    root.resolve(await tempProject());
+    expect((await started).state).toBe('stopped');
+    expect(calls.count).toBe(0);
+  });
+
+  it('gives a port back when the server stops while the port is being reserved', async () => {
+    const reserved = deferred<number>();
+    const held = new Set<number>();
+    const ports: PortPool = {
+      reserve: async () => {
+        const port = await reserved.promise;
+        held.add(port);
+        return port;
+      },
+      release: (_owner, port) => {
+        held.delete(port);
+      },
+      isFree: () => Promise.resolve(true),
+    };
+    const { servers, until } = harness(fakeCommands('ok'), { p1: await tempProject() }, { ports });
+    await servers.start('p1');
+    await until('p1', 'starting');
+    await servers.stop('p1');
+    reserved.resolve(4567);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(held.size).toBe(0);
+  });
+
+  it('cancels the restart backoff when the server stops', async () => {
+    const signals: AbortSignal[] = [];
+    const { servers, until } = harness(
+      fakeCommands('crash'),
+      { p1: await tempProject() },
+      {
+        sleep: (_ms, signal) => {
+          signals.push(signal);
+          return new Promise((resolve) => {
+            signal.addEventListener('abort', () => {
+              resolve();
+            });
+          });
+        },
+      },
+    );
+    await servers.start('p1');
+    await until('p1', 'restarting');
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    await servers.stop('p1');
+    expect(signals[0]?.aborted).toBe(true);
+  });
+});
+
+describe('dev server output and exposure', () => {
+  it('keeps the last line a server writes when it crashes after it answered', async () => {
+    const { servers, until } = harness(fakeCommands('crash-later'), { p1: await tempProject() });
+    await servers.start('p1');
+    const failed = await until('p1', 'failed');
+    expect(failed.failure?.code).toBe('crashed');
+    const lines = failed.failure?.lastLines ?? [];
+    expect(lines.filter((line) => line === 'fatal after ready')).toHaveLength(
+      TIMING.maxRestarts + 1,
+    );
+  });
+
+  it('caps a burst of log lines and reports how many were not shown', async () => {
+    const { servers, until, logLines } = harness(fakeCommands('spam'), { p1: await tempProject() });
+    await servers.start('p1');
+    await until('p1', 'running');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const lines = logLines('p1');
+    expect(lines.filter((line) => line.startsWith('spam line')).length).toBeLessThan(3000);
+    expect(lines.some((line) => /^\[frisket\] \d+ log lines were not shown/.test(line))).toBe(true);
+  });
+
+  it('stops a server that also answers on another address', async () => {
+    // Loopback stands in for a network address here, so the check runs on any machine.
+    const { servers, until } = harness(
+      fakeCommands('tree'),
+      { p1: await tempProject() },
+      { exposed: () => ['127.0.0.1'] },
+    );
+    await servers.start('p1');
+    const failed = await until('p1', 'failed');
+    expect(failed.failure?.code).toBe('not-loopback');
+    expect(failed.failure?.lastLines.at(-1)).toBe('the dev server answered on 127.0.0.1');
+    expect(failed.restarts).toBe(0);
+  });
+
+  it.runIf(exposedAddresses().length > 0)('stops a server that binds every interface', async () => {
+    const { servers, until, logLines } = harness(fakeCommands('all'), {
+      p1: await tempProject(),
+    });
+    await servers.start('p1');
+    const failed = await until('p1', 'failed');
+    expect(failed.failure?.code).toBe('not-loopback');
+    for (const pid of pidsFrom(logLines('p1'), /pid (\d+)$/)) {
+      expect(await waitForExit(pid, 2_000)).toBe(true);
+    }
+  });
+
+  it('passes a server bound to loopback only', async () => {
+    const { servers, until, statuses } = harness(fakeCommands('ok'), { p1: await tempProject() });
+    await servers.start('p1');
+    await until('p1', 'running');
+    expect(statuses('p1').some((status) => status.state === 'failed')).toBe(false);
   });
 });
 
@@ -285,6 +463,10 @@ describe('template commands', () => {
     const env = devServerEnv({
       PATH: '/bin',
       AWS_SECRET_ACCESS_KEY: 'x',
+      CLAUDE_CODE_OAUTH_TOKEN: 'x',
+      ANTHROPIC_BASE_URL: 'https://proxy.example',
+      ANTHROPIC_API_KEY: 'x',
+      ANTHROPIC_CUSTOM_HEADERS: 'x',
       NPM_CONFIG_REGISTRY: 'https://registry.example',
     });
     expect(env).toMatchObject({
@@ -292,7 +474,15 @@ describe('template commands', () => {
       NPM_CONFIG_REGISTRY: 'https://registry.example',
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
     });
-    expect(env).not.toHaveProperty('AWS_SECRET_ACCESS_KEY');
+    for (const name of [
+      'AWS_SECRET_ACCESS_KEY',
+      'CLAUDE_CODE_OAUTH_TOKEN',
+      'ANTHROPIC_BASE_URL',
+      'ANTHROPIC_API_KEY',
+      'ANTHROPIC_CUSTOM_HEADERS',
+    ]) {
+      expect(env).not.toHaveProperty(name);
+    }
   });
 });
 

@@ -18,6 +18,7 @@ import { stubProjects } from './projects/stub-projects.ts';
 import { memorySettings } from './settings/memory-settings.ts';
 import { SettingsFileBlockedError } from './settings/settings-store.ts';
 import { createSidecar } from './sidecar.ts';
+import { createDevServers } from './devserver/dev-servers.ts';
 
 function harness(
   registry = new ProviderRegistry().register(new FakeProvider({ id: 'fake' })),
@@ -735,5 +736,47 @@ describe('devserver methods on the wire', () => {
     const { sidecar, calls } = devHarness();
     await sidecar.shutdown();
     expect(calls).toEqual(['stopAll']);
+  });
+
+  it('starts nothing for a project removed while its dev server start was pending', async () => {
+    let resolveRoot: (root: string) => void = () => undefined;
+    const built: string[] = [];
+    const out: SidecarOutbound[] = [];
+    const sidecar = createSidecar(
+      new ProviderRegistry(),
+      {
+        write: (line) => out.push(SidecarOutboundSchema.parse(JSON.parse(line))),
+        log: () => undefined,
+      },
+      memorySettings(),
+      stubProjects({ remove: () => Promise.resolve() }),
+      createGrantStore({ now }),
+      (emit) =>
+        createDevServers({
+          projectRoot: (projectId) =>
+            stubProjects({
+              rootOf: () =>
+                new Promise((resolve) => {
+                  resolveRoot = resolve;
+                }),
+            }).rootOf(projectId),
+          emit,
+          commandsFor: (appRoot) => {
+            built.push(appRoot);
+            throw new Error('no server may be built');
+          },
+        }),
+    );
+    const request = (id: string, method: string, params: unknown) =>
+      sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
+    const starting = request('s1', 'devserver.start', { projectId: 'p1' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await request('r1', 'projects.remove', { projectId: 'p1' });
+    resolveRoot(process.cwd());
+    await starting;
+    expect(built).toEqual([]);
+    expect(out.find((message) => message.kind === 'response' && message.id === 's1')).toMatchObject(
+      { result: { status: { state: 'stopped' } } },
+    );
   });
 });
