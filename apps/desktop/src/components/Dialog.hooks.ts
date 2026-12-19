@@ -62,10 +62,24 @@ export function useModalDialog(
     const dialog = ref.current;
     if (!open || dialog === null) return undefined;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    openModal(dialog);
-    pushModal(dialog);
-    initialFocus(dialog).focus();
+    let cancelled = false;
+    let shown = false;
+    const show = () => {
+      if (cancelled) return;
+      shown = true;
+      openModal(dialog);
+      pushModal(dialog);
+      initialFocus(dialog).focus();
+    };
+    // Child effects run before parent effects. A dialog nested in one that is not open yet waits
+    // a microtask, so showModal runs outer first: the native top layer then matches document
+    // order and the modal stack is pushed on the real open.
+    const container = dialog.parentElement?.closest('dialog') ?? null;
+    if (container !== null && !container.open) queueMicrotask(show);
+    else show();
     return () => {
+      cancelled = true;
+      if (!shown) return;
       popModal(dialog);
       closeModal(dialog);
       // With no target at all the browser drops focus to the body on its own.
@@ -82,12 +96,11 @@ export function useModalDialog(
         onClose();
         return;
       }
-      if (
-        event.key === 'Tab' &&
-        trapTab(event.currentTarget, event.shiftKey, document.activeElement)
-      ) {
-        event.preventDefault();
-      }
+      if (event.key !== 'Tab') return;
+      if (!trapTab(event.currentTarget, event.shiftKey, document.activeElement)) return;
+      event.preventDefault();
+      // The outer dialog's trap must not run on the same Tab.
+      event.stopPropagation();
     },
     [onClose],
   );
