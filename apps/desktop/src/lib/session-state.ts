@@ -82,7 +82,10 @@ export type TurnStatus =
 /** A command about a selected element: its context, and the images sent with it. */
 export interface CommandRequest {
   readonly selection: SelectionContext;
-  /** Kept in memory only, so Try again can send the crop again; a stored turn has none. */
+  /**
+   * Kept in memory only while the turn runs or after it failed, so Try again can send the crop
+   * again; a turn that ended and a stored turn have none.
+   */
   readonly images: readonly TurnImage[];
 }
 
@@ -367,6 +370,8 @@ function foldTurn(turn: Turn, event: SessionEvent, receivedAt?: number): Turn {
     case 'done':
       return {
         ...closeOpenRequests(turn, 'cancelled'),
+        // Only a failed turn offers Try again, so an ended turn lets its crop go.
+        request: turn.request === null ? null : { ...turn.request, images: [] },
         status: event.reason,
         result: event.result ?? null,
         durationMs: event.durationMs,
