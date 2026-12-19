@@ -27,18 +27,32 @@ export type ProposalFile = z.infer<typeof ProposalFileSchema>;
 export const ProposalViewSchema = z.enum(['proposed', 'pre-turn']);
 export type ProposalView = z.infer<typeof ProposalViewSchema>;
 
+/** What the working tree shows now: `switching` while a Compare or Discard was cut short. */
+export const ProposalShownSchema = z.enum(['proposed', 'pre-turn', 'switching']);
+export type ProposalShown = z.infer<typeof ProposalShownSchema>;
+
+/**
+ * `pending` waits for Apply, Compare or Discard. `failed` is a turn whose change could not be
+ * captured (files and patch are empty); it can only be discarded, back to the pre-turn tree.
+ */
+export const ProposalStatusSchema = z.enum(['pending', 'failed']);
+export type ProposalStatus = z.infer<typeof ProposalStatusSchema>;
+
 export const ProposalSchema = z.strictObject({
   id: ProposalIdSchema,
   projectId: ProjectIdSchema,
+  status: ProposalStatusSchema,
   /** The prompt of the turn that made the change. */
   prompt: z.string(),
   createdAt: z.iso.datetime(),
-  view: ProposalViewSchema,
+  view: ProposalShownSchema,
   files: z.array(ProposalFileSchema),
   /** The unified diff (git's binary format for binary files), pre-turn to proposed. */
   patch: z.string(),
   /** True when the diff was longer than the wire carries; the files list is still complete. */
   patchTruncated: z.boolean(),
+  /** The turn changed a `.gitignore` or the local exclude file; worth a look before Apply. */
+  changesIgnoreRules: z.boolean(),
 });
 export type Proposal = z.infer<typeof ProposalSchema>;
 
@@ -54,7 +68,11 @@ export const ProposalRefParamsSchema = z.strictObject({
   proposalId: ProposalIdSchema,
 });
 
-/** Apply makes one commit in the project's git history. */
+/**
+ * Apply makes one commit in the project's git history with the changed files as they were on
+ * disk after the turn (any uncommitted edits the person had in those files before the turn are
+ * part of it).
+ */
 export const ProposalsApplyResultSchema = z.object({
   commit: z.string().regex(/^[0-9a-f]{40,64}$/),
 });

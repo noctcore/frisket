@@ -665,6 +665,8 @@ pub enum WireErrorProjectCode {
     ProposalPending,
     #[serde(rename = "unknown-proposal")]
     UnknownProposal,
+    #[serde(rename = "proposal-conflict")]
+    ProposalConflict,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

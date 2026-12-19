@@ -49,6 +49,12 @@ export const ProjectErrorCodeSchema = z.enum([
   'proposal-pending',
   /** No proposal with this id is waiting in the project. */
   'unknown-proposal',
+  /**
+   * The proposal cannot be applied, compared or discarded without losing work: files changed
+   * after the turn, a commit after the turn touched the same files, or they have staged changes.
+   * The message names the files.
+   */
+  'proposal-conflict',
 ]);
 export type ProjectErrorCode = z.infer<typeof ProjectErrorCodeSchema>;
 
