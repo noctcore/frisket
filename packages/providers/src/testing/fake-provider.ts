@@ -1,4 +1,9 @@
-import type { ModelDescriptor, ProviderCapabilities, ProviderDetection } from '@frisket/contracts';
+import type {
+  ModelDescriptor,
+  PermissionPreview,
+  ProviderCapabilities,
+  ProviderDetection,
+} from '@frisket/contracts';
 
 import { AgentProvider } from '../agent-provider.ts';
 import { ProviderError } from '../errors.ts';
@@ -22,6 +27,7 @@ export interface FakePermissionStep {
   readonly toolName: string;
   readonly input: unknown;
   readonly paths?: readonly string[];
+  readonly preview?: PermissionPreview;
 }
 
 /** One scripted step: an event to emit, an error to throw, or a permission to ask. */
@@ -161,6 +167,7 @@ class FakeSession extends ProviderSession {
       toolName: step.toolName,
       input: step.input,
       ...(step.paths === undefined ? {} : { paths: step.paths }),
+      ...(step.preview === undefined ? {} : { preview: step.preview }),
     });
     if (!answer.allow) {
       throw new ProviderError('provider-failure', `permission denied: ${answer.reason}`, {

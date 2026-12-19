@@ -1,9 +1,18 @@
 import { join } from 'node:path';
 
-import { type SessionEvent, SessionEventSchema } from '@frisket/contracts';
+import {
+  PERMISSION_PREVIEW_MAX_CHARS,
+  type SessionEvent,
+  SessionEventSchema,
+} from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { type PermissionAnswer, isInsideFolder, summarizeInput } from './permission-broker.ts';
+import {
+  boundPreview,
+  isInsideFolder,
+  type PermissionAnswer,
+  summarizeInput,
+} from './permission-broker.ts';
 import {
   ProviderSession,
   type TurnContext,
@@ -77,23 +86,70 @@ describe('permission requests', () => {
     expect(events.map((event) => event.type)).toEqual([
       'started',
       'permission-request',
+      'permission-resolved',
       'tool-use',
       'text',
       'done',
     ]);
+    expect(events.find((event) => event.type === 'permission-resolved')).toMatchObject({
+      requestId: request.requestId,
+      outcome: 'allow-once',
+      turnId: 1,
+    });
     await session.close();
   });
 
-  it('fail the turn as answered when the reply denies it', async () => {
-    const { session } = await open(provider([write]));
+  it('carry the timeout and a bounded preview on the request', async () => {
+    const long = 'x'.repeat(PERMISSION_PREVIEW_MAX_CHARS + 10);
+    const step: FakeStep = {
+      type: 'permission',
+      toolName: 'Bash',
+      input: { command: long },
+      preview: { kind: 'command', command: long, truncated: false },
+    };
+    const { session } = await open(provider([step], 1_234));
     const handle = session.send({ text: 'go' });
     const request = await nextRequest(session);
-    session.replyPermission(request.requestId, 'deny', 'not in this project');
-    expect(await handle.finished).toMatchObject({
-      type: 'error',
-      code: 'provider-failure',
-      message: 'permission denied: not in this project',
+    expect(request.timeoutMs).toBe(1_234);
+    expect(request.preview).toEqual({
+      kind: 'command',
+      command: 'x'.repeat(PERMISSION_PREVIEW_MAX_CHARS),
+      truncated: true,
     });
+    session.replyPermission(request.requestId, 'deny');
+    await handle.finished;
+    await session.close();
+  });
+
+  it.each([
+    ['deny', 'deny'],
+    ['allow-session', 'allow-session'],
+  ] as const)('record a %s reply as the resolved outcome', async (decision, outcome) => {
+    const { session, events } = await open(provider([write]));
+    const handle = session.send({ text: 'go' });
+    const request = await nextRequest(session);
+    session.replyPermission(request.requestId, decision);
+    await handle.finished;
+    expect(events.filter((event) => event.type === 'permission-resolved')).toEqual([
+      expect.objectContaining({ requestId: request.requestId, outcome }),
+    ]);
+    await session.close();
+  });
+
+  it('ask again after the session forgets its approvals', async () => {
+    const { session, events } = await open(provider([write]));
+    const first = session.send({ text: 'go' });
+    session.replyPermission((await nextRequest(session)).requestId, 'allow-session');
+    await first.finished;
+    await session.send({ text: 'go' }).finished;
+    expect(events.filter((event) => event.type === 'permission-request')).toHaveLength(1);
+
+    session.forgetApprovals();
+    const third = session.send({ text: 'go' });
+    const asked = await nextRequest(session);
+    expect(asked.toolName).toBe('Write');
+    session.replyPermission(asked.requestId, 'deny');
+    await third.finished;
     await session.close();
   });
 
@@ -110,6 +166,12 @@ describe('permission requests', () => {
       1,
     );
     expect(events.some((event) => event.type === 'text')).toBe(false);
+    const types = events.map((event) => event.type);
+    expect(types.indexOf('permission-resolved')).toBeLessThan(types.indexOf('error'));
+    expect(events.find((event) => event.type === 'permission-resolved')).toMatchObject({
+      requestId: request.requestId,
+      outcome: 'timed-out',
+    });
     expect(session.state).toBe('idle');
     expect(() => {
       session.replyPermission(request.requestId, 'allow-once');
@@ -212,11 +274,13 @@ describe('permission requests', () => {
   });
 
   it('deny a pending request when the turn is interrupted', async () => {
-    const { session } = await open(provider([write]));
+    const { session, events } = await open(provider([write]));
     const handle = session.send({ text: 'go' });
     const request = await nextRequest(session);
     await session.interrupt();
     expect(await handle.finished).toMatchObject({ type: 'done', reason: 'interrupted' });
+    expect(events.map((event) => event.type).slice(-2)).toEqual(['permission-resolved', 'done']);
+    expect(events.at(-2)).toMatchObject({ outcome: 'cancelled' });
     expect(() => {
       session.replyPermission(request.requestId, 'allow-once');
     }).toThrow(expect.objectContaining({ code: 'invalid-input' }) as Error);
@@ -240,6 +304,29 @@ describe('permission requests', () => {
       session.replyPermission('perm-404', 'deny');
     }).toThrow(expect.objectContaining({ code: 'invalid-input' }) as Error);
     await session.close();
+  });
+});
+
+describe('boundPreview', () => {
+  it('cut each file-write text and the path, and say so', () => {
+    const big = 'y'.repeat(PERMISSION_PREVIEW_MAX_CHARS + 1);
+    const bounded = boundPreview({
+      kind: 'file-write',
+      path: 'p'.repeat(2_000),
+      before: big,
+      after: 'small',
+      truncated: false,
+    });
+    expect(bounded).toMatchObject({ after: 'small', truncated: true });
+    expect(bounded.kind === 'file-write' && bounded.before?.length).toBe(
+      PERMISSION_PREVIEW_MAX_CHARS,
+    );
+    expect(bounded.kind === 'file-write' && bounded.path.length).toBe(1_000);
+  });
+
+  it('leave a short preview as it is', () => {
+    const preview = { kind: 'command', command: 'ls', truncated: false } as const;
+    expect(boundPreview(preview)).toEqual(preview);
   });
 });
 

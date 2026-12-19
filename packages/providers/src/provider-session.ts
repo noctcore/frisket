@@ -18,7 +18,10 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** An event a provider emits during a turn. The base class adds the session and turn ids. */
 export type TurnEventDraft = DistributiveOmit<
-  Exclude<SessionEvent, { type: 'started' | 'done' | 'error' | 'permission-request' }>,
+  Exclude<
+    SessionEvent,
+    { type: 'started' | 'done' | 'error' | 'permission-request' | 'permission-resolved' }
+  >,
   'sessionId' | 'turnId'
 >;
 
@@ -253,6 +256,14 @@ export abstract class ProviderSession {
   }
 
   /**
+   * Forget every "allow for this session" answer, so each later tool call asks again. The shell
+   * calls it when the person switches to the mode that always asks.
+   */
+  forgetApprovals(): void {
+    this.permissions.forgetApprovals();
+  }
+
+  /**
    * Interrupt any running turn, release the provider's resources (waiting at most `disposeMs`)
    * and end the event stream.
    */
@@ -339,6 +350,11 @@ export abstract class ProviderSession {
             signal: controller.signal,
             emit: (draft) => {
               if (!controller.signal.aborted) this.channel.push({ ...draft, ...ids });
+            },
+            // Pushed even after an abort: the broker settles before the terminal event, and a
+            // transcript must record how every request it showed ended.
+            resolved: (draft) => {
+              this.channel.push({ ...draft, ...ids });
             },
             fail: (error) => {
               turn.failure ??= error;
