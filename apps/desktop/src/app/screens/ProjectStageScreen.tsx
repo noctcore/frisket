@@ -4,6 +4,7 @@ import { useRouteContext } from '@tanstack/react-router';
 import { Panel } from '../../components/index.ts';
 import { AgentPanel } from '../../features/agent/AgentPanel.tsx';
 import { Workspace } from '../../features/proofs/Workspace.tsx';
+import { useReviewProposal } from '../../features/proposals/ReviewProposal.hooks.ts';
 import { PANEL_LABELS, type PanelId, STAGE_LABELS } from '../stages.ts';
 import { useProjectFolder, useRememberRoute } from './ProjectStageScreen.hooks.ts';
 import { ScreenTitle } from './ScreenTitle.tsx';
@@ -31,6 +32,7 @@ export function ProjectStageScreen({ projectId, stage, panel }: ProjectStageScre
   useRememberRoute(projectId, { stage, panel });
   const { client } = useRouteContext({ from: '__root__' });
   const folder = useProjectFolder(client, projectId);
+  const reviewProposal = useReviewProposal(client, projectId, panel);
   return (
     // The stage comes first in the document so its h1 precedes the panels' h2s; on wide windows
     // the order puts the rail panel beside the rail and the agent on the right, as in the design.
@@ -60,6 +62,7 @@ export function ProjectStageScreen({ projectId, stage, panel }: ProjectStageScre
         projectId={projectId}
         cwd={folder.status === 'open' ? folder.rootPath : null}
         folderProblem={folder.status === 'failed' ? folder.message : null}
+        onReviewProposal={reviewProposal}
         className="flex h-[560px] flex-col lg:order-3 lg:basis-full xl:sticky xl:top-3 xl:h-[calc(100dvh-96px)] xl:w-[380px] xl:shrink-0 xl:basis-auto"
       />
       {stage === 'design' ? null : (

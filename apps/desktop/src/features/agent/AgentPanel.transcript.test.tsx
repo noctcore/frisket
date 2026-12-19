@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
-import { DEFAULT_SETTINGS, type MethodName, type TranscriptLine } from '@frisket/contracts';
+import {
+  DEFAULT_SETTINGS,
+  type MethodName,
+  type Proposal,
+  type TranscriptLine,
+} from '@frisket/contracts';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
@@ -23,8 +28,16 @@ const STORED: TranscriptLine[] = [
     })),
 ];
 
-function setup(lines: TranscriptLine[] = STORED, failRead = false) {
-  let listener: (signal: SidecarSignal) => void = () => undefined;
+function setup(
+  lines: TranscriptLine[] = STORED,
+  failRead = false,
+  waiting: Proposal | null = null,
+) {
+  // Every subscriber hears each signal, as on the real transports (the proposals listen too).
+  const listeners = new Set<(signal: SidecarSignal) => void>();
+  const listener = (signal: SidecarSignal) => {
+    for (const next of listeners) next(signal);
+  };
   let sessions = 0;
   const calls: [MethodName, unknown][] = [];
   const answers: Partial<Record<MethodName, () => unknown>> = {
@@ -40,6 +53,7 @@ function setup(lines: TranscriptLine[] = STORED, failRead = false) {
     },
     'session.send': () => ({ turnId: 1 }),
     'session.close': () => ({}),
+    'proposals.list': () => ({ proposals: waiting === null ? [] : [waiting] }),
   };
   const transport: SidecarTransport = {
     name: 'test',
@@ -52,12 +66,15 @@ function setup(lines: TranscriptLine[] = STORED, failRead = false) {
       }
     },
     subscribe: (next) => {
-      listener = next;
-      return () => undefined;
+      listeners.add(next);
+      return () => listeners.delete(next);
     },
   };
   const client = new SidecarClient(transport);
-  const panel = <AgentPanel client={client} cwd={CWD} projectId="p1" />;
+  const onReviewProposal = vi.fn();
+  const panel = (
+    <AgentPanel client={client} cwd={CWD} projectId="p1" onReviewProposal={onReviewProposal} />
+  );
   const view = render(panel);
   const sent = (method: MethodName) => calls.filter(([name]) => name === method);
   const status = (payload: unknown) => {
@@ -70,12 +87,69 @@ function setup(lines: TranscriptLine[] = STORED, failRead = false) {
     view.unmount();
     render(panel);
   };
-  return { sent, status, leaveAndReturn, user: userEvent.setup() };
+  const event = (payload: unknown) => {
+    act(() => {
+      listener({ channel: 'event', payload });
+    });
+  };
+  return { sent, status, event, leaveAndReturn, onReviewProposal, user: userEvent.setup() };
 }
 
 const conversation = () => screen.getByRole('region', { name: 'Conversation' });
 
 describe('AgentPanel with a stored conversation', () => {
+  it('shows a proposal note in an empty conversation', async () => {
+    const { event, sent } = setup([]);
+    await waitFor(() => {
+      expect(sent('proposals.list')).toHaveLength(1);
+    });
+    event({
+      type: 'proposals.changed',
+      projectId: 'p1',
+      prompt: 'Tighten the footer spacing',
+      appliedCommit: '0123456789abcdef0123456789abcdef01234567',
+    });
+    expect(
+      await within(conversation()).findByText('Applied directly as commit 0123456.'),
+    ).toBeTruthy();
+  });
+
+  it('says a proposal waits, opens it for review and notes Apply directly after its turn', async () => {
+    const waiting: Proposal = {
+      id: 'proposal-0001',
+      projectId: 'p1',
+      status: 'pending',
+      prompt: 'Tighten the footer spacing',
+      createdAt: '2026-12-19T10:00:00.000Z',
+      view: 'proposed',
+      files: [{ path: 'app/src/Footer.tsx', change: 'modified' }],
+      patch: '',
+      patchTruncated: false,
+      changesIgnoreRules: false,
+      recovered: false,
+    };
+    const { event, onReviewProposal, user } = setup(STORED, false, waiting);
+    const notice = await screen.findByText(/1 file waits for review\./);
+    // The composer keeps the draft but cannot send, and says why.
+    const field = screen.getByRole('textbox');
+    expect(field.getAttribute('aria-describedby')).toContain(notice.id);
+
+    await user.click(
+      within(notice.parentElement ?? document.body).getByRole('button', { name: 'Review' }),
+    );
+    expect(onReviewProposal).toHaveBeenCalledTimes(1);
+    event({
+      type: 'proposals.changed',
+      projectId: 'p1',
+      prompt: 'Tighten the footer spacing',
+      appliedCommit: '0123456789abcdef0123456789abcdef01234567',
+    });
+    const note = await within(conversation()).findByText('Applied directly as commit 0123456.');
+    // Placed after the turn that made the change, not at the end of the chat.
+    const turn = within(conversation()).getByText('Tighten the footer spacing');
+    expect(turn.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows the stored turns when the project opens', async () => {
     const { sent } = setup();
     await waitFor(() => {

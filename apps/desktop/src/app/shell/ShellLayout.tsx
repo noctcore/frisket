@@ -1,10 +1,11 @@
-import { Outlet, useMatches } from '@tanstack/react-router';
+import { Outlet, useMatches, useRouteContext } from '@tanstack/react-router';
 import {
   Activity,
   BookOpen,
   Braces,
   Camera,
   FileText,
+  GitCompareArrows,
   GitPullRequest,
   House,
   Layers,
@@ -18,6 +19,8 @@ import {
 import type { ReactNode } from 'react';
 
 import { DotTable, SkipLink, Rail, type RailItem } from '../../components/index.ts';
+import { useProposals } from '../../features/proposals/Proposals.hooks.ts';
+import { useReviewProposal } from '../../features/proposals/ReviewProposal.hooks.ts';
 import {
   CORE_PANELS,
   isStage,
@@ -55,7 +58,15 @@ const APP_ITEMS: readonly RailItem[] = [
   { id: 'settings', label: 'Settings', icon: <Settings /> },
 ];
 const CORE_ITEMS = CORE_PANELS.map(panelItem);
-const HOME_ITEM: readonly RailItem[] = [{ id: 'home', label: 'Home', icon: <House /> }];
+const HOME_ITEM: RailItem = { id: 'home', label: 'Home', icon: <House /> };
+/** Shown while a proposal waits in the project: dashed, as every proposal is. */
+const REVIEW_ITEM: RailItem = {
+  id: 'review',
+  label: 'Review',
+  icon: <GitCompareArrows />,
+  description: 'the waiting proposal',
+  dashed: true,
+};
 
 /**
  * Home, settings and the project stages: the top bar, the 64 px rail floating on the left and the
@@ -70,6 +81,9 @@ export function ShellLayout() {
   const { projectId, stage } = location;
   const inProject = projectId !== undefined && isStage(stage);
   const panel = inProject ? panelOn(stage, location.panel) : 'pages';
+  const { client } = useRouteContext({ from: '__root__' });
+  const waiting = useProposals(client, inProject ? projectId : null).proposal !== null;
+  const reviewProposal = useReviewProposal(client, projectId, panel);
   const appCurrent = useMatches({
     select: (matches) =>
       matches.some((match) => match.routeId.endsWith('/settings')) ? 'settings' : 'home',
@@ -80,10 +94,11 @@ export function ShellLayout() {
       currentKind="true"
       core={CORE_ITEMS}
       stage={STAGE_PANELS[stage].map(panelItem)}
-      footer={HOME_ITEM}
+      footer={waiting ? [REVIEW_ITEM, HOME_ITEM] : [HOME_ITEM]}
       current={panel}
       onSelect={(id) => {
         if (id === 'home') openApp(id);
+        else if (id === 'review') reviewProposal();
         else openPanel(id);
       }}
     />

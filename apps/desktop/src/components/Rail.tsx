@@ -7,6 +7,10 @@ export interface RailItem {
   /** A short visible label, one word: the rail is for recognition, not recall. */
   readonly label: string;
   readonly icon: ReactNode;
+  /** Read after the label by screen readers, for a label that is short on purpose. */
+  readonly description?: string;
+  /** A dashed outline: the item stands for a proposal, which is dashed everywhere. */
+  readonly dashed?: boolean;
 }
 
 export interface RailProps {
@@ -43,6 +47,7 @@ function RailGroup({ items, current, onSelect, currentKind }: RailGroupProps) {
         <button
           type="button"
           aria-current={active ? currentKind : undefined}
+          data-dashed={item.dashed === true ? '' : undefined}
           onClick={() => {
             onSelect(item.id);
           }}
@@ -50,11 +55,16 @@ function RailGroup({ items, current, onSelect, currentKind }: RailGroupProps) {
             'rail-item press focus-ring flex w-14 flex-col items-center gap-1 rounded-node-sm border px-1 py-2 text-sm leading-none [&_svg]:size-[18px]',
             active
               ? 'border-line-2 bg-surface-3 font-medium text-ink'
-              : 'border-transparent text-ink-2 hover:bg-surface-2 hover:text-ink',
+              : item.dashed === true
+                ? 'border-dashed border-ink-3 text-ink hover:bg-surface-2'
+                : 'border-transparent text-ink-2 hover:bg-surface-2 hover:text-ink',
           )}
         >
           <span aria-hidden="true">{item.icon}</span>
           {item.label}
+          {item.description === undefined ? null : (
+            <span className="sr-only"> {item.description}</span>
+          )}
         </button>
       </li>
     );
