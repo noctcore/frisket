@@ -20,7 +20,7 @@ export function ProposalModeField({ value, onChange }: ProposalModeFieldProps) {
       value={value}
       defaultValue="propose-first"
       onChange={onChange}
-      footnote="Either way every change is one git commit you can undo, and the next request waits until the last change is applied or discarded."
+      footnote="Either way an applied change is one git commit, and the next request waits until the last change is applied or discarded."
     />
   );
 }
