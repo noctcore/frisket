@@ -52,7 +52,7 @@ export function useProviderDetection(client: SidecarClient): {
   return { state, retry };
 }
 
-function platformString(): string {
+export function platformString(): string {
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
   return nav.userAgentData?.platform ?? nav.platform;
 }

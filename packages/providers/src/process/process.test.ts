@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveInvocation } from './command-runner.ts';
+import { createCommandRunner, resolveInvocation } from './command-runner.ts';
 import { findExecutable } from './find-executable.ts';
 import { buildSubprocessEnv } from './subprocess-env.ts';
 
@@ -72,6 +72,18 @@ describe('resolveInvocation', () => {
       file: '/usr/local/bin/claude',
       args: ['--version'],
       verbatim: false,
+    });
+  });
+});
+
+describe('createCommandRunner', () => {
+  it('turns a program that cannot run safely into a failure result instead of throwing', async () => {
+    const run = createCommandRunner('win32');
+    await expect(run('C:\\100%\\tool.bat', ['--version'])).resolves.toEqual({
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      failure: 'A .cmd or .bat path with % cannot run safely through cmd.exe.',
     });
   });
 });

@@ -41,6 +41,7 @@ export function AgentSection({
       id="agent"
       title="Agent"
       saveState={saveState}
+      idleStatus="Changes save as you make them, except the Claude path, which has its own Save"
       description={
         <>
           I run every prompt through the Claude CLI already signed in on this computer. Frisket

@@ -172,6 +172,15 @@ describe('the agent section', () => {
     );
   });
 
+  it('does not promise that every change saves itself, since the Claude path has a Save', async () => {
+    await setup();
+    expect(
+      screen.getByText(
+        'Changes save as you make them, except the Claude path, which has its own Save',
+      ).textContent,
+    ).toContain('own Save');
+  });
+
   it('saves the model as it changes, by keyboard, and says so', async () => {
     const { user, updates } = await setup();
     const model = await screen.findByRole('combobox', { name: 'Model' });

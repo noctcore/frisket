@@ -8,6 +8,8 @@ export interface SettingsSectionProps {
   readonly title: string;
   readonly description: ReactNode;
   readonly saveState: SaveState;
+  /** What the save status says before anything was saved. */
+  readonly idleStatus?: string;
   readonly children: ReactNode;
 }
 
@@ -17,6 +19,7 @@ export function SettingsSection({
   title,
   description,
   saveState,
+  idleStatus,
   children,
 }: SettingsSectionProps) {
   return (
@@ -29,7 +32,10 @@ export function SettingsSection({
           <h2 id={`${id}-title`} className="text-lg font-semibold text-ink">
             {title}
           </h2>
-          <SaveStatus state={saveState} />
+          <SaveStatus
+            state={saveState}
+            {...(idleStatus === undefined ? {} : { idle: idleStatus })}
+          />
         </div>
         <p className="max-w-prose text-sm text-ink-2">{description}</p>
       </header>
