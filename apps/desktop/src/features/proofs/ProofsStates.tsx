@@ -2,6 +2,7 @@ import type { DevServerStatus } from '@frisket/contracts';
 import { CircleAlert, RotateCw } from 'lucide-react';
 
 import { Button, ProgressBar } from '../../components/index.ts';
+import { useScrolledToEnd } from './ProofsStates.hooks.ts';
 import { asSentence, plainLogLine } from './log-text.ts';
 
 /** What the starting state says for each step before the server answers. */
@@ -55,6 +56,7 @@ export interface ProofsFailedProps {
 /** One failure state for the whole canvas, with the log tail and a way to start again. */
 export function ProofsFailed({ title, message, lines, onRestart }: ProofsFailedProps) {
   const log = lines.map(plainLogLine).join('\n');
+  const logRef = useScrolledToEnd(log);
   const hint =
     lines.length === 0
       ? ''
@@ -82,6 +84,7 @@ export function ProofsFailed({ title, message, lines, onRestart }: ProofsFailedP
         <div className="flex flex-col gap-1.5">
           <h3 className="text-sm font-medium text-ink">Last lines of the log</h3>
           <pre
+            ref={logRef}
             tabIndex={0}
             aria-label="Log tail"
             className="mono max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-node border border-line bg-surface-2 p-3 leading-5 text-ink-2"
