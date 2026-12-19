@@ -110,23 +110,36 @@ export const PermissionGrantScopeSchema = z.enum(['exact-command', 'project-file
 export type PermissionGrantScope = z.infer<typeof PermissionGrantScopeSchema>;
 
 /**
- * Characters that change how text is shown without being visible: bidi overrides and isolates,
- * zero-width characters, the byte order mark, and control characters other than tab and line
- * feed (ESC included). A prompt shows them as escapes and refuses a session approval for text
- * that has them.
+ * One character that does not show as itself: controls (C0 and C1, other than tab and line
+ * feed), format characters (bidi marks, overrides and isolates, zero-width characters, the soft
+ * hyphen, tag characters), line and paragraph separators, private use characters, every default
+ * ignorable code point (variation selectors, Hangul fillers), the braille blank, and any space
+ * other than the ASCII one (no-break and narrow spaces, em and ideographic spaces).
  */
-export const HIDDEN_CHARACTER_PATTERN =
-  // eslint-disable-next-line no-control-regex -- matching control characters is the point.
-  /[\u0000-\u0008\u000B-\u001F\u007F\u200B-\u200D\u2060\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+export const HIDDEN_CHARACTER_SOURCE =
+  '(?![\\t\\n])[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Co}\\p{Default_Ignorable_Code_Point}\\u2800]|(?! )\\p{Zs}';
 
-/** More than this many spaces or tabs in a row can push the rest of a line out of view. */
+/** More than this many blanks in a row can push the rest of a line out of view. */
 export const MAX_VISIBLE_BLANK_RUN = 8;
 
-const BLANK_RUN_PATTERN = new RegExp(`[ \\t]{${String(MAX_VISIBLE_BLANK_RUN + 1)},}`, 'u');
+/** A run of blanks (any space, or tab) long enough to push what follows out of view. */
+export const BLANK_RUN_SOURCE = `(?:(?!\\n)[\\p{Zs}\\t]){${String(MAX_VISIBLE_BLANK_RUN + 1)},}`;
+
+/**
+ * A fresh global pattern that finds, in order, each blank run (group `blank`) and each other
+ * hidden character (group `hidden`). The prompt and the broker share it, so what the prompt
+ * marks is exactly what refuses a session approval.
+ */
+export function hiddenTextPattern(): RegExp {
+  return new RegExp(`(?<blank>${BLANK_RUN_SOURCE})|(?<hidden>${HIDDEN_CHARACTER_SOURCE})`, 'gu');
+}
+
+const HIDDEN_TEXT = hiddenTextPattern();
 
 /** True when `text` has hidden characters or a blank run long enough to hide what follows. */
 export function hasHiddenCharacters(text: string): boolean {
-  return HIDDEN_CHARACTER_PATTERN.test(text) || BLANK_RUN_PATTERN.test(text);
+  HIDDEN_TEXT.lastIndex = 0;
+  return HIDDEN_TEXT.test(text);
 }
 
 /**
@@ -139,7 +152,9 @@ export function hasHiddenCharacters(text: string): boolean {
  * That check has limits: it is lexical, so a symlink inside the project that points outside it is
  * not detected; Glob patterns and MCP tool inputs are not checked; and Bash commands are never
  * path-checked. A session approval is narrow (see {@link PermissionGrantScopeSchema}): for Bash
- * it covers only the identical command string, so it never grants a shell.
+ * it covers only the identical command string. That command still runs whatever the project's
+ * scripts say when it runs, so combined with a file approval for those scripts it reaches as far
+ * as they do.
  */
 export const SessionPermissionRequestEventSchema = z.object({
   type: z.literal('permission-request'),
