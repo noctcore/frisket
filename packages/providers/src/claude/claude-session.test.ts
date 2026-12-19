@@ -257,6 +257,9 @@ describe('ClaudeSession', () => {
       grantScope: 'exact-command',
       grantKey: 'ls -la',
     });
+    expect(grantOf('Bash', { command: 'ls -la', run_in_background: true }).grantKey).not.toBe(
+      'ls -la',
+    );
     expect(grantOf('Write', {})).toEqual({ grantScope: 'project-files' });
     expect(grantOf('NotebookEdit', {})).toEqual({ grantScope: 'project-files' });
     expect(grantOf('WebFetch', {})).toEqual({ grantScope: 'tool' });

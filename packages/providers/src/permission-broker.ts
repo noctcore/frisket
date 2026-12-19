@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
   hasHiddenCharacters,
@@ -129,9 +130,80 @@ export function boundPreview(preview: PermissionPreview): PermissionPreview {
 /** Folders whose files run as code through git or hold Frisket's own state: never pre-approved. */
 const PROTECTED_FOLDERS = new Set(['.git', '.frisket']);
 
-/** True when `path` has a `.git` or `.frisket` folder anywhere in it. */
+/**
+ * A path segment as Windows resolves it: no `:stream` suffix, no trailing dots or spaces, lower
+ * case. `.git::$INDEX_ALLOCATION`, `.git.` and `.GIT ` all name `.git` there.
+ */
+function windowsName(segment: string): string {
+  const colon = segment.indexOf(':');
+  const base = colon === -1 ? segment : segment.slice(0, colon);
+  return base.replace(/[. ]+$/, '').toLowerCase();
+}
+
+/** An 8.3 short name such as `GIT~1` or `FRISKE~1`: it could name any folder, so it asks. */
+const SHORT_NAME = /~\d+$/;
+
+/**
+ * True when `path` may name a `.git` or `.frisket` folder or something inside one, judged by its
+ * text the way git judges `.git` on NTFS: per segment, a stream suffix and trailing dots and
+ * spaces are dropped before comparing without case, and any 8.3 short name counts. A drive
+ * letter (`C:`) is not a segment that can match.
+ */
 export function isProtectedPath(path: string): boolean {
-  return path.split(/[\\/]/).some((segment) => PROTECTED_FOLDERS.has(segment.toLowerCase()));
+  return path.split(/[\\/]/).some((segment) => {
+    if (/^[a-z]:$/i.test(segment)) return false;
+    const name = windowsName(segment);
+    return PROTECTED_FOLDERS.has(name) || SHORT_NAME.test(name);
+  });
+}
+
+/**
+ * `path` with links and junctions resolved (`fs.promises.realpath` is the native realpath),
+ * through its nearest ancestor that exists; `rest` is the part below it that does not exist yet.
+ * Null when nothing on the path exists.
+ */
+async function realNearest(path: string): Promise<{ real: string; rest: string } | null> {
+  let current = path;
+  let rest = '';
+  for (;;) {
+    try {
+      return { real: await realpath(current), rest };
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return null;
+      rest = rest === '' ? relative(parent, current) : `${relative(parent, current)}${sep}${rest}`;
+      current = parent;
+    }
+  }
+}
+
+const isWithin = (root: string, path: string): boolean => {
+  const rel = relative(root, path);
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+};
+
+/**
+ * True when a path reaches into the project's `.git` or `.frisket` folder through a link or
+ * junction: its nearest existing ancestor, with links resolved, lies in one of their real paths.
+ */
+export async function reachesProtectedFolder(
+  projectPath: string,
+  paths: readonly string[],
+): Promise<boolean> {
+  if (paths.length === 0) return false;
+  const roots = (
+    await Promise.all(
+      [...PROTECTED_FOLDERS].map((folder) => realNearest(resolve(projectPath, folder))),
+    )
+  ).flatMap((found) => (found?.rest === '' ? [found.real] : []));
+  if (roots.length === 0) return false;
+  for (const path of paths) {
+    const found = await realNearest(resolve(projectPath, path));
+    if (found === null) continue;
+    const real = found.rest === '' ? found.real : resolve(found.real, found.rest);
+    if (roots.some((root) => isWithin(root, real))) return true;
+  }
+  return false;
 }
 
 /** The text a person must read before approving: the command, or the path a file tool writes. */
@@ -180,19 +252,34 @@ export class PermissionBroker {
     if (outside !== undefined) {
       return Promise.resolve(deny(`${outside} is outside the project folder`));
     }
+    return this.decide(turn, request);
+  }
+
+  private async decide(
+    turn: PermissionTurn,
+    request: PermissionRequest,
+  ): Promise<PermissionAnswer> {
+    const paths = request.paths ?? [];
+    const touchesProtected =
+      paths.some(isProtectedPath) || (await reachesProtectedFolder(this.projectPath, paths));
+    if (turn.signal.aborted || request.signal?.aborted === true) {
+      return deny('the turn was interrupted');
+    }
     const scope = request.grantScope ?? 'tool';
     const preview = request.preview === undefined ? undefined : boundPreview(request.preview);
-    const touchesProtected = request.paths?.some(isProtectedPath) ?? false;
-    const grant = touchesProtected ? null : this.grantKey(request, scope);
+    // A path that does not read as what it is never rides on an earlier approval.
+    const unreadablePath = paths.some(hasHiddenCharacters);
+    const grant = touchesProtected || unreadablePath ? null : this.grantKey(request, scope);
     if (grant !== null && this.allowed.has(grant)) {
-      return Promise.resolve({ allow: true });
+      return { allow: true };
     }
     // A session approval needs the whole, plainly readable call in front of the person.
     const canAllowSession =
       grant !== null &&
       preview?.truncated !== true &&
       !previewTexts(preview).some(hasHiddenCharacters) &&
-      !(scope === 'exact-command' && hasHiddenCharacters(request.grantKey ?? ''));
+      // An exact command is approved only when the person saw that command in full.
+      (scope !== 'exact-command' || preview?.kind === 'command');
     this.counter += 1;
     const requestId = `perm-${String(this.counter)}`;
     return new Promise<PermissionAnswer>((done) => {
