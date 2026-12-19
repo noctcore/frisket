@@ -28,6 +28,18 @@ function fileOf(block: PermissionBlock): string | null {
     : null;
 }
 
+/**
+ * What the call acts on, for the line that records the answer: the command's first line, the
+ * file, or the tool name when there is no preview.
+ */
+export function requestTarget(block: PermissionBlock): string {
+  if (block.preview?.kind === 'command') {
+    return `${block.toolName} ${block.preview.command.split('\n')[0] ?? ''}`.trim();
+  }
+  const file = fileOf(block);
+  return file === null ? block.toolName : `${block.toolName} ${file}`;
+}
+
 /** What the agent wants to do, as a verb phrase: "run a command", "change index.html". */
 export function requestAction(block: PermissionBlock): string {
   if (SHELL_TOOLS.has(block.toolName)) return 'run a command';
@@ -66,7 +78,7 @@ export function outcomeText(outcome: PermissionOutcome, timeoutMs: number | null
     case 'allow-once':
       return 'Allowed once';
     case 'allow-session':
-      return 'Allowed for this session';
+      return 'Allowed for this chat';
     case 'deny':
       return 'Denied';
     case 'timed-out':
