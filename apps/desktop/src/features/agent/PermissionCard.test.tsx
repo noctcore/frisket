@@ -148,7 +148,9 @@ describe('PermissionCard cut values', () => {
       }),
     );
     expect(
-      screen.getByText('Cut short: 4,060 characters of the command are not shown.'),
+      screen.getByText(
+        'Cut short: 4,060 characters of the command are not shown, so it can only be allowed once.',
+      ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /for this chat/ })).toBeNull();
   });
