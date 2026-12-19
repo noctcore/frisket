@@ -77,6 +77,13 @@ const stop = installShutdown(sidecar, {
   log,
 });
 
+// A bug that throws outside a request must not leave dev servers or agent processes running:
+// log it and take the normal shutdown path, which stops them.
+process.on('uncaughtException', (error) => {
+  log(`sidecar: uncaught exception: ${error.stack ?? error.message}`);
+  void stop('uncaught exception');
+});
+
 sidecar.ready();
 pumpStdin(process.stdin, sidecar, log)
   .catch((error: unknown) => {

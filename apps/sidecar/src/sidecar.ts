@@ -83,7 +83,7 @@ export function createSidecar(
   grants: GrantStore = createGrantStore({ now }),
   makeDevServers: (emit: (event: SidecarEvent) => void) => DevServers = (emit) =>
     createDevServers({
-      projectRoot: async (projectId) => (await projects.open(projectId)).project.rootPath,
+      projectRoot: (projectId) => projects.rootOf(projectId),
       emit,
     }),
 ): Sidecar {
