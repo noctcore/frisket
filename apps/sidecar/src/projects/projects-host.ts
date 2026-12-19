@@ -97,6 +97,11 @@ export interface ProjectsHost {
   create(input: CreateProjectInput): Promise<OpenedProject>;
   list(): Promise<ProjectEntry[]>;
   open(projectId: string): Promise<OpenedProject>;
+  /**
+   * The root folder of a project the index knows and whose manifest reads, for the dev server.
+   * Read only: no lock, no scan, nothing saved (unlike `open`, which records the open).
+   */
+  rootOf(projectId: string): Promise<string>;
   rename(projectId: string, name: string): Promise<OpenedProject>;
   remove(projectId: string): Promise<void>;
   /** Check the saved projects folder again (it can be deleted or locked after it was chosen). */
@@ -771,6 +776,25 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
               : summaryOf(manifest, entry.rootPath, entry.lastOpenedAt),
           );
       });
+    },
+
+    async rootOf(projectId) {
+      const loaded = await deps.recents.load();
+      const entry = loaded.ok
+        ? loaded.recents.projects.find((project) => project.id === projectId)
+        : undefined;
+      if (entry === undefined) {
+        throw new ProjectOperationError('unknown-project', 'No project with this id is known.');
+      }
+      const item = await describe(entry);
+      if (item.manifest === null) {
+        const reason = item.reason ?? 'manifest-invalid';
+        throw new ProjectOperationError(
+          reason === 'folder-missing' ? 'folder-missing' : 'manifest-unusable',
+          UNAVAILABLE_MESSAGES[reason],
+        );
+      }
+      return item.entry.rootPath;
     },
 
     open(projectId) {

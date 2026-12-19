@@ -740,6 +740,27 @@ describe('projects.open', () => {
   });
 });
 
+describe('projects rootOf', () => {
+  it('returns the root without saving the index or moving the project in the list', async () => {
+    const projects = host();
+    const first = await projects.create({ name: 'First', templateId: 'landing' });
+    await projects.create({ name: 'Second', templateId: 'landing' });
+    const index = join(configDir, 'projects.json');
+    const before = await readFile(index, 'utf8');
+    expect(await projects.rootOf(first.project.id)).toBe(first.project.rootPath);
+    expect(await readFile(index, 'utf8')).toBe(before);
+    expect((await projects.list()).map((entry) => entry.name)).toEqual(['Second', 'First']);
+  });
+
+  it('fails like open for an unknown id and a damaged manifest', async () => {
+    const projects = host();
+    expect((await failure(projects.rootOf('nope'))).code).toBe('unknown-project');
+    const { project } = await projects.create({ name: 'A', templateId: 'landing' });
+    await writeFile(join(project.rootPath, 'project.json'), '[]');
+    expect((await failure(projects.rootOf(project.id))).code).toBe('manifest-unusable');
+  });
+});
+
 describe('projects.rename', () => {
   it('renames the manifest and the index but not the folder', async () => {
     const projects = host();

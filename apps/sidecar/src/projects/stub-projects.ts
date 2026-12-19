@@ -12,6 +12,7 @@ export function stubProjects(overrides: Partial<ProjectsHost> = {}): ProjectsHos
     create: unset,
     list: () => Promise.resolve([]),
     open: unset,
+    rootOf: unset,
     rename: unset,
     remove: unset,
     checkSavedProjectsFolder: unset,
