@@ -10,6 +10,13 @@ describe('pathIssueCopy', () => {
     expect(text).not.toContain('executable');
   });
 
+  it('says on Windows that the location could not be confirmed local, not only that it is a share', () => {
+    const text = pathIssueCopy('network-path', 'windows');
+    expect(text).toContain('cannot confirm');
+    expect(text).toContain('real location cannot be read');
+    expect(pathIssueCopy('network-path', 'macos')).toBe(PATH_ISSUE_COPY['network-path']);
+  });
+
   it('keeps the executable wording on macOS and Linux', () => {
     expect(pathIssueCopy('not-executable', 'macos')).toBe(PATH_ISSUE_COPY['not-executable']);
     expect(pathIssueCopy('not-executable', 'linux')).toContain('Make it executable');
