@@ -2,13 +2,16 @@ import type { PermissionDecision } from '@frisket/contracts';
 import { CircleAlert, Clock, ShieldCheck, ShieldOff, ShieldX } from 'lucide-react';
 import type { KeyboardEvent } from 'react';
 
+import { cx } from '../../components/cx.ts';
 import { Button } from '../../components/index.ts';
 import type { PermissionBlock } from '../../lib/session-state.ts';
 import {
   clock,
   folderName,
+  LAST_CALL_SECONDS,
   outcomeText,
   requestQuestion,
+  requestTarget,
   spokenDuration,
 } from './permission-copy.ts';
 import { usePermissionCard } from './PermissionCard.hooks.ts';
@@ -48,7 +51,9 @@ function Outcome({
     >
       <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${tone}`} />
       <span className={`shrink-0 ${tone}`}>{outcomeText(status, block.timeoutMs)}</span>
-      <span className="mono min-w-0 truncate text-ink-3">{block.toolName}</span>
+      <span className="mono min-w-0 truncate text-ink-3" title={requestTarget(block)}>
+        {requestTarget(block)}
+      </span>
     </p>
   );
 }
@@ -85,10 +90,15 @@ export function PermissionCard({ block, secondsLeft, allowSession, onReply }: Pe
           {requestQuestion(block)}
         </h4>
         {secondsLeft === null ? null : (
-          <p className="flex items-center gap-1 text-sm text-ink-3">
+          <p
+            className={cx(
+              'flex items-center gap-1 text-sm',
+              secondsLeft <= LAST_CALL_SECONDS ? 'text-warn' : 'text-ink-3',
+            )}
+          >
             <Clock aria-hidden="true" className="size-3.5 shrink-0" />
             {/* The live region reads the deadline; the ticking clock is for the eye only. */}
-            <span aria-hidden="true" className="mono tabular-nums">
+            <span aria-hidden="true" className="tabular-nums">
               {expired ? 'Denying now' : `Denied in ${clock(secondsLeft)}`}
             </span>
             {block.timeoutMs === null ? null : (
@@ -155,7 +165,7 @@ export function PermissionCard({ block, secondsLeft, allowSession, onReply }: Pe
               reply('allow-session');
             }}
           >
-            Allow for this session
+            Allow for this chat
           </Button>
         ) : null}
       </div>

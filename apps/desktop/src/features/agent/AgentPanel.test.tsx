@@ -535,7 +535,7 @@ describe('AgentPanel permission prompt', () => {
   it.each([
     ['Deny', 'deny', 'Denied'],
     ['Allow once', 'allow-once', 'Allowed once'],
-    ['Allow for this session', 'allow-session', 'Allowed for this session'],
+    ['Allow for this chat', 'allow-session', 'Allowed for this chat'],
   ] as const)('answers %s with session.permission-reply', async (label, decision, recorded) => {
     const { ask, push, user, sent } = setup();
     await ask('Build the site');
@@ -561,7 +561,7 @@ describe('AgentPanel permission prompt', () => {
     const allow = screen.getByRole('button', { name: 'Allow once' });
     allow.focus();
     await user.keyboard('{Enter}');
-    const session = screen.getByRole('button', { name: 'Allow for this session' });
+    const session = screen.getByRole('button', { name: 'Allow for this chat' });
     session.focus();
     await user.keyboard('{Enter}');
     expect(sent('session.permission-reply')).toHaveLength(0);
@@ -636,7 +636,7 @@ describe('AgentPanel permission prompt', () => {
     });
     push([bashRequest()]);
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Allow for this chat' })).toBeNull();
     });
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
   });

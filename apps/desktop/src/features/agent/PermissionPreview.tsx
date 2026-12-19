@@ -41,7 +41,10 @@ function Collapsible({
         id={id}
         className={cx(
           'w-full overflow-auto rounded-ctl border border-line bg-surface-2',
-          collapsed ? 'max-h-40 overflow-hidden' : 'max-h-96',
+          // Collapsed, the last lines fade out so the cut reads as "more below", not as an end.
+          collapsed
+            ? 'max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]'
+            : 'max-h-96',
         )}
       >
         {children}

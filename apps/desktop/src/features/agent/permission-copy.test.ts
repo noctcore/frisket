@@ -6,6 +6,7 @@ import {
   inProject,
   permissionAnnouncement,
   requestQuestion,
+  requestTarget,
   spokenDuration,
 } from './permission-copy.ts';
 
@@ -29,6 +30,16 @@ describe('permission copy', () => {
     expect(requestQuestion(block({ toolName: 'Bash', preview: null }))).toBe('Run this command?');
     expect(requestQuestion(block({ toolName: 'WebFetch', preview: null }))).toBe('Use WebFetch?');
     expect(inProject('/elsewhere/a', '/work/site')).toBe('/elsewhere/a');
+    expect(requestTarget(block())).toBe('Write about.html');
+    expect(
+      requestTarget(
+        block({
+          toolName: 'Bash',
+          preview: { kind: 'command', command: 'pnpm i\npnpm build', truncated: false },
+        }),
+      ),
+    ).toBe('Bash pnpm i');
+    expect(requestTarget(block({ toolName: 'Glob', preview: null }))).toBe('Glob');
   });
 
   it('says durations and clocks plainly', () => {
