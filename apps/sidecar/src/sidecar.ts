@@ -15,7 +15,7 @@ import { createDevServers, type DevServers } from './devserver/dev-servers.ts';
 import { createGrantStore, GrantError, type GrantStore } from './grants/grant-store.ts';
 import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
 import { ProjectOperationError } from './projects/errors.ts';
-import { createGitCommand, GitError } from './projects/git.ts';
+import { createGitPlumbing, GitError } from './projects/git.ts';
 import type { ProjectsHost } from './projects/projects-host.ts';
 import { createProjectSessions } from './transcripts/project-sessions.ts';
 import { createTranscriptStore, type TranscriptStore } from './transcripts/transcript-store.ts';
@@ -126,7 +126,7 @@ export function createSidecar(
     },
     createTurnProposals({
       projects,
-      store: createProposalStore({ git: createGitCommand(), now, log: io.log }),
+      store: createProposalStore({ git: createGitPlumbing(), now, log: io.log }),
       log: io.log,
     }),
   );

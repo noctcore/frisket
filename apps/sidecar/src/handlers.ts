@@ -18,7 +18,7 @@ import type { TranscriptStore } from './transcripts/transcript-store.ts';
 import type { GrantStore } from './grants/grant-store.ts';
 import { createToolchainDetector } from './toolchain/detect.ts';
 import { now } from './clock.ts';
-import { createGitCommand } from './projects/git.ts';
+import { createGitPlumbing } from './projects/git.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 import { createProposalStore } from './proposals/proposal-store.ts';
 import { createTurnProposals, type TurnProposals } from './proposals/turn-proposals.ts';
@@ -70,7 +70,7 @@ export function createHandlers(
   transcripts: TranscriptHost | undefined,
   turns: TurnProposals = createTurnProposals({
     projects,
-    store: createProposalStore({ git: createGitCommand(), now }),
+    store: createProposalStore({ git: createGitPlumbing(), now }),
   }),
   detectTools: () => Promise<ToolDetection[]> = createToolchainDetector(),
 ): Handlers {
@@ -116,11 +116,17 @@ export function createHandlers(
         ...(systemPrompt === undefined ? {} : { systemPrompt }),
         ...(prepared?.resumeSessionId == null ? {} : { resumeSessionId: prepared.resumeSessionId }),
       });
+      // Linked to its project before it is registered, so a failure leaves no live session.
+      try {
+        await turns.attachSession(session.id, cwd);
+      } catch (error) {
+        await session.close();
+        throw error;
+      }
       host.sessions.set(session.id, session);
       // Recording attaches first, so the transcript sees an event before the shell does.
       if (prepared !== null) transcriptsOrThrow().sessions.attach(prepared, session);
       session.onEvent(host.onSessionEvent);
-      await turns.attachSession(session.id, cwd);
       return { sessionId: session.id, resumed: prepared?.resumeSessionId != null };
     },
 
