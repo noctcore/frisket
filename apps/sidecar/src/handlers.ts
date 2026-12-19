@@ -127,7 +127,11 @@ export function createHandlers(
     },
 
     'session.permission-reply': ({ sessionId, requestId, decision, reason }) => {
-      sessionOf(host, sessionId).replyPermission(requestId, decision, reason);
+      // The mode that always asks keeps no approval past the call it answers, whatever the
+      // shell offered.
+      const strict = settings.current().permissionMode === 'always-ask';
+      const effective = strict && decision === 'allow-session' ? 'allow-once' : decision;
+      sessionOf(host, sessionId).replyPermission(requestId, effective, reason);
       return Promise.resolve({});
     },
 
@@ -172,7 +176,12 @@ export function createHandlers(
                 claudePath === null ? null : grants.consume(claudePath.grantId, 'claude-cli'),
             }),
       };
-      return { settings: await settings.update(values) };
+      const updated = await settings.update(values);
+      // Switching to the mode that always asks drops what open sessions were allowed to keep.
+      if (updated.permissionMode === 'always-ask') {
+        for (const session of host.sessions.values()) session.forgetApprovals();
+      }
+      return { settings: updated };
     },
 
     'projects.create': async ({ location, ...rest }) =>
