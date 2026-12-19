@@ -171,6 +171,23 @@ export interface ProposalStore {
   compare(project: ProposalProject, proposalId: string, show: ProposalView): Promise<Proposal>;
 }
 
+/**
+ * The keys of `git config -z --show-scope --get-regexp` output, with their scope. Each record is
+ * the scope, a NUL, then the key, a newline and the value (no newline for a key without one),
+ * and a NUL: a key may hold spaces (`[filter "a b"]`), so nothing is split on whitespace.
+ */
+export function scopedConfigKeys(output: Buffer): { scope: string; key: string }[] {
+  const fields = output.toString('utf8').split('\0');
+  const keys: { scope: string; key: string }[] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const scope = fields[index] ?? '';
+    const record = fields[index + 1] ?? '';
+    const newline = record.indexOf('\n');
+    keys.push({ scope, key: newline === -1 ? record : record.slice(0, newline) });
+  }
+  return keys;
+}
+
 /** The first line of the prompt, squeezed to one short commit subject. */
 export function commitMessageOf(prompt: string, files: readonly ProposalFile[]): string {
   const line = prompt.trim().split(/\r?\n/)[0]?.replace(/\s+/g, ' ') ?? '';
@@ -697,7 +714,9 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
       throw error;
     }
     try {
-      if (!(await handle.stat()).isFile()) throw unsafeGitFolder();
+      // A hard link shares the file with another path, possibly outside the project.
+      const info = await handle.stat();
+      if (!info.isFile() || info.nlink > 1) throw unsafeGitFolder();
       if (noFollow === undefined && (await lstat(file)).isSymbolicLink()) throw unsafeGitFolder();
       const current = await handle.readFile('utf8');
       if (current.split(/\r?\n/).includes(EXCLUDE_LINE)) return;
@@ -802,15 +821,12 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   async function projectConfigKeys(root: string, pattern: string): Promise<string[]> {
     // With --show-scope a file pulled in by an include reports the scope of the file that
     // includes it, so an include from .git/config counts as the project's own.
-    const output = await git.run(root, ['config', '--show-scope', '--get-regexp', pattern], {
+    const output = await git.run(root, ['config', '-z', '--show-scope', '--get-regexp', pattern], {
       allowExitCodes: [1],
     });
-    return output
-      .toString('utf8')
-      .split('\n')
-      .map((line) => line.split(/\s+/))
-      .filter(([scope]) => scope === 'local' || scope === 'worktree')
-      .map(([, key]) => String(key));
+    return scopedConfigKeys(output)
+      .filter(({ scope }) => scope === 'local' || scope === 'worktree')
+      .map(({ key }) => key);
   }
 
   /**

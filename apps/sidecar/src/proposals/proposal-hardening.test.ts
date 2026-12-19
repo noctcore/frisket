@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import {
   chmod,
+  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -25,7 +26,7 @@ import {
   type GitPlumbing,
 } from '../projects/git.ts';
 import { withDeadline } from './deadline.ts';
-import { createProposalStore, type ProposalProject } from './proposal-store.ts';
+import { createProposalStore, type ProposalProject, scopedConfigKeys } from './proposal-store.ts';
 import { createTurnProposals } from './turn-proposals.ts';
 
 // Each test runs dozens of real git processes, which are slow to start on Windows runners.
@@ -502,6 +503,38 @@ describe.runIf(hasGit)('proposal hardening on a real git repository', () => {
       code: 'unsafe-location',
     });
     expect(await readFile(join(outside, 'exclude'), 'utf8')).toBe('outside\n');
+  });
+
+  it('refuses a local exclude file hard linked to a file outside the project', async () => {
+    await rm(join(root, '.git', 'info', 'exclude'), { force: true });
+    await mkdir(join(root, '.git', 'info'), { recursive: true });
+    await link(join(outside, 'exclude'), join(root, '.git', 'info', 'exclude'));
+    await expect(store().beginTurn(project, 'Go')).rejects.toMatchObject({
+      code: 'unsafe-location',
+    });
+    expect(await readFile(join(outside, 'exclude'), 'utf8')).toBe('outside\n');
+  });
+
+  it('blanks a project filter whose name holds a space', async () => {
+    gitIn(root, ['config', 'filter.a b.clean', 'cat']);
+    const proposal = await turn(editHero);
+    const { plumbing, inputs } = wrapped();
+    await store(plumbing).apply(project, proposal.id);
+    // The last index write is the person's index, after the commit.
+    const write = inputs.findLast(({ args }) => args.includes('update-index'));
+    expect(write?.args).toContain('filter.a b.clean=');
+    expect(write?.args).toContain('filter.a b.required=false');
+  });
+
+  it('reads config keys with spaces from NUL separated output', () => {
+    const output = Buffer.from(
+      'local\0filter.a b.clean\nx y\0global\0filter.lfs.required\ntrue\0local\0filter.c.process\0',
+    );
+    expect(scopedConfigKeys(output)).toEqual([
+      { scope: 'local', key: 'filter.a b.clean' },
+      { scope: 'global', key: 'filter.lfs.required' },
+      { scope: 'local', key: 'filter.c.process' },
+    ]);
   });
 
   it('refuses a proposal record changed outside Frisket (8)', async () => {
