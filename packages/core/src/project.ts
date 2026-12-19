@@ -54,8 +54,8 @@ export interface ProofDevice {
 
 /** Desktop, tablet and mobile, side by side on every screen that shows proofs. */
 export const DEFAULT_PROOF_DEVICES: readonly ProofDevice[] = [
-  { id: 'desktop', label: 'Desktop', width: 1280, height: 800 },
-  { id: 'tablet', label: 'Tablet', width: 768, height: 1024 },
+  { id: 'desktop', label: 'Desktop', width: 1440, height: 900 },
+  { id: 'tablet', label: 'Tablet', width: 820, height: 1180 },
   { id: 'mobile', label: 'Mobile', width: 390, height: 844 },
 ];
 
