@@ -101,6 +101,17 @@ describe('SelectionStore', () => {
     expect(store.getSnapshot()).toEqual({ selection: null, rects: new Map() });
   });
 
+  it('keeps a selection only the reloading proof shows until that proof answers again', () => {
+    const store = new SelectionStore();
+    store.select('desktop', select);
+    store.reportRect('tablet', rect({ rect: null }));
+    store.reportRect('mobile', rect({ rect: null }));
+    store.forget('desktop');
+    expect(store.getSnapshot().selection?.stamp).toBe(STAMP);
+    store.reportRect('desktop', rect());
+    expect(store.getSnapshot().rects.get('desktop')).toEqual(rect().rect);
+  });
+
   it('drops a hidden proof, so the selection clears when the shown proofs lose the stamp', () => {
     const store = new SelectionStore();
     store.select('desktop', select);
