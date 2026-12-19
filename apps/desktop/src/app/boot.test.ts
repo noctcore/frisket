@@ -15,7 +15,11 @@ const READY_CLI: ProviderDetection = {
   problems: [],
 };
 // The real settings type, so a change to its shape that breaks the boot decision fails here.
-const ONBOARDED: Settings = { ...DEFAULT_SETTINGS, projectsFolder: '/Users/ada/Projects' };
+const ONBOARDED: Settings = {
+  ...DEFAULT_SETTINGS,
+  projectsFolder: '/Users/ada/Projects',
+  onboarded: true,
+};
 
 describe('bootState', () => {
   it('CLI missing: not installed, failed detection, or not detected at all goes to first boot', () => {
@@ -37,14 +41,14 @@ describe('bootState', () => {
     expect(bootRoute({ providers: [out], settings: ONBOARDED })).toBe('/first-boot');
   });
 
-  it('not onboarded: a usable CLI with no settings or no projects folder goes to onboarding', () => {
+  it('not onboarded: a usable CLI with no settings or onboarding not finished goes to onboarding', () => {
     expect(bootState({ providers: [READY_CLI], settings: null })).toBe('not-onboarded');
-    const noFolder = { ...ONBOARDED, projectsFolder: null };
+    const noFolder = { ...ONBOARDED, onboarded: false };
     expect(bootState({ providers: [READY_CLI], settings: noFolder })).toBe('not-onboarded');
     expect(bootRoute({ providers: [READY_CLI], settings: null })).toBe('/onboarding');
   });
 
-  it('ready: a usable CLI and a projects folder goes home', () => {
+  it('ready: a usable CLI and finished onboarding goes home', () => {
     expect(bootState({ providers: [READY_CLI], settings: ONBOARDED })).toBe('ready');
     expect(bootRoute({ providers: [READY_CLI], settings: ONBOARDED })).toBe('/home');
   });
