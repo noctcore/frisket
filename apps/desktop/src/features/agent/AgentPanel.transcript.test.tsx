@@ -144,16 +144,14 @@ describe('AgentPanel with a stored conversation', () => {
     expect(within(conversation()).getByText('Next')).toBeTruthy();
   });
 
-  it('says the agent continued the conversation when it starts again after a restart', async () => {
+  it('says only that it started again when the restart resumes a saved conversation', async () => {
     const { user, status } = setup();
     await screen.findByText('Tighten the footer spacing');
     await user.type(screen.getByRole('textbox', { name: 'Message the agent' }), 'Next{Enter}');
     await screen.findByText('Next');
     status({ state: 'restarting', attempt: 1 });
     await user.click(await screen.findByRole('button', { name: 'Start again' }));
-    expect(
-      await screen.findByText('Started again, continuing the earlier conversation'),
-    ).toBeTruthy();
+    expect(await screen.findByText('Started again')).toBeTruthy();
     expect(screen.queryByText('Started again, without the earlier messages')).toBeNull();
   });
 

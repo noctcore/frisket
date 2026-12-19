@@ -58,7 +58,7 @@ function SegmentView({
     segment.divider ??
     (segment.resumed
       ? segment.continued === true
-        ? 'Started again, continuing the earlier conversation'
+        ? 'Started again'
         : 'Started again, without the earlier messages'
       : null);
   const turns = segment.turns.map((turn) => (
