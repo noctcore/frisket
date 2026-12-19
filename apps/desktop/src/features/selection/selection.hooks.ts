@@ -56,6 +56,20 @@ export type CaptureOutcome =
   | { readonly kind: 'captured'; readonly message: ProofCapturedMessage }
   | { readonly kind: 'none'; readonly note: string };
 
+/**
+ * Hands a proof's capture answer to the capture that asked for it. The id comes from the page, so
+ * it is compared with the ids this shell made rather than used to look one up.
+ */
+function answerCapture(
+  waiting: ReadonlyMap<string, (device: string, message: ProofCapturedMessage) => void>,
+  device: string,
+  message: ProofCapturedMessage,
+): void {
+  for (const [id, answer] of waiting) {
+    if (id === message.id) answer(device, message);
+  }
+}
+
 /** What the proofs canvas needs from the selection. */
 export interface CanvasSelection extends ProofSelection {
   /** Where each proof shows the selected element, by device id. */
@@ -117,7 +131,7 @@ export function useProofSelection(
       const { device, message } = accepted;
       if (message.type === 'select') store.select(device, message);
       else if (message.type === 'rect') store.reportRect(device, message);
-      else if (message.type === 'captured') waiting.get(message.id)?.(device, message);
+      else if (message.type === 'captured') answerCapture(waiting, device, message);
       else store.clear();
     };
     window.addEventListener('message', onMessage);
