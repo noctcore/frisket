@@ -38,6 +38,7 @@ export {
   SELECTION_TRIM_PARTS,
   type SelectionContext,
   type SelectionCrop,
+  selectionSourceMatches,
   type SelectionStyle,
   type SelectionTrimPart,
   selectionWhere,
