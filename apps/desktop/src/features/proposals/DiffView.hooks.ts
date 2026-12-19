@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import { RENDER_STEP } from './diff-limits.ts';
+import { FILE_STEP, RENDER_STEP } from './diff-limits.ts';
 
 /** A file row's open state, starting as decided from the diff's size. */
 export function useFileOpen(initiallyOpen: boolean): [boolean, () => void] {
@@ -11,11 +11,14 @@ export function useFileOpen(initiallyOpen: boolean): [boolean, () => void] {
   return [open, toggle];
 }
 
-/** How many lines an open file renders; each call to `more` adds one batch. */
-export function useRenderLimit(): [number, () => void] {
-  const [limit, setLimit] = useState(RENDER_STEP);
+/** How many items render; each call to `more` adds one batch of `step`. */
+export function useRenderLimit(step: number = RENDER_STEP): [number, () => void] {
+  const [limit, setLimit] = useState(step);
   const more = useCallback(() => {
-    setLimit((current) => current + RENDER_STEP);
-  }, []);
+    setLimit((current) => current + step);
+  }, [step]);
   return [limit, more];
 }
+
+/** How many file rows the diff renders; each call to `more` adds one batch. */
+export const useFileLimit = (): [number, () => void] => useRenderLimit(FILE_STEP);

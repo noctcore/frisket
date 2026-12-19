@@ -3,8 +3,8 @@ import { memo, type ReactNode, useId } from 'react';
 
 import { cx } from '../../components/cx.ts';
 import { highlightLine, type Language, languageOf, type TokenKind } from './highlight.ts';
-import { LINE_CHARS, openAtStart, plural, RENDER_STEP } from './diff-limits.ts';
-import { useFileOpen, useRenderLimit } from './DiffView.hooks.ts';
+import { FILE_STEP, LINE_CHARS, openAtStart, plural, RENDER_STEP } from './diff-limits.ts';
+import { useFileLimit, useFileOpen, useRenderLimit } from './DiffView.hooks.ts';
 import { type DiffFile, type DiffHunk, type DiffLine, lineCount } from './parse-patch.ts';
 
 const CHANGE_WORDS: Record<DiffFile['change'], string> = {
@@ -183,17 +183,36 @@ function FileBody({ file, wrap }: { file: DiffFile; wrap: boolean }) {
         </div>
       )}
       {hidden > 0 ? (
-        <div className="flex items-center gap-3 border-t border-line px-4 py-2">
-          <span className="text-sm text-ink-2">{plural(hidden, 'more line')} not shown.</span>
-          <button
-            type="button"
-            onClick={more}
-            className="press focus-ring rounded-ctl px-1 text-sm font-medium text-ink underline decoration-ink-3 underline-offset-2 hover:decoration-ink"
-          >
-            Show {nextBatch} more
-          </button>
-        </div>
+        <ShowMore
+          hidden={plural(hidden, 'more line')}
+          label={`Show ${nextBatch} more`}
+          onMore={more}
+        />
       ) : null}
+    </div>
+  );
+}
+
+/** Says what is not rendered yet and renders the next batch. */
+function ShowMore({
+  hidden,
+  label,
+  onMore,
+}: {
+  readonly hidden: string;
+  readonly label: string;
+  readonly onMore: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 border-t border-line px-4 py-2">
+      <span className="text-sm text-ink-2">{hidden} not shown.</span>
+      <button
+        type="button"
+        onClick={onMore}
+        className="press focus-ring rounded-ctl px-1 text-sm font-medium text-ink underline decoration-ink-3 underline-offset-2 hover:decoration-ink"
+      >
+        {label}
+      </button>
     </div>
   );
 }
@@ -207,11 +226,12 @@ function FilePath({ path }: { path: string }) {
     <span className="flex min-w-0" title={path}>
       {folder === '' ? null : (
         // Right to left, so a long folder loses its start and keeps the part next to the name.
-        <span className="min-w-0 truncate text-left text-ink-3 [direction:rtl]">
+        // It gives way long before the name does, which truncates only in a very narrow panel.
+        <span className="min-w-0 truncate text-left text-ink-3 [direction:rtl] [flex-shrink:1000]">
           <bdi>{folder}</bdi>
         </span>
       )}
-      <span className="shrink-0 text-ink">{name}</span>
+      <span className="min-w-0 truncate text-ink">{name}</span>
     </span>
   );
 }
@@ -283,17 +303,20 @@ function FileRow({
         aria-expanded={open}
         aria-controls={bodyId}
         onClick={toggle}
-        className="press focus-ring focus-inset flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left hover:bg-surface-2"
+        className="press focus-ring focus-inset flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left hover:bg-surface-2"
       >
         <ChevronRight
           aria-hidden="true"
           className={cx('size-4 shrink-0 text-ink-3', open && 'rotate-90')}
         />
         <ChangeTag change={file.change} />
-        <span className="mono min-w-0 flex-1 text-mono">
+        {/* In a narrow panel the path takes its own line under the tag and the counts. */}
+        <span className="mono min-w-0 flex-1 text-mono @max-[320px]:order-last @max-[320px]:basis-full @max-[320px]:pl-6">
           <FilePath path={file.path} />
         </span>
-        <Counts additions={file.additions} deletions={file.deletions} />
+        <span className="shrink-0 @max-[320px]:ml-auto">
+          <Counts additions={file.additions} deletions={file.deletions} />
+        </span>
       </button>
       <div id={bodyId} hidden={!open} className="border-t border-line">
         {open ? <FileBody file={file} wrap={wrap} /> : null}
@@ -316,18 +339,29 @@ export interface DiffViewProps {
  * drop the tints). Large diffs start collapsed and open files render in batches.
  */
 export function DiffView({ files, label, wrap }: DiffViewProps) {
+  const [limit, more] = useFileLimit();
   const open = openAtStart(files);
-  const rows = files.map((file) => (
-    <FileRow
-      key={`${file.oldPath ?? ''}>${file.path}`}
-      file={file}
-      initiallyOpen={open.has(file)}
-      wrap={wrap}
-    />
-  ));
+  const hidden = Math.max(0, files.length - limit);
+  const rows = files
+    .slice(0, limit)
+    .map((file) => (
+      <FileRow
+        key={`${file.oldPath ?? ''}>${file.path}`}
+        file={file}
+        initiallyOpen={open.has(file)}
+        wrap={wrap}
+      />
+    ));
   return (
-    <ul aria-label={label} className="overflow-hidden rounded-node border border-line bg-surface">
-      {rows}
-    </ul>
+    <div className="overflow-hidden rounded-node border border-line bg-surface">
+      <ul aria-label={label}>{rows}</ul>
+      {hidden > 0 ? (
+        <ShowMore
+          hidden={plural(hidden, 'more file')}
+          label={`Show ${Math.min(hidden, FILE_STEP)} more files`}
+          onMore={more}
+        />
+      ) : null}
+    </div>
   );
 }

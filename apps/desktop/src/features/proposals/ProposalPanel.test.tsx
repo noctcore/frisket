@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import type { MethodName, Proposal } from '@frisket/contracts';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import { SidecarRequestError, type SidecarSignal } from '../../lib/transport.ts';
@@ -247,7 +247,7 @@ describe('ProposalPanel', () => {
     refuse = false;
   });
 
-  it('applies on Command or Control+Enter, but not while typing or from another control', async () => {
+  it('applies on Command or Control+Enter, but not while typing, from another control or unseen', async () => {
     const { sent, user } = mount();
     await screen.findByRole('list', { name: 'Changed files' });
     await user.click(screen.getByRole('textbox', { name: 'Some field' }));
@@ -258,6 +258,12 @@ describe('ProposalPanel', () => {
     await user.keyboard('{Control>}{Enter}{/Control}');
     expect(sent('proposals.apply')).toHaveLength(0);
     (document.activeElement as HTMLElement).blur();
+    // With nothing focused, only while Apply shows: here it is scrolled out of the window.
+    const apply = screen.getByRole('button', { name: /^Apply/ });
+    vi.spyOn(apply, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 2000, 120, 36));
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    expect(sent('proposals.apply')).toHaveLength(0);
+    vi.spyOn(apply, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 400, 120, 36));
     await user.keyboard('{Meta>}{Enter}{/Meta}');
     await waitFor(() => {
       expect(sent('proposals.apply')).toHaveLength(1);
@@ -308,6 +314,40 @@ describe('ProposalPanel', () => {
     await user.click(within(list).getByRole('button', { name: 'Show 300 more' }));
     expect(list.querySelectorAll('[data-kind="added"]')).toHaveLength(600);
   });
+
+  it('renders the first 200 files and the rest in batches', async () => {
+    const paths = Array.from({ length: 205 }, (_, index) => `app/src/f${String(index)}.ts`);
+    const patch = paths
+      .map((path, index) =>
+        [
+          `diff --git a/${path} b/${path}`,
+          'new file mode 100644',
+          'index 0000000..45b983b',
+          '--- /dev/null',
+          `+++ b/${path}`,
+          // Two lines each, so the whole diff is over the collapse limit and no file opens.
+          '@@ -0,0 +1,2 @@',
+          `+export const n = ${String(index)};`,
+          '+export {};',
+        ].join('\n'),
+      )
+      .join('\n');
+    mount(
+      {},
+      {
+        ...PROPOSAL,
+        files: paths.map((path) => ({ path, change: 'added' as const })),
+        patch: `${patch}\n`,
+      },
+    );
+    const list = await screen.findByRole('list', { name: 'Changed files' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(200);
+    expect(screen.getByText('5 more files not shown.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 5 more files' }));
+    expect(within(list).getAllByRole('listitem')).toHaveLength(205);
+    expect(screen.queryByText(/more files not shown/)).toBeNull();
+    // 205 rows render: room for a slow shared CI runner.
+  }, 20_000);
 
   it('offers only Discard for a turn that could not be captured', async () => {
     mount({}, { ...PROPOSAL, status: 'failed', files: [], patch: '' });

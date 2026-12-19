@@ -6,6 +6,8 @@ export const FILE_COLLAPSE_LINES = 80;
 export const DIFF_COLLAPSE_LINES = 400;
 /** An open file renders this many lines, then offers the next batch: never a whole huge file. */
 export const RENDER_STEP = 300;
+/** The diff renders this many file rows, then offers the next batch: never thousands at once. */
+export const FILE_STEP = 200;
 /** A longer line shows this many characters and says how many more it has. */
 export const LINE_CHARS = 400;
 

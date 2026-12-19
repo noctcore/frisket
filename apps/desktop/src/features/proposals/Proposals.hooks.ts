@@ -77,15 +77,31 @@ export function applyShortcutLabel(): {
     : { keys: 'Ctrl+Enter', spoken: 'Control+Enter', aria: 'Control+Enter' };
 }
 
+/** True when some of the element shows in the window. */
+export function isInViewport(element: Element | null): boolean {
+  if (element === null) return false;
+  const rect = element.getBoundingClientRect();
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.bottom > 0 &&
+    rect.right > 0 &&
+    rect.top < window.innerHeight &&
+    rect.left < window.innerWidth
+  );
+}
+
 /**
- * Command+Enter (Control+Enter off macOS) applies the proposal when focus is in the panel or
- * nowhere in particular; never while typing in a field or the chat composer, where the keys
+ * Command+Enter (Control+Enter off macOS) applies the proposal when focus is in the panel, or
+ * nowhere in particular while the Apply button shows, so a proposal scrolled out of sight is
+ * never applied unseen; never while typing in a field or the chat composer, where the keys
  * belong to the text, and never from a control in another part of the screen.
  */
 export function useApplyShortcut(
   enabled: boolean,
   onApply: () => void,
   scope: RefObject<HTMLElement | null>,
+  button: RefObject<HTMLElement | null>,
 ): void {
   useEffect(() => {
     if (!enabled) return undefined;
@@ -93,9 +109,10 @@ export function useApplyShortcut(
       if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
       if (event.shiftKey || event.altKey || event.isComposing || event.defaultPrevented) return;
       if (isTypingTarget(event.target)) return;
-      // Only from the panel, or with nothing focused: never from a control elsewhere.
+      // Only from the panel, or with nothing focused and Apply in sight: never from a control
+      // elsewhere.
       const inScope =
-        event.target === document.body ||
+        (event.target === document.body && isInViewport(button.current)) ||
         (event.target instanceof Node && scope.current?.contains(event.target) === true);
       if (!inScope) return;
       event.preventDefault();
@@ -105,5 +122,5 @@ export function useApplyShortcut(
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [enabled, onApply, scope]);
+  }, [enabled, onApply, scope, button]);
 }
