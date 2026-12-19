@@ -99,7 +99,12 @@ async function keepOutOfGit(dir: string): Promise<void> {
     if (!named.isFile() || named.ino !== info.ino || named.dev !== info.dev) {
       throw new Error(`${path} is not a regular file`);
     }
-    if ((await handle.readFile('utf8')) === IGNORE_RULE) return;
+    // The file is the agent's to write, so never read more than the rule's own length.
+    const ruleBytes = Buffer.byteLength(IGNORE_RULE);
+    if (info.size === BigInt(ruleBytes)) {
+      const { bytesRead, buffer } = await handle.read(Buffer.alloc(ruleBytes), 0, ruleBytes, 0);
+      if (bytesRead === ruleBytes && buffer.toString('utf8') === IGNORE_RULE) return;
+    }
     await handle.truncate(0);
     await handle.write(IGNORE_RULE, 0, 'utf8');
   } finally {
