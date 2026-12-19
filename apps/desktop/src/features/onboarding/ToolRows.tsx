@@ -5,7 +5,7 @@ import { SegmentedControl, StatusPill } from '../../components/index.ts';
 import { CommandLine } from '../first-boot/CommandLine.tsx';
 import { type DesktopOs, OS_LABELS } from '../first-boot/install-commands.ts';
 import { TOOL_ORDER, TOOLS } from './tool-fixes.ts';
-import type { ToolchainState } from './Onboarding.hooks.ts';
+import type { ToolchainState } from './OnboardingChecks.hooks.ts';
 
 export interface ToolRowsProps {
   readonly state: ToolchainState;
