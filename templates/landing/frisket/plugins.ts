@@ -14,19 +14,84 @@ export function frisketPlugins(): PluginOption[] {
 export const OVERLAY_MODULE = '/frisket/overlay.ts';
 
 /**
- * Adds the selection overlay (`frisket/overlay.ts`) to the page the dev server serves. Dev server
- * only (`apply: 'serve'`): a production build never loads it. The overlay does nothing outside a
- * Frisket proof frame.
+ * The environment value that names the browser dev shell's origins, space separated, for a studio
+ * that runs outside the desktop app's own origins (the browser dev shell, `pnpm tauri dev`). The
+ * sidecar passes it on; a packaged desktop app never sets it.
  */
-export function selectionOverlay(): PluginOption {
+export const STUDIO_ORIGIN_ENV = 'FRISKET_STUDIO_ORIGIN';
+
+type Values = Readonly<Record<string, string | undefined>>;
+
+/** The dev server's environment (the config runs in Node; the app's own types know no `process`). */
+function processValues(): Values {
+  return (globalThis as { process?: { env: Values } }).process?.env ?? {};
+}
+
+/** The desktop app's own origins: macOS and Linux (`tauri://localhost`) and Windows. */
+export const APP_ORIGINS: readonly string[] = [
+  'tauri://localhost',
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+];
+
+/** A plain host name or address; `URL` would keep a `*` in a host. */
+const HOST_NAME_PATTERN = /^(?:[a-z0-9-]+\.)*[a-z0-9-]+$|^\[[0-9a-f:.]+\]$/;
+
+/** One exact http(s) origin, as `URL` writes it: no path, wildcard, credentials or trailing slash. */
+function exactOrigin(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.origin === value &&
+      HOST_NAME_PATTERN.test(url.hostname)
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The origins that may frame this app and talk to its overlay: the desktop app's own, plus each
+ * exact origin named in `FRISKET_STUDIO_ORIGIN`. Anything else in that value is dropped; with no
+ * value there is no extra origin.
+ */
+export function studioOrigins(values: Values): string[] {
+  const named = (values[STUDIO_ORIGIN_ENV] ?? '')
+    .split(/\s+/)
+    .map((value) => exactOrigin(value))
+    .filter((value) => value !== null);
+  return [...new Set([...APP_ORIGINS, ...named])];
+}
+
+/** The policy that lets only the studio origins frame the dev server's pages. */
+export function frameAncestors(origins: readonly string[]): string {
+  return `frame-ancestors ${origins.join(' ')}`;
+}
+
+/**
+ * Adds the selection overlay (`frisket/overlay.ts`) to the page the dev server serves, and sends
+ * `Content-Security-Policy: frame-ancestors <studio origins>` with every dev server response, so
+ * no other site can frame the app. Dev server only (`apply: 'serve'`): a production build never
+ * loads the overlay. The overlay does nothing outside a frame and talks only to a studio origin.
+ */
+export function selectionOverlay(values: Values = processValues()): PluginOption {
+  const origins = studioOrigins(values);
+  const policy = frameAncestors(origins);
   return {
     name: 'frisket:selection-overlay',
     apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((_request, response, next) => {
+        response.setHeader('Content-Security-Policy', policy);
+        next();
+      });
+    },
     transformIndexHtml: () => [
       {
         tag: 'script',
         attrs: { type: 'module' },
-        children: `import { installOverlay } from ${JSON.stringify(OVERLAY_MODULE)};\ninstallOverlay(window);`,
+        children: `import { installOverlay } from ${JSON.stringify(OVERLAY_MODULE)};\ninstallOverlay(window, ${JSON.stringify(origins)});`,
         injectTo: 'body',
       },
     ],
