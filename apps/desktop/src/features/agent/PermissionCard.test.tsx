@@ -44,6 +44,7 @@ describe('PermissionCard session scope', () => {
     const button = screen.getByRole('button', { name: 'Allow this exact command for this chat' });
     expect(description(button)).toContain('Only this command, character for character');
     expect(description(button)).toContain('Any other command still asks.');
+    expect(description(button)).toContain("whatever the project's scripts say at that time");
   });
 
   it('names the .git and .frisket exception for a file tool', () => {
@@ -111,6 +112,31 @@ describe('PermissionCard hidden characters', () => {
     expect(card.querySelector('pre')?.getAttribute('dir')).toBe('ltr');
     expect(within(card).getByText(/characters that do not show on screen/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /for this chat/ })).toBeNull();
+  });
+
+  it('marks the RLMs that would mirror a redirect, so > reads as >', () => {
+    show(
+      block({
+        preview: {
+          kind: 'command',
+          command: 'cat notes.txt \u200F>\u200F ~/.ssh/authorized_keys',
+          truncated: false,
+        },
+      }),
+    );
+    const pre = screen.getByRole('region').querySelector('pre');
+    expect(pre?.textContent).toBe('$cat notes.txt ⟨U+200F⟩>⟨U+200F⟩ ~/.ssh/authorized_keys');
+    expect(screen.getAllByText('⟨U+200F⟩')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /for this chat/ })).toBeNull();
+  });
+
+  it('leaves literal angle-bracket text in a command plain', () => {
+    show(block({ preview: { kind: 'command', command: 'echo ⟨U+202E⟩', truncated: false } }));
+    const pre = screen.getByRole('region').querySelector('pre');
+    expect(pre?.querySelector('.bg-warn-soft')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Allow this exact command for this chat' }).tagName,
+    ).toBe('BUTTON');
   });
 
   it('shows a long run of padding as its length, so the tail stays in view', () => {

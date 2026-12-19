@@ -5,44 +5,65 @@ import type { ReactNode } from 'react';
 import { cx } from '../../components/cx.ts';
 import { Marked } from './Marked.tsx';
 import { useExpanded } from './PermissionPreview.hooks.ts';
-import { revealText } from './reveal.ts';
+import { clipLine, lineLength, type RevealedLine, revealLines } from './reveal.ts';
 
 /** Values longer than this many lines (or characters) start collapsed to their head. */
 const COLLAPSE_LINES = 8;
 const COLLAPSE_CHARS = 600;
 
-const lineCount = (text: string): number => text.split('\n').length;
 const count = (n: number): string => n.toLocaleString('en-US');
 const plural = (n: number, word: string): string => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
 
+type Shown = readonly RevealedLine[];
+
+/** Characters a revealed text takes on screen, line feeds included. */
+const shownLength = (lines: Shown): number =>
+  lines.length === 0 ? 0 : lines.reduce((sum, line) => sum + lineLength(line), lines.length - 1);
+
 /**
- * The first lines of `texts`, read in order, within the collapse limits: what a collapsed value
- * shows. Texts past the limit come back empty.
+ * The first lines of `texts` (already revealed), read in order, within the collapse limits:
+ * what a collapsed value shows. Texts past the limit come back with no lines.
  */
-export function headOf(texts: readonly string[]): string[] {
+export function headOf(texts: readonly Shown[]): RevealedLine[][] {
   let lines = COLLAPSE_LINES;
   let chars = COLLAPSE_CHARS;
   return texts.map((text) => {
-    if (lines <= 0 || chars <= 0) return '';
-    const head = text.split('\n').slice(0, lines).join('\n').slice(0, chars);
-    lines -= lineCount(head);
-    chars -= head.length;
+    const head: RevealedLine[] = [];
+    for (const line of text) {
+      if (lines <= 0 || chars <= 0) break;
+      const clipped = clipLine(line, chars);
+      head.push(clipped);
+      lines -= 1;
+      chars -= lineLength(clipped) + 1;
+    }
     return head;
   });
 }
 
 /** What a collapsed value hides, for its toggle: "Show 3,412 more characters on 40 more lines". */
-export function hiddenAmount(texts: readonly string[], heads: readonly string[]): string {
-  const total = texts.reduce((sum, text) => sum + text.length, 0);
-  const shown = heads.reduce((sum, text) => sum + text.length, 0);
-  const totalLines = texts.reduce((sum, text) => sum + lineCount(text), 0);
-  const shownLines = heads.reduce(
-    (sum, text) => sum + (text.length === 0 ? 0 : lineCount(text)),
-    0,
-  );
+export function hiddenAmount(texts: readonly Shown[], heads: readonly Shown[]): string {
+  const total = texts.reduce((sum, text) => sum + shownLength(text), 0);
+  const shown = heads.reduce((sum, text) => sum + shownLength(text), 0);
+  const totalLines = texts.reduce((sum, text) => sum + text.length, 0);
+  const shownLines = heads.reduce((sum, text) => sum + text.length, 0);
   const chars = `Show ${plural(total - shown, 'more character')}`;
   const lines = totalLines - shownLines;
   return lines > 0 ? `${chars} on ${plural(lines, 'more line')}` : chars;
+}
+
+const isCut = (texts: readonly Shown[], heads: readonly Shown[]): boolean =>
+  texts.some((text, index) => shownLength(text) !== shownLength(heads[index] ?? []));
+
+/** A revealed text as shown in a pre: its lines with line feeds between them. */
+function ShownLines({ lines }: { readonly lines: Shown }) {
+  const nodes = lines.map((line, index) => (
+    // Lines are positional: the same text can repeat, and the list never reorders.
+    <span key={index}>
+      {index > 0 ? '\n' : null}
+      <Marked parts={line} />
+    </span>
+  ));
+  return <>{nodes}</>;
 }
 
 /**
@@ -100,15 +121,15 @@ function Collapsible({
 const PRE = 'mono whitespace-pre-wrap break-words p-2.5 text-ink [unicode-bidi:isolate]';
 
 /** Lines of a diff side, each marked with its sign so the change reads without colour. */
-function DiffLines({ text, sign }: { readonly text: string; readonly sign: '-' | '+' }) {
+function DiffLines({ lines: shown, sign }: { readonly lines: Shown; readonly sign: '-' | '+' }) {
   const tone = sign === '-' ? 'text-fail' : 'text-pass';
-  const lines = text.split('\n').map((line, index) => (
+  const lines = shown.map((line, index) => (
     // Lines are positional: the same text can repeat, and the list never reorders.
     <span key={index} className="block">
       <span aria-hidden="true" className={cx('select-none pr-2', tone)}>
         {sign}
       </span>
-      <Marked text={line} />
+      <Marked parts={line} />
     </span>
   ));
   return <>{lines}</>;
@@ -168,9 +189,9 @@ export function PermissionPreview({
   if (preview === null || preview.kind === 'command') {
     const raw = preview === null ? inputSummary : preview.command;
     // Collapsing works on the text as shown, so a run of padding counts as its short stand-in.
-    const text = revealText(raw);
+    const text = revealLines(raw);
     const heads = headOf([text]);
-    const long = heads[0] !== text;
+    const long = isCut([text], heads);
     return (
       <div className="flex flex-col gap-1">
         <Collapsible
@@ -186,7 +207,7 @@ export function PermissionPreview({
                   $
                 </span>
               )}
-              <Marked text={collapsed ? (heads[0] ?? '') : text} />
+              <ShownLines lines={collapsed ? (heads[0] ?? []) : text} />
             </pre>
           )}
         </Collapsible>
@@ -203,11 +224,11 @@ export function PermissionPreview({
     );
   }
 
-  const before = preview.before === undefined ? undefined : revealText(preview.before);
-  const after = revealText(preview.after);
+  const before = preview.before === undefined ? undefined : revealLines(preview.before);
+  const after = revealLines(preview.after);
   const texts = before === undefined ? [after] : [before, after];
   const heads = headOf(texts);
-  const long = heads.some((head, index) => head !== texts[index]);
+  const long = isCut(texts, heads);
   const [headBefore, headAfter] = before === undefined ? [undefined, heads[0]] : heads;
   return (
     <div className="flex flex-col gap-1">
@@ -222,16 +243,16 @@ export function PermissionPreview({
             {before === undefined ? null : (
               <pre dir="ltr" className={PRE}>
                 <span className="sr-only">Removed:</span>
-                <DiffLines text={collapsed ? (headBefore ?? '') : before} sign="-" />
+                <DiffLines lines={collapsed ? (headBefore ?? []) : before} sign="-" />
               </pre>
             )}
-            {collapsed && headAfter === '' ? null : (
+            {collapsed && (headAfter ?? []).length === 0 ? null : (
               <pre
                 dir="ltr"
                 className={cx(PRE, before === undefined ? null : 'border-t border-line')}
               >
                 <span className="sr-only">{before === undefined ? 'New content:' : 'Added:'}</span>
-                <DiffLines text={collapsed ? (headAfter ?? '') : after} sign="+" />
+                <DiffLines lines={collapsed ? (headAfter ?? []) : after} sign="+" />
               </pre>
             )}
           </>

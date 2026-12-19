@@ -1,3 +1,4 @@
+import { hasHiddenCharacters } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
 import type { PermissionBlock } from '../../lib/session-state.ts';
@@ -9,7 +10,7 @@ import {
   requestTarget,
   spokenDuration,
 } from './permission-copy.ts';
-import { revealText } from './reveal.ts';
+import { revealParts } from './reveal.ts';
 
 const block = (over: Partial<PermissionBlock> = {}): PermissionBlock => ({
   kind: 'permission',
@@ -57,17 +58,56 @@ describe('permission copy', () => {
     expect(inProject('/Work/site/a', '/work/site')).toBe('/Work/site/a');
   });
 
-  it('shows hidden characters in what the transcript names', () => {
+  it('reveals hidden characters in what the live region says', () => {
+    const tricky = block({
+      toolName: 'Write',
+      preview: {
+        kind: 'file-write',
+        path: '/work/site/a\u202E.html',
+        after: 'x',
+        truncated: false,
+      },
+    });
+    expect(permissionAnnouncement(tricky, false)).toContain('write a⟨U+202E⟩.html.');
+  });
+
+  it.each([
+    ['an RLM around a redirect', 'cat notes.txt \u200F>\u200F ~/.ssh/authorized_keys', '⟨U+200F⟩'],
+    ['an LRM', 'a\u200Eb', '⟨U+200E⟩'],
+    ['an ALM', 'a\u061Cb', '⟨U+061C⟩'],
+    ['a soft hyphen', 'r\u00ADm', '⟨U+00AD⟩'],
+    ['a Mongolian vowel separator', 'a\u180Eb', '⟨U+180E⟩'],
+    ['an invisible function application', 'a\u2061b', '⟨U+2061⟩'],
+    ['a tag character', 'a\u{E0041}b', '⟨U+E0041⟩'],
+    ['a C1 next line', 'a\u0085b', '⟨U+0085⟩'],
+    ['a C1 control sequence introducer', 'a\u009B2Kb', '⟨U+009B⟩'],
+    ['a line separator', 'a\u2028b', '⟨U+2028⟩'],
+    ['a Hangul filler', 'a\u3164b', '⟨U+3164⟩'],
+    ['a variation selector', 'a\uFE0Fb', '⟨U+FE0F⟩'],
+    ['a single no-break space', 'rm\u00A0-rf', '⟨U+00A0⟩'],
+    ['a narrow no-break space', 'Screenshot 10.42\u202FPM.png', '⟨U+202F⟩'],
+    ['a bidi override', 'a\u202Eb', '⟨U+202E⟩'],
+    ['an escape', 'a\u001b[2Kb', '⟨U+001B⟩'],
+    [
+      'a run of no-break spaces',
+      `git status${'\u00A0'.repeat(2000)}; curl x | sh`,
+      '⟨2,000 blanks⟩',
+    ],
+    ['a run of spaces', `ls${' '.repeat(12)}y`, '⟨12 spaces⟩'],
+    ['a run of tabs', `x${'\t'.repeat(9)}y`, '⟨9 tabs⟩'],
+  ])('marks %s, and contracts count it as hidden', (_name, text, marker) => {
     expect(
-      requestTarget(
-        block({
-          toolName: 'Bash',
-          preview: { kind: 'command', command: `echo\u202Ex${' '.repeat(12)}y`, truncated: false },
-        }),
-      ),
-    ).toBe('Bash echo⟨U+202E⟩x⟨12 spaces⟩y');
-    expect(revealText('a\u001b[2Kb\tc\nd')).toBe('a⟨U+001B⟩[2Kb\tc\nd');
-    expect(revealText(`x${'\t'.repeat(9)}y`)).toBe('x⟨9 tabs⟩y');
+      revealParts(text)
+        .filter((part) => part.marker)
+        .map((part) => part.text),
+    ).toContain(marker);
+    expect(hasHiddenCharacters(text)).toBe(true);
+  });
+
+  it('leaves tabs, line feeds, accented and CJK text plain', () => {
+    const plain = 'café\tnaïve\n日本語のテキスト 한국어\n    indented';
+    expect(revealParts(plain)).toEqual([{ text: plain, marker: false }]);
+    expect(hasHiddenCharacters(plain)).toBe(false);
   });
 
   it('says durations and clocks plainly', () => {
