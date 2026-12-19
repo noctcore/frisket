@@ -450,17 +450,31 @@ host element (`<div>`, `<button>`, a lower case name):
 
 - `data-src="<file>:<line>:<column>"`: `<file>` is relative to the app folder with forward
   slashes (`src/sections/Hero.tsx`), the same on every OS; line and column count from 1, the
-  column in UTF-16 code units, and point at the `<` of the tag. A stamp written by hand is kept.
-- `data-component="<Name>"` on the outermost host elements a component returns (each top level
-  element of a returned fragment, each branch of a conditional). The name is the function's, or
-  the variable's for `memo(...)` and `forwardRef(...)`; only PascalCase names count.
+  column in UTF-16 code units (CRLF files count the same), and point at the `<` of the tag. A
+  stamp written by hand is kept.
+- `data-component="<Name>"` on the outermost host elements a component returns: JSX reached from a
+  `return` argument or an arrow's expression body, through conditionals, `&&` and `||`,
+  parentheses, `as` casts and fragment children. JSX built elsewhere in the function
+  (`const icon = <svg />`) is not a root even when the return renders it. The name is the
+  function's, or the variable's for `memo(...)` and `forwardRef(...)`; only PascalCase names count.
 
 Component elements (`<Hero />`, `<motion.div>`) get nothing: their props may not reach the DOM.
+The stamp goes right after the tag name, before the written attributes, so a later spread
+(`<div {...props}>`) whose object has a `data-src` or `data-component` key, even one set to
+`undefined`, replaces it; that element then resolves to its nearest stamped ancestor. The plugin
+matches module ids to the app root after normalizing slashes and the drive letter case, so stamps
+do not vanish on Windows, and a module it cannot stamp (a parser failure) is served unstamped with
+a Vite warning instead of breaking the dev server.
 `packages/core/src/source-stamp.ts` is the one parser for the selection overlay, the inspector and
 the diff: `parseSourceStamp` reads the last two colon separated fields as line and column, so a
 Windows drive or a colon in a file name stays in the path, and refuses anything malformed;
-`formatSourceStamp` writes it back unchanged; `stampProjectPath` joins the file to
-`PROJECT_LAYOUT.app`. `findStampedElement` returns the element itself or its nearest stamped
+`formatSourceStamp` writes it back unchanged. A stamp is untrusted input (a page script can set
+the attribute and a hand written one is kept), so every consumer that turns a stamp into a file,
+the overlay, the inspector, the diff and the agent's context alike, must go through
+`stampProjectPath`: it joins the file to `PROJECT_LAYOUT.app` and returns null for a leading `/`,
+an empty, `.` or `..` segment, or a segment with `\`, `:` or NUL, so a stamp can never name a
+file outside the app folder. Parsing still accepts Windows style paths so a stamp round trips.
+`findStampedElement` returns the element itself or its nearest stamped
 ancestor, which is how a click on markup a third party component rendered still selects the
 closest element the app's own code wrote.
 
@@ -480,7 +494,9 @@ project yet, so the Claude session wires it in with the first project session (#
 type checks, builds and checks the built page, finds no stamp in it, then renders the page through
 the app's own dev server and checks that every element carries a stamp that points at its tag),
 the `@frisket/core` stamp parser tests, the `@frisket/templates` tests (the manifest lists
-exactly the template's files, versions are exact, the writer's path rules), and Prettier. The repo
+exactly the template's files, versions are exact, the writer's path rules, and the stamp
+transform run directly against the template's exact `vite` and `magic-string` versions, so the
+three OS gate covers it), and Prettier. The repo
 ESLint config ignores `templates/**`. Updating a template's dependencies: `templates/README.md`.
 
 ## Provider abstraction
