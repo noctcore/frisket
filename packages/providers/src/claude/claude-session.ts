@@ -26,6 +26,15 @@ export function toolPaths(input: Record<string, unknown>): string[] {
   );
 }
 
+/** The end of a child's stderr, and whether the stream has been read to its end. */
+interface StderrCapture {
+  tail: string;
+  closed: boolean;
+}
+
+/** How long a failed turn waits for the rest of the child's stderr. */
+const STDERR_CLOSE_WAIT_MS = 500;
+
 export type ClaudeSessionInit = SessionInit & {
   readonly launch: Launch;
   readonly query: QueryFn;
@@ -60,10 +69,10 @@ export class ClaudeSession extends ProviderSession {
   private running: { readonly turnId: number; readonly stream: ReturnType<QueryFn> } | null = null;
   /** The CLI children this session started that have not exited yet. */
   private readonly children = new Set<ChildProcess>();
-  /** The last 2 KB of stderr of the most recently started CLI child. */
-  private stderrTail = '';
-  /** Settles when the latest child's stderr is fully read (or after a short bound). */
-  private stderrClosed: Promise<void> = Promise.resolve();
+  /** What each CLI child wrote to stderr (the last 2 KB), so a late write cannot cross children. */
+  private readonly stderrOf = new WeakMap<ChildProcess, StderrCapture>();
+  /** The most recently started CLI child, whose failure the running turn reports. */
+  private latestChild: ChildProcess | null = null;
 
   constructor(init: ClaudeSessionInit) {
     super(init);
@@ -191,8 +200,10 @@ export class ClaudeSession extends ProviderSession {
   private async withStderr(error: unknown): Promise<unknown> {
     if (error instanceof ProviderError || !(error instanceof Error)) return error;
     if (!/^Claude Code process (exited|terminated)/.test(error.message)) return error;
-    await this.stderrClosed;
-    const detail = describeStderr(this.stderrTail);
+    const capture = this.latestChild === null ? undefined : this.stderrOf.get(this.latestChild);
+    if (this.latestChild === null || capture === undefined) return error;
+    await waitForStderrEnd(this.latestChild, capture);
+    const detail = describeStderr(capture.tail);
     if (detail.length === 0) return error;
     return new ProviderError('provider-failure', `${error.message}. stderr: ${detail}`, {
       cause: error,
@@ -210,18 +221,15 @@ export class ClaudeSession extends ProviderSession {
       windowsHide: true,
     });
     // Always drained (a full pipe would stall the CLI); only the end is kept.
-    this.stderrTail = '';
+    const capture: StderrCapture = { tail: '', closed: false };
+    this.stderrOf.set(child, capture);
+    this.latestChild = child;
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
-      this.stderrTail = appendTail(this.stderrTail, chunk);
+      capture.tail = appendTail(capture.tail, chunk);
     });
-    this.stderrClosed = new Promise((resolve) => {
-      const timer = setTimeout(resolve, 500);
-      timer.unref();
-      child.once('close', () => {
-        clearTimeout(timer);
-        resolve();
-      });
+    child.once('close', () => {
+      capture.closed = true;
     });
     this.children.add(child);
     trackChild(child);
@@ -260,4 +268,17 @@ export class ClaudeSession extends ProviderSession {
         : { systemPrompt: { type: 'preset', preset: 'claude_code', append: systemPrompt } }),
     };
   }
+}
+
+/** Wait (bounded, starting now) until the child's stderr has been read to its end. */
+function waitForStderrEnd(child: ChildProcess, capture: StderrCapture): Promise<void> {
+  if (capture.closed) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, STDERR_CLOSE_WAIT_MS);
+    timer.unref();
+    child.once('close', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }

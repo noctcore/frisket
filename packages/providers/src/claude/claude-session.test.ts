@@ -328,6 +328,68 @@ describe('ClaudeSession', () => {
     await session.close();
   });
 
+  /** A session whose query starts the given CLI children and fails as the SDK does. */
+  function failingSession(
+    children: readonly { script: string; startDelayMs?: number }[],
+    failAfterMs: number,
+  ): ClaudeSession {
+    const query = ((params: { options?: Options }) => {
+      const spawnCli = params.options?.spawnClaudeCodeProcess;
+      if (spawnCli === undefined) throw new Error('spawnClaudeCodeProcess is not set');
+      for (const { script } of children) {
+        const child = spawnCli({
+          command: process.execPath,
+          args: ['-e', script],
+          env: {},
+          signal: new AbortController().signal,
+        });
+        spawned.push(child as ChildLike);
+      }
+      return (async function* () {
+        await new Promise((resolve) => setTimeout(resolve, failAfterMs));
+        yield sdk.init();
+        throw new Error('Claude Code process exited with code 1');
+      })();
+    }) as unknown as QueryFn;
+    return new ClaudeSession({
+      id: 'stderr-order',
+      providerId: 'claude',
+      options: { cwd: process.cwd() },
+      launch: { path: '/bin/claude', runtime: null },
+      query,
+      env: {},
+    });
+  }
+
+  it('waits for the end of stderr from the moment the turn fails, not from the spawn', async () => {
+    // The SDK reports the failure at 600 ms; the CLI writes its last line at 900 ms.
+    const session = failingSession(
+      [{ script: "setTimeout(() => { console.error('late last words'); process.exit(1); }, 900)" }],
+      600,
+    );
+    const terminal = await session.send({ text: 'go' }).finished;
+    expect((terminal as { message: string }).message).toContain('late last words');
+    await session.close();
+  });
+
+  it('keeps stderr per child, so a late write of an older child does not mix in', async () => {
+    const session = failingSession(
+      [
+        {
+          script:
+            "setTimeout(() => { console.error('OLD child noise'); }, 300); setInterval(() => {}, 1000)",
+        },
+        { script: "console.error('NEW child failure'); process.exit(1)" },
+      ],
+      800,
+    );
+    const terminal = await session.send({ text: 'go' }).finished;
+    const message = (terminal as { message: string }).message;
+    expect(message).toContain('NEW child failure');
+    expect(message).not.toContain('OLD child noise');
+    await session.close();
+  });
+
   // A child that traps SIGTERM only makes sense where signals exist.
   it.skipIf(process.platform === 'win32')(
     'leaves no CLI child behind when the process exits inside the grace window',
