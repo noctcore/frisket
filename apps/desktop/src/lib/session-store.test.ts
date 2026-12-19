@@ -172,6 +172,17 @@ describe('SessionStore', () => {
     await expect(store.resume(id)).rejects.toThrow(/cannot be resumed/);
   });
 
+  it('keeps the project but drops "new chat" when a session starts again after a restart', async () => {
+    const { store, push, calls } = fakeSidecar();
+    const id = await store.start({ ...START, projectId: 'p1', fresh: true });
+    push('status', { state: 'restarting', attempt: 1 });
+    await store.resume(id);
+    expect(calls.filter(([method]) => method === 'session.start').at(-1)?.[1]).toEqual({
+      ...START,
+      projectId: 'p1',
+    });
+  });
+
   it('starts one session when resume is called twice in a row', async () => {
     const { store, push, calls } = fakeSidecar();
     const id = await store.start(START);

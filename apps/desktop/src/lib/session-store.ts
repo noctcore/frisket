@@ -90,6 +90,11 @@ export class SessionStore {
     this.dispatch({ type: 'conversation-set', key, sessionId });
   }
 
+  /** New chat for the conversation at `key`: hide what was stored and start a new one next. */
+  startOver(key: string): void {
+    this.dispatch({ type: 'started-over', key });
+  }
+
   /**
    * Run `begin` (a start or a resume) for the conversation at `key` and point it at the new
    * session. While it is on its way the place shows as starting, and a second call joins it
@@ -139,7 +144,7 @@ export class SessionStore {
 
   /**
    * Start a session lost in a sidecar restart again, with the same provider, folder and model.
-   * The agent starts fresh: the contract has no way to hand it the old conversation yet.
+   * In a project the agent continues its saved session; without one it starts fresh.
    */
   resume(sessionId: string): Promise<string> {
     const inFlight = this.resuming.get(sessionId);
@@ -148,7 +153,10 @@ export class SessionStore {
     if (session === undefined || !canResume(session)) {
       return Promise.reject(new Error(`session ${sessionId} cannot be resumed`));
     }
-    const resumed = this.open(session.startParams, sessionId).finally(() => {
+    // A restart continues the conversation: a "new chat" asked for the first start is not repeated.
+    const params = { ...session.startParams };
+    delete params.fresh;
+    const resumed = this.open(params, sessionId).finally(() => {
       this.resuming.delete(sessionId);
     });
     this.resuming.set(sessionId, resumed);
@@ -161,11 +169,12 @@ export class SessionStore {
    */
   private async open(params: SessionStartParams, resumedFrom?: string): Promise<string> {
     const generation = this.generation;
-    const sessionId = await this.client.start(params);
+    const { sessionId, continued } = await this.client.start(params);
     this.dispatch({
       type: 'session-opened',
       sessionId,
       startParams: params,
+      continued,
       ...(resumedFrom === undefined ? {} : { resumedFrom }),
     });
     if (this.generation !== generation) this.dispatch({ type: 'session-lost', sessionId });

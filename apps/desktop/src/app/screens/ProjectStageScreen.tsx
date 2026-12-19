@@ -38,8 +38,8 @@ export function ProjectStageScreen({ projectId, stage, panel }: ProjectStageScre
       </Panel>
       <AgentPanel
         key={projectId}
-        projectId={projectId}
         client={client}
+        projectId={projectId}
         cwd={folder.status === 'open' ? folder.rootPath : null}
         folderProblem={folder.status === 'failed' ? folder.message : null}
         className="flex h-[560px] flex-col lg:order-3 lg:basis-full xl:sticky xl:top-3 xl:h-[calc(100dvh-96px)] xl:w-[380px] xl:shrink-0 xl:basis-auto"

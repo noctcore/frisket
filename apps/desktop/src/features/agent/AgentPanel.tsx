@@ -22,7 +22,10 @@ export interface AgentPanelProps {
   readonly cwd: string | null;
   /** Why the project's folder could not be opened, shown in place of the conversation. */
   readonly folderProblem?: string | null;
-  /** The project this panel belongs to; a first message waiting for it is sent once the folder is open. */
+  /**
+   * The project this panel belongs to: its conversation is kept and shown again when it reopens,
+   * and a first message waiting for it is sent once the folder is open.
+   */
   readonly projectId?: string;
   readonly className?: string;
 }
@@ -51,6 +54,13 @@ function SegmentView({
   readonly turnProps: SegmentTurnProps;
 }) {
   const { latestTurn, ...shared } = turnProps;
+  const dividerText =
+    segment.divider ??
+    (segment.resumed
+      ? segment.continued === true
+        ? 'Started again, continuing the earlier conversation'
+        : 'Started again, without the earlier messages'
+      : null);
   const turns = segment.turns.map((turn) => (
     <TurnView
       key={turn.turnId}
@@ -62,13 +72,13 @@ function SegmentView({
   ));
   return (
     <div className="flex flex-col gap-6">
-      {segment.resumed ? (
+      {dividerText === null ? null : (
         <p className="flex items-center gap-3 text-xs text-ink-3">
           <span aria-hidden="true" className="h-px flex-1 bg-line" />
-          Started again, without the earlier messages
+          {dividerText}
           <span aria-hidden="true" className="h-px flex-1 bg-line" />
         </p>
-      ) : null}
+      )}
       {turns}
     </div>
   );
@@ -96,7 +106,7 @@ export function AgentPanel({
   projectId,
   className,
 }: AgentPanelProps) {
-  const chat = useAgentChat(client, cwd);
+  const chat = useAgentChat(client, cwd, projectId ?? null);
   const { draft, setDraft, fieldRef, fill } = useComposerDraft();
   useFirstMessage(projectId, cwd, chat.send, setDraft);
   const { isOpen, toggle } = useOpenSet();

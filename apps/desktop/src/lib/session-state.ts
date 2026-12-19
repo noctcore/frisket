@@ -76,6 +76,8 @@ export interface SessionView {
   readonly turns: readonly Turn[];
   /** Why the last prompt was refused, until the next one is sent. */
   readonly sendError: string | null;
+  /** The agent continues the project's saved conversation, so it remembers the earlier messages. */
+  readonly continued: boolean;
   /** The session this one continues after a sidecar restart. */
   readonly resumedFrom: string | null;
   /** The session that continues this one. */
@@ -104,6 +106,11 @@ export interface SessionsState {
    * when it failed, reports it. Cleared by the next start for the place.
    */
   readonly startFailures: Readonly<Record<string, StartFailure>>;
+  /**
+   * The places where the person pressed New chat: the stored conversation stays hidden and the
+   * next session there starts a new conversation instead of continuing the saved one.
+   */
+  readonly startedOver: Readonly<Record<string, true>>;
 }
 
 export interface StartFailure {
@@ -116,6 +123,7 @@ export type SessionAction =
       readonly type: 'session-opened';
       readonly sessionId: string;
       readonly startParams: SessionStartParams;
+      readonly continued?: boolean;
       readonly resumedFrom?: string;
     }
   | { readonly type: 'send-requested'; readonly sessionId: string }
@@ -145,7 +153,9 @@ export type SessionAction =
   /** The failed start's prompt went back to a composer; the reason stays. */
   | { readonly type: 'start-prompt-taken'; readonly key: string }
   /** Forget a place's failed start. */
-  | { readonly type: 'start-failure-cleared'; readonly key: string };
+  | { readonly type: 'start-failure-cleared'; readonly key: string }
+  /** New chat was pressed for a place. */
+  | { readonly type: 'started-over'; readonly key: string };
 
 export const INITIAL_SESSIONS_STATE: SessionsState = {
   sidecar: null,
@@ -154,6 +164,7 @@ export const INITIAL_SESSIONS_STATE: SessionsState = {
   conversations: {},
   pendingStarts: {},
   startFailures: {},
+  startedOver: {},
 };
 
 /** True when a closed session can be started again with the same settings. */
@@ -325,6 +336,7 @@ function openSession(
     closedBy: null,
     turns: [],
     sendError: null,
+    continued: action.continued ?? false,
     resumedFrom,
     resumedBy: null,
   };
@@ -407,6 +419,10 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
     }
     case 'start-failure-cleared':
       return setStartFailure(state, action.key, null);
+    case 'started-over':
+      return state.startedOver[action.key] === true
+        ? state
+        : { ...state, startedOver: { ...state.startedOver, [action.key]: true } };
   }
 }
 

@@ -2,6 +2,7 @@ import type { ModelDescriptor } from '@frisket/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { canResume, type SessionView, type Turn } from '../../lib/session-state.ts';
+import { segmentsFromTranscript, type StoredSegment } from '../../lib/transcript-history.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarStatus } from '../../lib/sidecar-status.ts';
 import { useSessions } from '../../lib/use-sessions.ts';
@@ -18,6 +19,10 @@ export interface ChatSegment {
   readonly sessionId: string;
   readonly turns: readonly Turn[];
   readonly resumed: boolean;
+  /** The agent remembers the earlier messages of the conversation. */
+  readonly continued?: boolean;
+  /** Text shown where the segment begins, instead of the resumed line. */
+  readonly divider?: string | null;
 }
 
 export interface AgentChat {
@@ -67,6 +72,42 @@ function useModels(client: SidecarClient): readonly ModelDescriptor[] {
   return models;
 }
 
+/**
+ * The project's stored conversation, read once when the panel opens. Sessions the store already
+ * holds are left out (their turns are live), so coming back to a running chat never doubles it.
+ */
+function useStoredHistory(
+  client: SidecarClient,
+  projectId: string | null,
+  live: Readonly<Record<string, SessionView>>,
+): readonly StoredSegment[] {
+  const [stored, setStored] = useState<{ id: string; segments: readonly StoredSegment[] } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (projectId === null) return undefined;
+    let current = true;
+    client
+      .request('transcripts.read', { projectId })
+      .then(({ lines }) => {
+        if (current) setStored({ id: projectId, segments: segmentsFromTranscript(lines) });
+      })
+      .catch(() => {
+        // No stored conversation to show; the panel then starts empty.
+      });
+    return () => {
+      current = false;
+    };
+  }, [client, projectId]);
+  return useMemo(
+    () =>
+      stored?.id === projectId
+        ? stored.segments.filter((segment) => !(segment.sessionId in live))
+        : [],
+    [stored, projectId, live],
+  );
+}
+
 /** The sessions of a conversation, oldest first, following each resume back to the start. */
 function chainOf(
   sessions: Readonly<Record<string, SessionView>>,
@@ -90,7 +131,11 @@ function chainOf(
  * conversation, so leaving the screen mid-turn and coming back finds the running turn again,
  * and another project's folder never sees (or sends to) this one's session.
  */
-export function useAgentChat(client: SidecarClient, cwd: string | null): AgentChat {
+export function useAgentChat(
+  client: SidecarClient,
+  cwd: string | null,
+  projectId: string | null = null,
+): AgentChat {
   const { state, store } = useSessions(client);
   const { state: settings } = useSettings(client);
   const models = useModels(client);
@@ -99,6 +144,10 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
   const startFailure = cwd === null ? undefined : state.startFailures[cwd];
   const [startError, setStartError] = useState<string | null>(null);
   const [chosenModel, setChosenModel] = useState<string | null>(null);
+  const storedHistory = useStoredHistory(client, projectId, state.sessions);
+  // After New chat the stored conversation is hidden and the next session starts a new one. The
+  // store keeps that per folder, so leaving before the first prompt does not undo it.
+  const startedOver = cwd !== null && state.startedOver[cwd] === true;
 
   const chain = useMemo(
     () =>
@@ -108,13 +157,16 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
   );
   const current = chain.at(-1) ?? null;
   const segments = useMemo(
-    () =>
-      chain.map((session) => ({
+    () => [
+      ...(startedOver ? [] : storedHistory.map((segment) => ({ ...segment, resumed: false }))),
+      ...chain.map((session) => ({
         sessionId: session.sessionId,
         turns: session.turns,
         resumed: session.resumedFrom !== null,
+        continued: session.continued,
       })),
-    [chain],
+    ],
+    [chain, storedHistory, startedOver],
   );
   const lastTurn = current?.turns.at(-1) ?? chain.at(-2)?.turns.at(-1) ?? null;
 
@@ -143,6 +195,8 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
                     providerId: AGENT_PROVIDER,
                     cwd,
                     systemPrompt: AGENT_SYSTEM_PROMPT,
+                    ...(projectId === null ? {} : { projectId }),
+                    ...(projectId !== null && startedOver ? { fresh: true } : {}),
                     ...(model === null ? {} : { model }),
                   }),
             text,
@@ -161,7 +215,7 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
         return false;
       }
     },
-    [cwd, current, model, store],
+    [cwd, current, model, projectId, startedOver, store],
   );
 
   const takeStartPrompt = useCallback(
@@ -199,6 +253,7 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
     if (cwd !== null) {
       store.setConversation(cwd, null);
       store.clearStartFailure(cwd);
+      store.startOver(cwd);
     }
     setStartError(null);
   }, [current, cwd, store]);
