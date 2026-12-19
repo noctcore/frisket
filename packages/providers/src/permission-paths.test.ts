@@ -145,8 +145,6 @@ const bash = (command: string): PermissionRequest => ({
   grantKey: command,
 });
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe('link check failures', () => {
   let project = '';
 
@@ -237,8 +235,10 @@ describe('a project under a folder that looks like a short name', () => {
       paths: [join(project, 'src', 'a.html')],
       grantScope: 'project-files',
     });
-    await flush();
-    expect(emitted).toMatchObject([{ canAllowSession: true }]);
+    // The link check reads the disk: wait for the request rather than a fixed tick.
+    await vi.waitFor(() => {
+      expect(emitted).toMatchObject([{ canAllowSession: true }]);
+    });
     broker.reply(emitted[0]?.requestId ?? '', 'allow-session');
     expect(await answer).toEqual({ allow: true });
     // The approval covers the next file in the project.
@@ -263,8 +263,9 @@ describe('requests that race the link check', () => {
     const first = broker.request(turn, bash('pnpm build'));
     const second = broker.request(turn, bash('pnpm build'));
     open();
-    await flush();
-    expect(emitted.map((draft) => draft.requestId)).toEqual(['perm-1', 'perm-2']);
+    await vi.waitFor(() => {
+      expect(emitted.map((draft) => draft.requestId)).toEqual(['perm-1', 'perm-2']);
+    });
     broker.reply('perm-1', 'allow-session');
     expect(await first).toEqual({ allow: true });
     // The second was already asking: the grant from the first does not answer it.
@@ -273,8 +274,9 @@ describe('requests that race the link check', () => {
     // A later identical command rides on the grant; a different one still asks.
     expect(await broker.request(turn, bash('pnpm build'))).toEqual({ allow: true });
     void broker.request(turn, bash('pnpm build '));
-    await flush();
-    expect(emitted).toHaveLength(3);
+    await vi.waitFor(() => {
+      expect(emitted).toHaveLength(3);
+    });
     broker.clear('done');
   });
 
