@@ -4,7 +4,7 @@ import {
   type ElementComment,
   type ProofPin,
 } from '@frisket/contracts';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import { useAgentChat } from '../agent/AgentPanel.hooks.ts';
@@ -22,6 +22,7 @@ import {
   type SelectionStore,
   selectionStore,
 } from '../selection/selection-store.ts';
+import { type FocusPlan, runFocusPlan } from './comment-focus.ts';
 import { type CommentStore, commentStoreFor, NO_COMMENTS } from './comment-store.ts';
 import { commentSelection, commentsCommand, commentsRequest } from './comment-request.ts';
 
@@ -89,8 +90,10 @@ export interface CommentsView {
   /** The comment whose card is open under its proof, or null. */
   readonly active: string | null;
   setActive: (commentId: string | null) => void;
-  resolve: (commentId: string, resolved: boolean) => void;
-  remove: (commentId: string) => void;
+  /** Resolves or reopens a comment; focus then goes where the plan says. */
+  resolve: (commentId: string, resolved: boolean, after?: FocusPlan) => void;
+  /** Removes a comment for good; focus then goes where the plan says. */
+  remove: (commentId: string, after?: FocusPlan) => void;
 }
 
 /** The element of a click in comment mode, from the selection the click made. */
@@ -335,6 +338,41 @@ function useCommentSend(
   };
 }
 
+/** Whether the comment a plan waits on is still where it was acted on. */
+function stillThere(
+  plan: FocusPlan,
+  open: readonly ShownComment[],
+  resolved: readonly ShownComment[],
+): boolean {
+  const list = plan.from === 'resolved' ? resolved : open;
+  return list.some((shown) => shown.comment.id === plan.id);
+}
+
+/**
+ * Holds the focus plan of a resolve or remove until its comment leaves the list it was in, then
+ * runs it after the lists have drawn. A refused change drops the plan, so focus stays put.
+ */
+function useFocusAfter(open: readonly ShownComment[], resolved: readonly ShownComment[]) {
+  const plan = useRef<FocusPlan | null>(null);
+  useEffect(() => {
+    const waiting = plan.current;
+    if (waiting === null || stillThere(waiting, open, resolved)) return;
+    plan.current = null;
+    runFocusPlan(waiting);
+  }, [open, resolved]);
+  return useMemo(
+    () => ({
+      expect: (next: FocusPlan | undefined) => {
+        if (next !== undefined) plan.current = next;
+      },
+      drop: (failed: FocusPlan | undefined) => {
+        if (failed !== undefined && plan.current === failed) plan.current = null;
+      },
+    }),
+    [],
+  );
+}
+
 /**
  * The project's comments in the workspace: the list from the sidecar, comment mode and its
  * composer, the card open under a proof, and Send to agent.
@@ -362,21 +400,26 @@ export function useComments(
   const composer = useCommentComposer(store, projectId, selections, closeCard, openCard);
   const sender = useCommentSend(client, store, projectId, cwd, open, capture);
 
+  const after = useFocusAfter(open, resolved);
   const resolve = useCallback(
-    (commentId: string, isResolved: boolean) => {
+    (commentId: string, isResolved: boolean, plan?: FocusPlan) => {
+      after.expect(plan);
       void store.resolve(projectId, commentId, isResolved).then((done) => {
+        if (!done) after.drop(plan);
         if (done && isResolved) setActive((current) => (current === commentId ? null : current));
       });
     },
-    [projectId, store],
+    [after, projectId, store],
   );
   const remove = useCallback(
-    (commentId: string) => {
+    (commentId: string, plan?: FocusPlan) => {
+      after.expect(plan);
       void store.remove(projectId, commentId).then((done) => {
+        if (!done) after.drop(plan);
         if (done) setActive((current) => (current === commentId ? null : current));
       });
     },
-    [projectId, store],
+    [after, projectId, store],
   );
 
   return {
