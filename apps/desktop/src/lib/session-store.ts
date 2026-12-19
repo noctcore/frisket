@@ -1,3 +1,6 @@
+import type { PermissionDecision } from '@frisket/contracts';
+
+import { nowMs } from './clock.ts';
 import { SessionClient, type SessionStartParams } from './session-client.ts';
 import {
   canResume,
@@ -33,7 +36,7 @@ export class SessionStore {
     this.client = client;
     this.unsubscribe = client.subscribe((signal) => {
       if (signal.kind === 'session-event') {
-        this.dispatch({ type: 'session-event', event: signal.event });
+        this.dispatch({ type: 'session-event', event: signal.event, receivedAt: nowMs() });
         return;
       }
       if (signal.status.state !== 'ready') this.generation += 1;
@@ -74,6 +77,15 @@ export class SessionStore {
   /** Ask the running turn to stop. It ends with its own done or error event. */
   interrupt(sessionId: string): Promise<void> {
     return this.client.interrupt(sessionId);
+  }
+
+  /** Answer a permission request. Its resolved event then records the answer on the turn. */
+  replyPermission(
+    sessionId: string,
+    requestId: string,
+    decision: PermissionDecision,
+  ): Promise<void> {
+    return this.client.replyPermission(sessionId, requestId, decision);
   }
 
   /** Close a session. It shows as closed even when the sidecar no longer knew it. */

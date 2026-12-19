@@ -35,7 +35,13 @@ describe('groupBlocks', () => {
       tool('3'),
     ]);
     expect(
-      parts.map((part) => (part.kind === 'text' ? [part.text, part.last] : part.steps.length)),
+      parts.map((part) =>
+        part.kind === 'text'
+          ? [part.text, part.last]
+          : part.kind === 'steps'
+            ? part.steps.length
+            : 0,
+      ),
     ).toEqual([['a', false], 2, ['b', true], 1]);
   });
 });

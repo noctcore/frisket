@@ -1,4 +1,4 @@
-import type { MethodParams, SessionEvent } from '@frisket/contracts';
+import type { MethodParams, PermissionDecision, SessionEvent } from '@frisket/contracts';
 
 import type { SidecarClient } from './sidecar-client.ts';
 import type { SidecarStatus } from './sidecar-status.ts';
@@ -38,6 +38,14 @@ export class SessionClient {
 
   async interrupt(sessionId: string): Promise<void> {
     await this.sidecar.request('session.interrupt', { sessionId });
+  }
+
+  async replyPermission(
+    sessionId: string,
+    requestId: string,
+    decision: PermissionDecision,
+  ): Promise<void> {
+    await this.sidecar.request('session.permission-reply', { sessionId, requestId, decision });
   }
 
   async close(sessionId: string): Promise<void> {
