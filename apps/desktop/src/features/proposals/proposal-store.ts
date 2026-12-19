@@ -34,7 +34,7 @@ export interface ProjectProposals {
    * Discard was refused because files changed after the turn. The person decides whether to
    * write the pre-turn files over those edits; nothing is overwritten until they say so.
    */
-  readonly overwrite: { readonly message: string } | null;
+  readonly overwrite: { readonly proposalId: string; readonly message: string } | null;
   readonly notes: readonly ProposalNote[];
   /** Something asked the panel to take focus (the rail, the chat); the panel clears it. */
   readonly wantsFocus: boolean;
@@ -63,6 +63,10 @@ export const shortCommit = (commit: string): string => commit.slice(0, 7);
 
 const isConflict = (error: unknown): boolean =>
   error instanceof SidecarRequestError && error.projectCode === 'proposal-conflict';
+
+/** The proposal is no longer waiting: applied directly, or settled in another window. */
+const isGone = (error: unknown): boolean =>
+  error instanceof SidecarRequestError && error.projectCode === 'unknown-proposal';
 
 /**
  * The proposals of every open project, shared by the proposal panel, the chat and the rail
@@ -114,7 +118,11 @@ export class ProposalStore {
     try {
       const { proposals } = await this.client.request('proposals.list', { projectId });
       if (this.revision(projectId) !== revision) return;
-      this.patch(projectId, { loaded: true, loadError: null, proposal: proposals[0] ?? null });
+      const proposal = proposals[0] ?? null;
+      // An overwrite question belongs to one proposal; it goes when that proposal does.
+      const { overwrite } = this.project(projectId);
+      const kept = overwrite !== null && overwrite.proposalId === proposal?.id ? overwrite : null;
+      this.patch(projectId, { loaded: true, loadError: null, proposal, overwrite: kept });
     } catch (error) {
       if (this.revision(projectId) !== revision) return;
       this.patch(projectId, { loaded: true, loadError: messageOf(error) });
@@ -138,8 +146,15 @@ export class ProposalStore {
         `Applied as commit ${shortCommit(commit)}.`,
       );
     } catch (error) {
-      const reason = messageOf(error);
-      this.finish(projectId, { error: reason }, proposal, `Apply failed: ${reason}`, 'failed');
+      if (isGone(error)) {
+        // Settled before this Apply arrived, most often by Apply directly, whose event notes
+        // the commit: no failure to report, only the list to refresh.
+        this.bump(projectId);
+        this.patch(projectId, { action: null, showing: null, proposal: null });
+        void this.load(projectId);
+        return;
+      }
+      this.failed(projectId, proposal, 'Apply', error);
     }
   }
 
@@ -150,6 +165,11 @@ export class ProposalStore {
   async discard(projectId: string, overwrite = false): Promise<void> {
     const proposal = this.ready(projectId);
     if (proposal === null) return;
+    // Writing over later edits needs the answer to this proposal's own question.
+    if (overwrite && this.project(projectId).overwrite?.proposalId !== proposal.id) {
+      this.patch(projectId, { overwrite: null });
+      return;
+    }
     this.begin(projectId, 'discard');
     try {
       await this.client.request('proposals.discard', {
@@ -168,11 +188,13 @@ export class ProposalStore {
     } catch (error) {
       if (!overwrite && isConflict(error)) {
         this.bump(projectId);
-        this.patch(projectId, { action: null, overwrite: { message: messageOf(error) } });
+        this.patch(projectId, {
+          action: null,
+          overwrite: { proposalId: proposal.id, message: messageOf(error) },
+        });
         return;
       }
-      const reason = messageOf(error);
-      this.finish(projectId, { error: reason }, proposal, `Discard failed: ${reason}`, 'failed');
+      this.failed(projectId, proposal, 'Discard', error);
     }
   }
 
@@ -202,8 +224,7 @@ export class ProposalStore {
           : 'The proofs show the proposed change again.',
       );
     } catch (error) {
-      const reason = messageOf(error);
-      this.finish(projectId, { error: reason }, proposal, `Compare failed: ${reason}`, 'failed');
+      this.failed(projectId, proposal, 'Compare', error);
     }
   }
 
@@ -254,6 +275,16 @@ export class ProposalStore {
     this.bump(projectId);
     this.patch(projectId, { action: null, showing: null, ...change });
     this.note(projectId, proposal.prompt, text, tone);
+  }
+
+  /**
+   * An action failed: say why, then list again, so a change the sidecar made before the failure
+   * (a Compare cut short, a proposal settled elsewhere) shows instead of the stale copy.
+   */
+  private failed(projectId: string, proposal: Proposal, action: string, error: unknown): void {
+    const reason = messageOf(error);
+    this.finish(projectId, { error: reason }, proposal, `${action} failed: ${reason}`, 'failed');
+    void this.load(projectId);
   }
 
   private note(
