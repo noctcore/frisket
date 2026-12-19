@@ -33,7 +33,10 @@ export {
   validateManifest,
 } from './project.ts';
 export {
+  buildCommentsPrompt,
   buildSelectionPrompt,
+  COMMENT_REQUEST_LIMITS,
+  type CommentRequest,
   SELECTION_CONTEXT_LIMITS,
   SELECTION_TRIM_PARTS,
   type SelectionContext,
