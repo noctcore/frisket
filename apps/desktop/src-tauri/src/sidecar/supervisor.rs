@@ -41,8 +41,10 @@ pub enum SidecarStatus {
     },
 }
 
-/// What the supervisor reports to its owner: sidecar events and status changes.
+/// What the supervisor reports to its owner: sidecar events and status changes. Each one is
+/// sent once and moved, so the size gap between the variants is not worth a box.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum SupervisorEvent {
     Sidecar(SidecarEvent),
     Status(SidecarStatus),
