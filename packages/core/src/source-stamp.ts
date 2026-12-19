@@ -44,15 +44,50 @@ export function formatSourceStamp(stamp: SourceStamp): string {
   return `${stamp.file}:${String(stamp.line)}:${String(stamp.column)}`;
 }
 
-/** Windows device names, which open a device instead of a file even with an extension. */
-const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+/**
+ * Windows reserved device names, lower case. They open a device instead of a file even with an
+ * extension, and `COM¹` to `LPT³` use the superscript digits.
+ */
+const WINDOWS_DEVICES = new Set([
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  'conin$',
+  'conout$',
+  ...['com', 'lpt'].flatMap((port) =>
+    ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³'].map(
+      (digit) => `${port}${digit}`,
+    ),
+  ),
+]);
+
+/** `text` without the trailing characters in `strip`, in linear time (stamps are untrusted). */
+function trimEnd(text: string, strip: string): string {
+  let end = text.length;
+  while (end > 0 && strip.includes(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end);
+}
+
+/**
+ * True when Windows reads the segment as a device: the base name (before the first dot, without
+ * trailing spaces, once the segment's trailing dots and spaces are gone) is a reserved name, so
+ * `CON`, `nul.txt`, `COM1. ` and `aux .tsx` all are.
+ */
+function isWindowsDevice(segment: string): boolean {
+  const name = trimEnd(segment, '. ');
+  const dot = name.indexOf('.');
+  const base = trimEnd(dot === -1 ? name : name.slice(0, dot), ' ');
+  return WINDOWS_DEVICES.has(base.toLowerCase());
+}
 
 /**
  * The stamp's file as path segments from the project root (`app/src/App.tsx`), or null when its
  * text is not a plain relative path. A stamp is untrusted (a page script can set the attribute,
  * and a hand written one is kept), so a leading `/`, an empty, `.` or `..` segment, a segment with
- * `\`, `:` or NUL (a Windows path, a drive, a stream) and a Windows device name (`CON`, `nul.txt`,
- * `COM1. `) are refused.
+ * `\`, `:` or NUL (a Windows path, a drive, a stream) and a Windows reserved device name (`CON`,
+ * `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `LPT0` to `LPT9`, `COM¹` to `LPT³`;
+ * any case, judged on the base name, so `nul.txt`, `COM1. ` and `aux .tsx` count) are refused.
  *
  * The check is lexical only: it cannot see symlinks, junctions or what a name means on the disk,
  * and the agent writes into `app/`, so `app/src/x` can be a link to the home folder. Every consumer
@@ -68,7 +103,7 @@ export function stampProjectPath(stamp: SourceStamp): string[] | null {
       segment !== '.' &&
       segment !== '..' &&
       !/[\\:\0]/.test(segment) &&
-      !WINDOWS_DEVICE.test(segment.replace(/[. ]+$/, '')),
+      !isWindowsDevice(segment),
   );
   return safe ? [...PROJECT_LAYOUT.app, ...segments] : null;
 }

@@ -475,9 +475,11 @@ Windows drive or a colon in a file name stays in the path, and refuses anything 
 the attribute and a hand written one is kept), so every consumer that turns a stamp into a file,
 the overlay, the inspector, the diff and the agent's context alike, must go through
 `stampProjectPath`: it joins the file to `PROJECT_LAYOUT.app` and returns null for a leading `/`,
-an empty, `.` or `..` segment, a segment with `\`, `:` or NUL, or a Windows device name (`CON`,
-`PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, any case, with or without an extension or
-trailing dots and spaces). That check is lexical only and is not enough on its own: the agent
+an empty, `.` or `..` segment, a segment with `\`, `:` or NUL, or a Windows reserved device name
+(`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `LPT0` to `LPT9`, and the
+superscript `COM¹`, `COM²`, `COM³`, `LPT¹`, `LPT²`, `LPT³`; any case, judged on the base name before
+the first dot with trailing spaces removed, after the segment's trailing dots and spaces are
+trimmed, so `nul.txt`, `COM1. ` and `CON .txt` count, in linear time). That check is lexical only and is not enough on its own: the agent
 writes into `app/`, so a symlink or junction there (`app/src/x` pointing at the home folder) passes
 it. Every consumer must still resolve the joined path with the repo's native realpath and compare
 it with the app root's, by identity as for project folders, before reading or writing. Parsing
