@@ -219,6 +219,21 @@ describe('the agent section', () => {
     );
   });
 
+  it('defaults to propose first, explains both proposal modes inline and saves Apply directly', async () => {
+    const { user, updates } = await setup();
+    const proposeFirst = screen.getByRole('radio', { name: /Propose first/ });
+    expect(proposeFirst).toHaveProperty('checked', true);
+    // The explanation is the radio's description, on screen, not a tooltip.
+    expect(proposeFirst.getAttribute('aria-describedby')).toBe(
+      'proposal-mode-propose-first-description',
+    );
+    expect(screen.getByText(/nothing is committed until you apply it/)).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: /Apply directly/ }));
+    await waitFor(() => {
+      expect(updates()).toEqual([{ proposalMode: 'apply-directly' }]);
+    });
+  });
+
   it('toggles the API key opt-in with the keyboard; it starts off and says what it costs', async () => {
     const { user, updates } = await setup();
     const toggle = screen.getByRole('switch', { name: 'Allow an API key from the environment' });
