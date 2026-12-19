@@ -19,6 +19,7 @@ describe('SettingsSchema', () => {
       allowApiKey: false,
       theme: 'system',
       permissionMode: 'ask-before-shell',
+      proposalMode: 'propose-first',
     });
   });
 
@@ -28,6 +29,7 @@ describe('SettingsSchema', () => {
     ['another version', { version: SETTINGS_VERSION + 1 }],
     ['an unknown theme', { theme: 'sepia' }],
     ['an unknown permission mode', { permissionMode: 'yolo' }],
+    ['an unknown proposal mode', { proposalMode: 'later' }],
     ['an empty model', { defaultModel: '' }],
   ])('rejects %s', (_label, change) => {
     expect(SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...change }).success).toBe(false);

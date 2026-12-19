@@ -763,6 +763,17 @@ pub struct SidecarEventDevserverStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarEventProposalsChanged {
+    pub project_id: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum SidecarEvent {
     #[serde(rename = "sidecar.ready")]
@@ -773,6 +784,8 @@ pub enum SidecarEvent {
     DevserverLog(SidecarEventDevserverLog),
     #[serde(rename = "devserver.status")]
     DevserverStatus(SidecarEventDevserverStatus),
+    #[serde(rename = "proposals.changed")]
+    ProposalsChanged(SidecarEventProposalsChanged),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
