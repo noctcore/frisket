@@ -34,7 +34,7 @@ function setup(
   holdStart = false,
   failStarts: readonly number[] = [],
   projectId?: string,
-  settings: Settings = DEFAULT_SETTINGS,
+  settings: Settings | 'loading' = DEFAULT_SETTINGS,
 ) {
   let startCalls = 0;
   let releaseStart: () => void = () => undefined;
@@ -54,7 +54,8 @@ function setup(
   let refuse = refuseSend;
   const answers: Partial<Record<MethodName, () => unknown>> = {
     'providers.models': () => ({ models: MODELS }),
-    'settings.get': () => ({ settings, recovery: null }),
+    'settings.get': () =>
+      settings === 'loading' ? new Promise(() => undefined) : { settings, recovery: null },
     'session.start': async () => {
       startCalls += 1;
       if (failStarts.includes(startCalls)) throw new Error('The agent could not start.');
@@ -513,21 +514,32 @@ describe('AgentPanel', () => {
 
 const ids = { sessionId: RECORDED_SESSION, turnId: 1 };
 
-const bashRequest = (timeoutMs = 120_000): SessionEvent => ({
+const bashRequest = (
+  timeoutMs = 120_000,
+  requestId = 'perm-1',
+  command = 'pnpm build',
+): SessionEvent => ({
   type: 'permission-request',
   ...ids,
-  requestId: 'perm-1',
+  requestId,
   toolName: 'Bash',
-  inputSummary: '{"command":"pnpm build"}',
+  inputSummary: JSON.stringify({ command }),
   projectPath: CWD,
   timeoutMs,
-  preview: { kind: 'command', command: 'pnpm build', truncated: false },
+  preview: { kind: 'command', command, truncated: false },
+  grantScope: 'exact-command',
+  canAllowSession: true,
 });
 
-const resolved = (outcome: 'allow-once' | 'deny' | 'timed-out'): SessionEvent => ({
+const SESSION_BUTTON = 'Allow this exact command for this chat';
+
+const resolved = (
+  outcome: 'allow-once' | 'deny' | 'timed-out',
+  requestId = 'perm-1',
+): SessionEvent => ({
   type: 'permission-resolved',
   ...ids,
-  requestId: 'perm-1',
+  requestId,
   outcome,
 });
 
@@ -535,7 +547,7 @@ describe('AgentPanel permission prompt', () => {
   it.each([
     ['Deny', 'deny', 'Denied'],
     ['Allow once', 'allow-once', 'Allowed once'],
-    ['Allow for this chat', 'allow-session', 'Allowed for this chat'],
+    [SESSION_BUTTON, 'allow-session', 'Allowed this exact command for this chat'],
   ] as const)('answers %s with session.permission-reply', async (label, decision, recorded) => {
     const { ask, push, user, sent } = setup();
     await ask('Build the site');
@@ -561,7 +573,7 @@ describe('AgentPanel permission prompt', () => {
     const allow = screen.getByRole('button', { name: 'Allow once' });
     allow.focus();
     await user.keyboard('{Enter}');
-    const session = screen.getByRole('button', { name: 'Allow for this chat' });
+    const session = screen.getByRole('button', { name: SESSION_BUTTON });
     session.focus();
     await user.keyboard('{Enter}');
     expect(sent('session.permission-reply')).toHaveLength(0);
@@ -636,9 +648,32 @@ describe('AgentPanel permission prompt', () => {
     });
     push([bashRequest()]);
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Allow for this chat' })).toBeNull();
+      expect(screen.queryByRole('button', { name: SESSION_BUTTON })).toBeNull();
     });
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
+  });
+
+  it('offers no session approval while settings still load', async () => {
+    const { ask, push } = setup(CWD, null, null, false, [], undefined, 'loading');
+    await ask('Build the site');
+    push([bashRequest()]);
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: SESSION_BUTTON })).toBeNull();
+  });
+
+  it('with two requests open, says how many wait and moves focus to the next one', async () => {
+    const { ask, push, user } = setup();
+    await ask('Build the site');
+    push([bashRequest(), bashRequest(120_000, 'perm-2', 'pnpm test')]);
+    expect(announcer().textContent).toContain('2 requests waiting.');
+    const [first, second] = screen.getAllByRole('button', { name: 'Deny' });
+    if (first === undefined || second === undefined) throw new Error('expected two open cards');
+    // The oldest request keeps focus; the new one does not pull it away.
+    expect(document.activeElement).toBe(first);
+    await user.click(first);
+    push([resolved('deny')]);
+    expect(document.activeElement).toBe(second);
+    expect(announcer().textContent).not.toContain('requests waiting');
   });
 
   it('shows a refused answer and lets the person answer again', async () => {
@@ -681,7 +716,9 @@ describe('AgentPanel permission prompt', () => {
     expect(within(card).getByText('Removed:')).toBeTruthy();
     expect(within(card).getByText('<h1>Hi</h1>')).toBeTruthy();
     expect(within(card).getByText(/Cut short/)).toBeTruthy();
-    const toggle = within(card).getByRole('button', { name: 'Show all 13 lines' });
+    const toggle = within(card).getByRole('button', {
+      name: 'Show 37 more characters on 5 more lines',
+    });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(within(card).queryByRole('region', { name: 'Changes' })).toBeNull();
     await user.click(toggle);

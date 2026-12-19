@@ -1,5 +1,6 @@
 import type {
   FileEditOperation,
+  PermissionGrantScope,
   PermissionOutcome,
   PermissionPreview,
   ProviderErrorCode,
@@ -39,6 +40,18 @@ export interface PermissionBlock {
   readonly inputSummary: string;
   readonly projectPath: string;
   readonly preview: PermissionPreview | null;
+  /** The input summary's length before it was cut; null when it was not cut. */
+  readonly inputSummaryFullLength: number | null;
+  /** What `allow-session` would cover. */
+  readonly grantScope: PermissionGrantScope;
+  /** False when the provider will not keep a session approval for this call. */
+  readonly canAllowSession: boolean;
+  /**
+   * True when the request arrived while the session ran here, so it can still be answered. A
+   * request replayed from a stored transcript is not live: it shows as unanswered, never as a
+   * card that waits for an answer.
+   */
+  readonly live: boolean;
   /** How long the request waits before it is denied; null when the provider did not say. */
   readonly timeoutMs: number | null;
   /** When the request is denied unless answered (epoch ms, the UI's clock); null when unknown. */
@@ -249,6 +262,10 @@ function permissionBlock(
     inputSummary: event.inputSummary,
     projectPath: event.projectPath,
     preview: event.preview ?? null,
+    inputSummaryFullLength: event.inputSummaryFullLength ?? null,
+    grantScope: event.grantScope ?? 'tool',
+    canAllowSession: event.canAllowSession ?? true,
+    live: receivedAt !== undefined,
     timeoutMs,
     deadline: timeoutMs === null || receivedAt === undefined ? null : receivedAt + timeoutMs,
     status: 'open',

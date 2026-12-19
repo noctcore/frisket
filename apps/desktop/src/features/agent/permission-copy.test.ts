@@ -9,6 +9,7 @@ import {
   requestTarget,
   spokenDuration,
 } from './permission-copy.ts';
+import { revealText } from './reveal.ts';
 
 const block = (over: Partial<PermissionBlock> = {}): PermissionBlock => ({
   kind: 'permission',
@@ -17,6 +18,10 @@ const block = (over: Partial<PermissionBlock> = {}): PermissionBlock => ({
   inputSummary: '{}',
   projectPath: '/work/site',
   preview: { kind: 'file-write', path: '/work/site/about.html', after: 'x', truncated: false },
+  inputSummaryFullLength: null,
+  grantScope: 'project-files',
+  canAllowSession: true,
+  live: true,
   timeoutMs: 90_000,
   deadline: null,
   status: 'open',
@@ -42,6 +47,29 @@ describe('permission copy', () => {
     expect(requestTarget(block({ toolName: 'Glob', preview: null }))).toBe('Glob');
   });
 
+  it('finds a Windows path inside its project folder, either separator, any case', () => {
+    expect(inProject('C:\\Users\\ada\\site\\pages\\a.html', 'C:\\Users\\ada\\site')).toBe(
+      'pages/a.html',
+    );
+    expect(inProject('c:/users/ada/site/a.html', 'C:\\Users\\ada\\site\\')).toBe('a.html');
+    expect(inProject('D:\\other\\a.html', 'C:\\Users\\ada\\site')).toBe('D:\\other\\a.html');
+    // On a case-sensitive system a different case is a different folder.
+    expect(inProject('/Work/site/a', '/work/site')).toBe('/Work/site/a');
+  });
+
+  it('shows hidden characters in what the transcript names', () => {
+    expect(
+      requestTarget(
+        block({
+          toolName: 'Bash',
+          preview: { kind: 'command', command: `echo\u202Ex${' '.repeat(12)}y`, truncated: false },
+        }),
+      ),
+    ).toBe('Bash echo⟨U+202E⟩x⟨12 spaces⟩y');
+    expect(revealText('a\u001b[2Kb\tc\nd')).toBe('a⟨U+001B⟩[2Kb\tc\nd');
+    expect(revealText(`x${'\t'.repeat(9)}y`)).toBe('x⟨9 tabs⟩y');
+  });
+
   it('says durations and clocks plainly', () => {
     expect(spokenDuration(120_000)).toBe('2 minutes');
     expect(spokenDuration(60_000)).toBe('1 minute');
@@ -59,6 +87,11 @@ describe('permission copy', () => {
     );
     expect(permissionAnnouncement(block({ status: 'timed-out' }), false)).toBe(
       'Denied, no answer in 90 seconds: write about.html.',
+    );
+    expect(permissionAnnouncement(block(), false, 1)).not.toContain('waiting');
+    expect(permissionAnnouncement(block(), false, 3)).toContain('3 requests waiting.');
+    expect(permissionAnnouncement(block({ status: 'deny' }), false, 1)).toBe(
+      'Denied: write about.html. 1 request waiting.',
     );
   });
 });

@@ -12,6 +12,7 @@ import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarStatus } from '../../lib/sidecar-status.ts';
 import { useSessions } from '../../lib/use-sessions.ts';
 import { useSettings } from '../../lib/use-settings.ts';
+import { waitingRequests } from './announce.ts';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
 export const AGENT_PROVIDER = 'claude';
@@ -50,7 +51,7 @@ export interface AgentChat {
   /** The model is fixed once a conversation starts; New chat frees it. */
   readonly modelLocked: boolean;
   setModel: (model: string) => void;
-  /** The request the agent waits on, if any. */
+  /** The open request that is denied first, if any. */
   readonly openPermission: PermissionBlock | null;
   /** False in the mode that always asks, where no approval outlives its call. */
   readonly allowSession: boolean;
@@ -229,14 +230,11 @@ export function useAgentChat(
     [cwd, current, model, projectId, startedOver, store],
   );
 
-  const openPermission = useMemo(() => {
-    const blocks = current?.turns.at(-1)?.blocks ?? [];
-    return (
-      blocks.findLast(
-        (block): block is PermissionBlock => block.kind === 'permission' && block.status === 'open',
-      ) ?? null
-    );
-  }, [current]);
+  // The request that times out first, for the panel's one reminder before the deadline.
+  const openPermission = useMemo(
+    () => waitingRequests(current?.turns.at(-1))[0] ?? null,
+    [current],
+  );
 
   const replyPermission = useCallback(
     async (requestId: string, decision: PermissionDecision) => {
@@ -301,7 +299,8 @@ export function useAgentChat(
     modelLocked: current !== null,
     setModel: setChosenModel,
     openPermission,
-    allowSession: settings.status !== 'ready' || settings.settings.permissionMode !== 'always-ask',
+    // Offered only once settings say the mode keeps approvals: never while they still load.
+    allowSession: settings.status === 'ready' && settings.settings.permissionMode !== 'always-ask',
     replyPermission,
     send,
     interrupt,

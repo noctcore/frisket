@@ -4,6 +4,10 @@ import { type FocusEvent, useEffect, useRef, useState } from 'react';
 import { nowMs } from '../../lib/clock.ts';
 import { LAST_CALL_SECONDS } from './permission-copy.ts';
 
+/** The Deny button of the oldest card still waiting (marked `data-permission-deny`), if any. */
+const firstWaitingDeny = (): HTMLButtonElement | null =>
+  document.querySelector<HTMLButtonElement>('[data-permission-deny]');
+
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
@@ -68,8 +72,9 @@ export interface PermissionCardState {
 
 /**
  * Focus and answer state of one permission card. Focus lands on Deny when the request first
- * shows; when the request ends while focus was in the card, focus moves to the line that
- * records the answer, so the person stays at this spot in the conversation.
+ * shows (the oldest one, when several wait); when the request ends while focus was in the card,
+ * focus moves to the next waiting card's Deny, or else to the line that records the answer, so
+ * the person stays at this spot in the conversation.
  */
 export function usePermissionCard(
   open: boolean,
@@ -86,12 +91,15 @@ export function usePermissionCard(
   const secondsLeft = useSecondsLeft(open ? deadline : null);
 
   useEffect(() => {
-    // Only a request that shows while waiting takes focus; an old one in the transcript does not.
-    if (firstOpen.current) denyRef.current?.focus();
+    // Only a request that shows while waiting takes focus, an old one in the transcript does
+    // not; and with several open, the oldest keeps it so a new one never pulls focus away.
+    if (firstOpen.current && firstWaitingDeny() === denyRef.current) denyRef.current?.focus();
   }, []);
 
   useEffect(() => {
-    if (!open && focusInside.current) outcomeRef.current?.focus();
+    if (open || !focusInside.current) return;
+    // The next request still waiting takes focus; with none left, the line that records this one.
+    (firstWaitingDeny() ?? outcomeRef.current)?.focus();
   }, [open]);
 
   const reply = (decision: PermissionDecision) => {
