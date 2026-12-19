@@ -48,6 +48,9 @@ export const DESKTOP_TEST_ALLOWED_IMPORTS = [
   '@testing-library/user-event',
   '@testing-library/dom',
   'happy-dom',
+  // The landing template's selection overlay, through the vitest alias in apps/desktop: the shell
+  // tests run it against the message schema the shell accepts. Test files only.
+  'landing-template-overlay',
 ];
 
 /**
