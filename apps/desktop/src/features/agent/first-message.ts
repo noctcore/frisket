@@ -1,7 +1,9 @@
 /**
  * A first message waiting for a project's agent panel: Home sets it when a prompt starts a
  * project, the project's first screen takes it once the folder is open. Held in memory only,
- * so a reload never replays an old prompt.
+ * so a reload never replays an old prompt. If `projects.open` fails the message stays here and
+ * is sent on a later successful open of the same project in this app run; a message the agent
+ * refuses is put back so the panel can retry it.
  */
 const pending = new Map<string, string>();
 

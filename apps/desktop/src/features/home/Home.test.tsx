@@ -116,10 +116,9 @@ describe('Home', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/projects/new-1/design');
     });
-    expect(calls.find((c) => c.method === 'projects.create')?.params).toEqual({
-      name: 'Sample project',
-      templateId: 'landing',
-    });
+    const creates = calls.filter((c) => c.method === 'projects.create');
+    expect(creates).toHaveLength(1);
+    expect(creates[0]?.params).toEqual({ name: 'Sample project', templateId: 'landing' });
   });
 
   it('submitting a prompt creates a project through projects.create, keeps the first message and navigates', async () => {
@@ -127,7 +126,10 @@ describe('Home', () => {
     const { router, calls } = await setup({ projects: [] });
     const box = await screen.findByRole('textbox', { name: 'What do you want to make?' });
     const start = screen.getByRole('button', { name: 'Start the project' });
-    expect((start as HTMLButtonElement).disabled).toBe(true);
+    await user.click(start);
+    expect(screen.getByText('Describe what to make first.')).toBeTruthy();
+    expect(document.activeElement).toBe(box);
+    expect(calls.some((c) => c.method === 'projects.create')).toBe(false);
     await user.type(box, 'a bakery site');
     await user.click(screen.getByRole('button', { name: 'Landing page' }));
     await user.click(start);
@@ -173,5 +175,33 @@ describe('Home', () => {
     expect(within(list).getByText(/unavailable/)).toBeTruthy();
     expect(screen.queryByText(/Your table is empty/)).toBeNull();
     expect(screen.queryByRole('link', { name: /Old site/ })).toBeNull();
+  });
+
+  it('starts with Ctrl+Enter, and a chip toggles off when chosen again', async () => {
+    const user = userEvent.setup();
+    const { router, calls } = await setup({ projects: [] });
+    const box = await screen.findByRole('textbox', { name: 'What do you want to make?' });
+    const chip = screen.getByRole('button', { name: 'Portfolio' });
+    await user.click(chip);
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+    await user.click(chip);
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    await user.type(box, 'my work');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/projects/new-1/references');
+    });
+    expect(calls.filter((c) => c.method === 'projects.create')).toHaveLength(1);
+    expect(peekFirstMessage('new-1')).toBe('my work');
+  });
+
+  it('reaches a recent project with the Tab key', async () => {
+    const user = userEvent.setup();
+    await setup({ projects: [summary('a', 'Bakery', 'design')] });
+    const link = await screen.findByRole('link', { name: /Bakery/ });
+    for (let presses = 0; presses < 12 && document.activeElement !== link; presses += 1) {
+      await user.tab();
+    }
+    expect(document.activeElement).toBe(link);
   });
 });

@@ -62,7 +62,7 @@ export interface StartProject {
   readonly sampleError: string | null;
   /** Creates a project from the prompt and opens it; the prompt becomes the agent's first message. */
   readonly start: (prompt: string, type: ProjectTypeId | null) => Promise<void>;
-  /** Opens the sample project at the design stage, creating it from the template the first time. */
+  /** Creates the sample project from the bundled template and opens it at the design stage. */
   readonly openSample: () => Promise<void>;
 }
 
@@ -105,21 +105,13 @@ export function useStartProject(client: SidecarClient): StartProject {
   const openSample = useCallback(
     () =>
       run('sample', async () => {
-        const { projects } = await client.request('projects.list', {});
-        const known = projects.find(
-          (entry) => entry.status === 'available' && entry.name === SAMPLE_NAME,
-        );
-        const id =
-          known?.id ??
-          (
-            await client.request('projects.create', {
-              name: SAMPLE_NAME,
-              templateId: START_TEMPLATE,
-            })
-          ).project.id;
+        const { project } = await client.request('projects.create', {
+          name: SAMPLE_NAME,
+          templateId: START_TEMPLATE,
+        });
         await navigate({
           to: '/projects/$projectId/$stage',
-          params: { projectId: id, stage: 'design' },
+          params: { projectId: project.id, stage: 'design' },
           search: { panel: DEFAULT_PANEL },
         });
       }),

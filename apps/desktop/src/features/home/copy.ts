@@ -1,4 +1,5 @@
 import type { ProjectUnavailableReason } from '@frisket/contracts';
+import { checkProjectName } from '@frisket/core';
 
 /** The kinds of site the chips offer; `other` adds nothing to the first message. */
 export const PROJECT_TYPES = [
@@ -32,16 +33,24 @@ export const reasonText = (reason: ProjectUnavailableReason): string => REASONS[
 
 const NAME_WORDS = 6;
 const NAME_MAX = 60;
+const FALLBACK_NAME = 'New project';
 
-/** A project name from the first words of the prompt. */
+/** Characters the project name rule refuses: invisible, control and text direction ones. */
+const REFUSED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+
+/** A project name from the first words of the prompt; always one the core name rule accepts. */
 export function nameFromPrompt(prompt: string): string {
   const words = prompt.trim().split(/\s+/).slice(0, NAME_WORDS).join(' ');
   const cleaned = words
+    .replace(REFUSED, '')
     .replace(/[\\/:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  const name = cleaned.length > NAME_MAX ? cleaned.slice(0, NAME_MAX).trim() : cleaned;
-  return name.length === 0 ? 'New project' : name.charAt(0).toUpperCase() + name.slice(1);
+  // Cut by code points so a pair of surrogate halves is never split.
+  const cut = Array.from(cleaned).slice(0, NAME_MAX).join('').trim();
+  const name = cut.length === 0 ? cut : cut.charAt(0).toUpperCase() + cut.slice(1);
+  const checked = checkProjectName(name);
+  return 'name' in checked ? checked.name : FALLBACK_NAME;
 }
 
 /** The first message to the agent: the person's words, led by the chosen kind of site. */

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-import { clearFirstMessage, peekFirstMessage } from './first-message.ts';
+import { clearFirstMessage, peekFirstMessage, setFirstMessage } from './first-message.ts';
 
 /**
  * Sends the first message waiting for this project (a prompt from Home) once its folder is open.
@@ -20,7 +20,10 @@ export function useFirstMessage(
     sent.current = true;
     clearFirstMessage(projectId);
     void send(text).then((accepted) => {
-      if (!accepted) restore(text);
+      if (accepted) return;
+      // Back in the composer, and kept for the project in case the panel is already gone.
+      setFirstMessage(projectId, text);
+      restore(text);
     });
   }, [projectId, cwd, send, restore]);
 }

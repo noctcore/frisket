@@ -1,3 +1,4 @@
+import { checkProjectName } from '@frisket/core';
 import { describe, expect, it } from 'vitest';
 
 import { firstMessage, nameFromPrompt, updatedAgo } from './copy.ts';
@@ -12,6 +13,33 @@ describe('nameFromPrompt', () => {
   it('falls back for a prompt of only symbols and caps the length', () => {
     expect(nameFromPrompt('???')).toBe('New project');
     expect(nameFromPrompt('x'.repeat(200)).length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('nameFromPrompt and the core name rule', () => {
+  const accepted = (prompt: string) => {
+    const name = nameFromPrompt(prompt);
+    expect('name' in checkProjectName(name)).toBe(true);
+    return name;
+  };
+  it('drops a zero width joiner from an emoji sequence', () => {
+    expect(accepted('\u{1F469}\u200D\u{1F4BB} portfolio for me')).toBe(
+      '\u{1F469}\u{1F4BB} portfolio for me',
+    );
+  });
+  it('drops direction marks from right to left text', () => {
+    expect(accepted('\u200Fموقع\u200E لمتجر صغير')).toBe('موقع لمتجر صغير');
+  });
+  it('drops zero width spaces and the byte order mark', () => {
+    expect(accepted('\uFEFFa\u200Bb docs site')).toBe('Ab docs site');
+  });
+  it('never cuts a surrogate pair at the length limit', () => {
+    const name = accepted('x'.repeat(59) + '\u{1F600}\u{1F600}');
+    expect(Array.from(name)).toHaveLength(60);
+    expect(name.endsWith('\u{1F600}')).toBe(true);
+  });
+  it('falls back when nothing usable is left', () => {
+    expect(accepted('\u200B\u200D')).toBe('New project');
   });
 });
 

@@ -13,14 +13,9 @@ export function Home({ client }: { readonly client: SidecarClient }) {
   const now = useOpenedAt();
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-10 px-1 py-6 sm:pt-[8vh]">
-      <header className="flex flex-col items-center gap-1 text-center">
-        <h1 tabIndex={-1} className="text-lg font-semibold leading-tight text-ink outline-none">
-          Home
-        </h1>
-        <p className="max-w-prose text-sm text-ink-2">
-          Start a project from a prompt, or go back to one you were working on.
-        </p>
-      </header>
+      <h1 tabIndex={-1} className="text-center text-sm font-medium text-ink-3 outline-none">
+        Home
+      </h1>
       <PromptBox
         busy={project.busy}
         error={project.startError}

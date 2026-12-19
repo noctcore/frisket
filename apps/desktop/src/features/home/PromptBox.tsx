@@ -13,14 +13,17 @@ export interface PromptBoxProps {
 
 /** The centred prompt: what to make, what kind of site, and the one primary action. */
 export function PromptBox({ busy, error, onStart }: PromptBoxProps) {
-  const { prompt, setPrompt, type, toggleType, ready } = usePromptForm();
+  const form = usePromptForm();
+  const { prompt, setPrompt, type, toggleType, missing, fieldRef } = form;
   const questionId = useId();
   const typesId = useId();
   const errorId = useId();
 
   const submit = () => {
-    if (!ready || busy) return;
-    onStart(prompt, type);
+    if (busy) return;
+    form.submit(() => {
+      onStart(prompt, type);
+    });
   };
 
   const chips = PROJECT_TYPES.map((entry) => (
@@ -51,10 +54,12 @@ export function PromptBox({ busy, error, onStart }: PromptBoxProps) {
         label="What do you want to make?"
         hideLabel
         aria-labelledby={questionId}
+        ref={fieldRef}
+        {...(missing ? { error: 'Describe what to make first.' } : {})}
         rows={4}
         value={prompt}
         placeholder="A landing page for a small bakery, warm and simple"
-        aria-describedby={error === null ? undefined : errorId}
+        {...(error === null || missing ? {} : { 'aria-describedby': errorId })}
         onChange={(event) => {
           setPrompt(event.target.value);
         }}
@@ -78,10 +83,10 @@ export function PromptBox({ busy, error, onStart }: PromptBoxProps) {
         </p>
       )}
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3">
-        <Button type="submit" variant="primary" icon={<ArrowRight />} busy={busy} disabled={!ready}>
+        <Button type="submit" variant="primary" icon={<ArrowRight />} busy={busy}>
           Start the project
         </Button>
-        <span className="text-sm text-ink-3">Ctrl or Cmd with Enter also starts it.</span>
+        <span className="hidden text-sm text-ink-3 sm:inline">Ctrl or Cmd + Enter</span>
       </div>
     </form>
   );
