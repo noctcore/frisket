@@ -51,6 +51,8 @@ import {
 } from './provider.ts';
 import {
   FileEditOperationSchema,
+  PermissionOutcomeSchema,
+  PermissionPreviewSchema,
   SessionEventSchema,
   TurnEndReasonSchema,
 } from './session-events.ts';
@@ -70,6 +72,8 @@ export const RUST_EXPORTS: readonly (readonly [string, z.ZodType])[] = [
   ['ProviderSummary', ProviderSummarySchema],
   ['FileEditOperation', FileEditOperationSchema],
   ['TurnEndReason', TurnEndReasonSchema],
+  ['PermissionPreview', PermissionPreviewSchema],
+  ['PermissionOutcome', PermissionOutcomeSchema],
   ['SessionEvent', SessionEventSchema],
   ['MethodName', MethodNameSchema],
   ['ProvidersListResult', ProvidersListResultSchema],
