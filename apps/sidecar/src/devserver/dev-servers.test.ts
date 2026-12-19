@@ -411,7 +411,11 @@ describe('dev server output and exposure', () => {
     expect(failed.restarts).toBe(0);
   });
 
-  it.runIf(exposedAddresses().length > 0)('stops a server that binds every interface', async () => {
+  // Listens on 0.0.0.0: never in a local Windows run, where the firewall would prompt for node.
+  it.runIf(
+    exposedAddresses().length > 0 &&
+      !(process.platform === 'win32' && process.env.CI === undefined),
+  )('stops a server that binds every interface', async () => {
     const { servers, until, logLines } = harness(fakeCommands('all'), {
       p1: await tempProject(),
     });

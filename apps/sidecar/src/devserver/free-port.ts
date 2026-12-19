@@ -37,17 +37,17 @@ function systemPort(): Promise<number> {
   });
 }
 
-/** Bind errors that mean the address family is missing on this machine, not that the port is taken. */
-const NO_FAMILY = new Set(['EAFNOSUPPORT', 'EADDRNOTAVAIL']);
+/** How long a probe of another address may wait; a refused connection answers at once. */
+const PROBE_TIMEOUT_MS = 250;
 
-function canBind(host: string, port: number): Promise<boolean> {
+function canBindLoopback(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer();
     server.unref();
-    server.once('error', (error: NodeJS.ErrnoException) => {
-      resolve(host !== LOOPBACK_HOST && NO_FAMILY.has(error.code ?? ''));
+    server.once('error', () => {
+      resolve(false);
     });
-    server.listen({ host, port, exclusive: true, ipv6Only: host === '::' }, () => {
+    server.listen({ host: LOOPBACK_HOST, port, exclusive: true }, () => {
       server.close(() => {
         resolve(true);
       });
@@ -56,14 +56,20 @@ function canBind(host: string, port: number): Promise<boolean> {
 }
 
 /**
- * True when the port can be bound right now on the loopback address and on every interface
- * (IPv4 and IPv6), so no other program listens on it anywhere on this machine.
+ * True when the port binds on the loopback address right now and no other program answers on
+ * it at any of the machine's network addresses. The sidecar only ever listens on 127.0.0.1: a
+ * listen on another host would make the system firewall ask the person for network access the
+ * app never needs, so other programs are found by connecting, all addresses at once.
  */
-export async function isPortFree(port: number): Promise<boolean> {
-  for (const host of [LOOPBACK_HOST, '0.0.0.0', '::']) {
-    if (!(await canBind(host, port))) return false;
-  }
-  return true;
+export async function isPortFree(
+  port: number,
+  addresses: () => string[] = exposedAddresses,
+): Promise<boolean> {
+  if (!(await canBindLoopback(port))) return false;
+  const answers = await Promise.all(
+    addresses().map((address) => reachableAt(address, port, PROBE_TIMEOUT_MS)),
+  );
+  return !answers.includes(true);
 }
 
 /**
