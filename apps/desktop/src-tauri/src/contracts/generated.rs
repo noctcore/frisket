@@ -283,6 +283,8 @@ pub enum MethodName {
     ProjectsRename,
     #[serde(rename = "projects.remove")]
     ProjectsRemove,
+    #[serde(rename = "transcripts.read")]
+    TranscriptsRead,
     #[serde(rename = "session.permission-reply")]
     SessionPermissionReply,
     #[serde(rename = "grants.issue")]
@@ -367,12 +369,18 @@ pub struct SessionStartParams {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStartResult {
     pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

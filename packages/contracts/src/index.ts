@@ -185,3 +185,9 @@ export {
   type TurnEndReason,
   TurnEndReasonSchema,
 } from './session-events.ts';
+export {
+  type TranscriptLine,
+  TranscriptLineSchema,
+  TranscriptsReadParamsSchema,
+  TranscriptsReadResultSchema,
+} from './transcripts.ts';
