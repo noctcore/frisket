@@ -1,3 +1,5 @@
+import { delimiter } from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -101,7 +103,7 @@ describe('the toolchain detector', () => {
       execFile,
       cwd: '/home/me',
       platform: 'linux',
-      environment: { PATH: '.:relative/bin:/nonexistent-frisket-dir' },
+      environment: { PATH: ['.', 'relative/bin', '/nonexistent-frisket-dir'].join(delimiter) },
     });
     expect((await detect()).every((tool) => !tool.installed)).toBe(true);
     expect(calls).toEqual([]);
