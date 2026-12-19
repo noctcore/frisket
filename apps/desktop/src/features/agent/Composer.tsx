@@ -1,5 +1,5 @@
 import type { ModelDescriptor } from '@frisket/contracts';
-import { ArrowUp, ChevronDown, Square } from 'lucide-react';
+import { ArrowUp, ChevronDown, LoaderCircle, Square } from 'lucide-react';
 import type { KeyboardEvent, RefObject } from 'react';
 
 import { IconButton } from '../../components/index.ts';
@@ -14,6 +14,8 @@ export interface ComposerProps {
   readonly running: boolean;
   /** Sending is not possible at all (no project folder yet, or a prompt on its way). */
   readonly blocked: boolean;
+  /** A prompt is on its way (a session start or a send in flight): Send shows a spinner. */
+  readonly sending: boolean;
   readonly placeholder: string;
   readonly modelChoice: ModelChoice;
   readonly describedBy?: string;
@@ -44,6 +46,7 @@ export function Composer({
   onStop,
   running,
   blocked,
+  sending,
   placeholder,
   modelChoice,
   describedBy,
@@ -116,9 +119,10 @@ export function Composer({
         ) : (
           <IconButton
             label="Send"
-            icon={<ArrowUp />}
+            icon={sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}
             size="sm"
             disabled={!canSend}
+            aria-busy={sending || undefined}
             onClick={onSend}
             className={SEND_BUTTON}
           />

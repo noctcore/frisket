@@ -299,3 +299,19 @@ describe('conversations', () => {
     ).toBe(state);
   });
 });
+
+describe('pending starts', () => {
+  it('marks a place while its start is in flight and clears it when settled', () => {
+    const pending = sessionsReducer(INITIAL_SESSIONS_STATE, {
+      type: 'start-pending',
+      key: '/a',
+      pending: true,
+    });
+    expect(pending.pendingStarts).toEqual({ '/a': true });
+    expect(sessionsReducer(pending, { type: 'start-pending', key: '/a', pending: true })).toBe(
+      pending,
+    );
+    const settled = sessionsReducer(pending, { type: 'start-pending', key: '/a', pending: false });
+    expect(settled.pendingStarts).toEqual({});
+  });
+});

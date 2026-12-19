@@ -91,7 +91,7 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
   const { state: settings } = useSettings(client);
   const models = useModels(client);
   const sessionId = cwd === null ? null : (state.conversations[cwd] ?? null);
-  const [starting, setStarting] = useState(false);
+  const starting = cwd !== null && state.pendingStarts[cwd] === true;
   const [startError, setStartError] = useState<string | null>(null);
   const [chosenModel, setChosenModel] = useState<string | null>(null);
 
@@ -125,24 +125,21 @@ export function useAgentChat(client: SidecarClient, cwd: string | null): AgentCh
       setStartError(null);
       let id = current !== null && current.status !== 'closed' ? current.sessionId : null;
       if (id === null) {
-        setStarting(true);
         try {
           // After a restart the next prompt continues the same conversation on a new session.
-          id =
+          id = await store.startConversation(cwd, () =>
             current !== null && canResume(current)
-              ? await store.resume(current.sessionId)
-              : await store.start({
+              ? store.resume(current.sessionId)
+              : store.start({
                   providerId: AGENT_PROVIDER,
                   cwd,
                   systemPrompt: AGENT_SYSTEM_PROMPT,
                   ...(model === null ? {} : { model }),
-                });
-          store.setConversation(cwd, id);
+                }),
+          );
         } catch (error) {
           setStartError(messageOf(error));
           return false;
-        } finally {
-          setStarting(false);
         }
       }
       try {

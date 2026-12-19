@@ -24,6 +24,8 @@ export class SessionStore {
   private readonly unsubscribe: () => void;
   /** Resumes in flight, by the session they continue, so a second call joins the first. */
   private readonly resuming = new Map<string, Promise<string>>();
+  /** Conversation starts in flight, by place, so a second prompt joins the first. */
+  private readonly starting = new Map<string, Promise<string>>();
   /** Bumped each time the sidecar process goes away, to spot a start that raced a restart. */
   private generation = 0;
 
@@ -86,6 +88,28 @@ export class SessionStore {
   /** Remember `sessionId` as the newest session of the conversation at `key`; null forgets it. */
   setConversation(key: string, sessionId: string | null): void {
     this.dispatch({ type: 'conversation-set', key, sessionId });
+  }
+
+  /**
+   * Run `begin` (a start or a resume) for the conversation at `key` and point it at the new
+   * session. While it is on its way the place shows as starting, and a second call joins it
+   * instead of starting another session in the same place.
+   */
+  startConversation(key: string, begin: () => Promise<string>): Promise<string> {
+    const inFlight = this.starting.get(key);
+    if (inFlight !== undefined) return inFlight;
+    this.dispatch({ type: 'start-pending', key, pending: true });
+    const started = begin()
+      .then((sessionId) => {
+        this.dispatch({ type: 'conversation-set', key, sessionId });
+        return sessionId;
+      })
+      .finally(() => {
+        this.starting.delete(key);
+        this.dispatch({ type: 'start-pending', key, pending: false });
+      });
+    this.starting.set(key, started);
+    return started;
   }
 
   /**
