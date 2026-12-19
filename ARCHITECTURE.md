@@ -698,11 +698,18 @@ are denied when the turn is interrupted, when the session closes, and after `per
 (2 minutes) without an answer, which also ends the turn with `error { code: "permission-timeout" }`.
 A path the call names in `file_path`, `path` or `notebook_path` (or the CLI's blocked path) that
 lies outside the project folder or starts with `~` is denied without asking, whatever was allowed
-before; `allow-session` covers one tool in the project folder and is forgotten when the session
-closes. Known limits: the path check is lexical, so a symlink inside the project that points
-outside it is not detected; Glob patterns and MCP tool inputs are not checked; Bash commands are
-never path-checked, so `allow-session` on Bash grants an unrestricted shell for the rest of the
-session.
+before. `allow-session` is narrow and forgotten when the session closes: for Bash it covers only
+the identical command string (no normalising), so every other command still asks; for the file
+tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) it covers that tool's writes inside the
+project, except paths under a `.git` or `.frisket` folder, which always ask because a write there
+turns into code execution through Frisket's own git calls; for any other tool it covers every
+call of that tool. The request carries this as `grantScope`. A call whose preview was cut, whose
+command or path has hidden characters (bidi controls, zero-width or control characters, or a long
+run of blanks), or that touches `.git` or `.frisket` is sent with `canAllowSession: false`, and an
+`allow-session` reply to it counts as `allow-once`. The prompt shows such characters as visible
+escapes and says how much of a cut preview is hidden. Known limits: the path check is lexical, so
+a symlink inside the project that points outside it is not detected; Glob patterns and MCP tool
+inputs are not checked; Bash commands are never path-checked.
 
 `describeProviderConformance` (from `@frisket/providers/testing`) is the contract as a vitest suite.
 It runs against `FakeProvider` in every test run and against `ClaudeProvider` when
