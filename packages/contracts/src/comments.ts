@@ -6,6 +6,7 @@ import {
   PROOF_MESSAGE_MAX_STAMP,
   PROOF_MESSAGE_MAX_TEXT,
 } from './proof-messages.ts';
+import { HIDDEN_CHARACTER_SOURCE } from './session-events.ts';
 
 /**
  * Comments pinned to elements of the proofs. They live in the project, in
@@ -31,8 +32,7 @@ export const COMMENTS_PER_TURN_MAX = 10;
 export const CommentIdSchema = z.string().regex(/^[a-z0-9-]{8,64}$/);
 
 /** No control characters but line breaks and tabs: a comment may have several lines. */
-const NO_CONTROLS = /^[^\p{Cc}]*$/u;
-const LINE_CONTROLS = /[\t\n\r]/g;
+const HIDDEN = new RegExp(HIDDEN_CHARACTER_SOURCE, 'u');
 
 /** What a person wrote on an element: not blank, at most {@link COMMENT_TEXT_MAX} code units. */
 export const CommentTextSchema = z
@@ -40,8 +40,8 @@ export const CommentTextSchema = z
   .max(COMMENT_TEXT_MAX)
   .refine((value) => value.trim().length > 0, 'must not be blank')
   .refine(
-    (value) => NO_CONTROLS.test(value.replace(LINE_CONTROLS, ' ')),
-    'must not hold control characters',
+    (value) => !HIDDEN.test(value.replaceAll('\r\n', '\n')),
+    'must not hold control or hidden characters',
   );
 
 /** The element a comment is pinned to, as the proof reported it when the person clicked it. */
