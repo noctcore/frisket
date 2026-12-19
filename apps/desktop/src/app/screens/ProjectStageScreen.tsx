@@ -38,6 +38,7 @@ export function ProjectStageScreen({ projectId, stage, panel }: ProjectStageScre
       </Panel>
       <AgentPanel
         key={projectId}
+        projectId={projectId}
         client={client}
         cwd={folder.status === 'open' ? folder.rootPath : null}
         folderProblem={folder.status === 'failed' ? folder.message : null}

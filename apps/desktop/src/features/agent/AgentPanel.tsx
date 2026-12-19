@@ -11,6 +11,7 @@ import {
   useStickToBottom,
 } from './AgentPanel.hooks.ts';
 import { useReturnedStartPrompt } from './StartPrompt.hooks.ts';
+import { useFirstMessage } from './FirstMessage.hooks.ts';
 import { announcementFor } from './announce.ts';
 import { Composer } from './Composer.tsx';
 import { TurnView, type TurnViewProps } from './TurnView.tsx';
@@ -21,6 +22,8 @@ export interface AgentPanelProps {
   readonly cwd: string | null;
   /** Why the project's folder could not be opened, shown in place of the conversation. */
   readonly folderProblem?: string | null;
+  /** The project this panel belongs to; a first message waiting for it is sent once the folder is open. */
+  readonly projectId?: string;
   readonly className?: string;
 }
 
@@ -86,9 +89,16 @@ function folderName(cwd: string): string {
  * whole reply when it is done), so streamed chunks and old messages are never read out; the
  * chips and counts in the transcript are static and carry no live role of their own.
  */
-export function AgentPanel({ client, cwd, folderProblem = null, className }: AgentPanelProps) {
+export function AgentPanel({
+  client,
+  cwd,
+  folderProblem = null,
+  projectId,
+  className,
+}: AgentPanelProps) {
   const chat = useAgentChat(client, cwd);
   const { draft, setDraft, fieldRef, fill } = useComposerDraft();
+  useFirstMessage(projectId, cwd, chat.send, setDraft);
   const { isOpen, toggle } = useOpenSet();
   const scrollRef = useStickToBottom(chat.segments);
   const empty = chat.segments.every((segment) => segment.turns.length === 0);

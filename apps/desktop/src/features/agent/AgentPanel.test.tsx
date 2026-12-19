@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { RECORDED_SESSION, RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
+import { setFirstMessage, peekFirstMessage } from './first-message.ts';
 import { AgentPanel } from './AgentPanel.tsx';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
@@ -27,6 +28,7 @@ function setup(
   refuseSend: string | null = null,
   holdStart = false,
   failStarts: readonly number[] = [],
+  projectId?: string,
 ) {
   let startCalls = 0;
   let releaseStart: () => void = () => undefined;
@@ -82,7 +84,12 @@ function setup(
   const user = userEvent.setup();
   const client = new SidecarClient(transport);
   const panel = (folder: string | null) => (
-    <AgentPanel client={client} cwd={folder} folderProblem={folderProblem} />
+    <AgentPanel
+      client={client}
+      cwd={folder}
+      folderProblem={folderProblem}
+      {...(projectId === undefined ? {} : { projectId })}
+    />
   );
   const view = render(panel(cwd));
   /** The same panel moved to another project folder, as a route change without a remount. */
@@ -155,6 +162,20 @@ describe('AgentPanel', () => {
       ['session.send', { sessionId: RECORDED_SESSION, text: 'Make the header calmer' }],
     ]);
     expect(field().value).toBe('');
+  });
+
+  it('sends the first message waiting for the project once, as soon as the folder is open', async () => {
+    setFirstMessage('ledgerly', 'I want to make a landing page. A bakery');
+    const { sent } = setup(CWD, null, null, false, [], 'ledgerly');
+    await waitFor(() => {
+      expect(sent('session.send')).toEqual([
+        [
+          'session.send',
+          { sessionId: RECORDED_SESSION, text: 'I want to make a landing page. A bakery' },
+        ],
+      ]);
+    });
+    expect(peekFirstMessage('ledgerly')).toBeNull();
   });
 
   it('streams the reply, steps and changes, offering Stop until the turn ends', async () => {
