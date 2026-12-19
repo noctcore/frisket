@@ -31,10 +31,10 @@ export function folderName(path: string): string {
 const SHELL_TOOLS = new Set(['Bash']);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'NotebookEdit']);
 
-/** The file a file tool writes, relative to the project, with hidden characters shown. */
+/** The file a file tool writes, relative to the project; callers reveal hidden characters. */
 function fileOf(block: PermissionBlock): string | null {
   return block.preview?.kind === 'file-write' && block.preview.path.length > 0
-    ? revealText(inProject(block.preview.path, block.projectPath))
+    ? inProject(block.preview.path, block.projectPath)
     : null;
 }
 
@@ -44,7 +44,7 @@ function fileOf(block: PermissionBlock): string | null {
  */
 export function requestTarget(block: PermissionBlock): string {
   if (block.preview?.kind === 'command') {
-    return `${block.toolName} ${revealText(block.preview.command.split('\n')[0] ?? '')}`.trim();
+    return `${block.toolName} ${block.preview.command.split('\n')[0] ?? ''}`.trim();
   }
   const file = fileOf(block);
   return file === null ? block.toolName : `${block.toolName} ${file}`;
@@ -98,7 +98,7 @@ export function sessionButtonText(block: PermissionBlock): string {
 export function sessionScopeText(block: PermissionBlock): string {
   switch (block.grantScope) {
     case 'exact-command':
-      return 'Only this command, character for character, runs again without asking. Any other command still asks.';
+      return "Only this command, character for character, runs again without asking, and it runs whatever the project's scripts say at that time. Any other command still asks.";
     case 'project-files':
       return `Later ${block.toolName} calls on files in this project run without asking, except files in a .git or .frisket folder, which always ask.`;
     case 'tool':
@@ -179,9 +179,9 @@ export function permissionAnnouncement(
   const asking = block.status === 'open' && block.live;
   const others = waitingText(waiting, asking);
   if (!asking) {
-    return `${outcomeText(block)}: ${requestAction(block)}.${others}`;
+    return `${outcomeText(block)}: ${revealText(requestAction(block))}.${others}`;
   }
-  const ask = `The agent asks to ${requestAction(block)}.`;
+  const ask = `The agent asks to ${revealText(requestAction(block))}.`;
   if (lastCall) {
     return `${ask} ${String(LAST_CALL_SECONDS)} seconds left to answer.${others}`;
   }

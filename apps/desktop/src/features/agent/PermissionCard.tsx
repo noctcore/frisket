@@ -13,7 +13,7 @@ import type { KeyboardEvent } from 'react';
 import { cx } from '../../components/cx.ts';
 import { Button } from '../../components/index.ts';
 import type { PermissionBlock } from '../../lib/session-state.ts';
-import { Marked } from './Marked.tsx';
+import { MarkedText } from './Marked.tsx';
 import {
   clock,
   LAST_CALL_SECONDS,
@@ -26,6 +26,7 @@ import {
   spokenDuration,
 } from './permission-copy.ts';
 import { usePermissionCard } from './PermissionCard.hooks.ts';
+import { revealText } from './reveal.ts';
 import { PermissionPreview } from './PermissionPreview.tsx';
 
 export interface PermissionCardProps {
@@ -67,9 +68,9 @@ function Outcome({
         <span
           dir="ltr"
           className="mono line-clamp-2 min-w-0 break-all text-ink-3 [unicode-bidi:isolate]"
-          title={requestTarget(block)}
+          title={revealText(requestTarget(block))}
         >
-          <Marked text={requestTarget(block)} />
+          <MarkedText text={requestTarget(block)} />
         </span>
       </span>
     </p>
@@ -123,7 +124,7 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
           dir="ltr"
           className="min-w-0 break-all text-md font-medium text-ink [unicode-bidi:isolate]"
         >
-          <Marked text={requestQuestion(block)} />
+          <MarkedText text={requestQuestion(block)} />
         </h4>
         {secondsLeft === null ? null : (
           <p
@@ -154,7 +155,7 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
         <dt className="text-ink-3">Folder</dt>
         {/* The whole path, so it is plain where the tool acts; long paths wrap. */}
         <dd dir="ltr" className="mono break-all text-ink [unicode-bidi:isolate]">
-          <Marked text={block.projectPath} />
+          <MarkedText text={block.projectPath} />
         </dd>
       </dl>
       <PermissionPreview
@@ -209,8 +210,6 @@ export function PermissionCard({ block, allowSession, onReply }: PermissionCardP
         <div className="flex flex-col items-start gap-0.5 border-t border-line pt-2">
           <Button
             size="sm"
-            variant="ghost"
-            className="-ml-3"
             busy={pending === 'allow-session'}
             disabled={busy || expired}
             onKeyDown={blockEnter}
