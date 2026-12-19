@@ -120,9 +120,10 @@ export function grantOf(
 ): Pick<PermissionRequest, 'grantScope' | 'grantKey'> {
   if (toolName === 'Bash') {
     const command = text(input.command);
-    return command === undefined
-      ? { grantScope: 'exact-command' }
-      : { grantScope: 'exact-command', grantKey: command };
+    if (command === undefined) return { grantScope: 'exact-command' };
+    // The same command left running in the background is a different call from a foreground one.
+    const background = input.run_in_background === true ? '\u0000background' : '';
+    return { grantScope: 'exact-command', grantKey: `${command}${background}` };
   }
   return { grantScope: FILE_TOOLS.has(toolName) ? 'project-files' : 'tool' };
 }
