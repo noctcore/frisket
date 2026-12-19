@@ -157,7 +157,14 @@ export function TurnView({
   return (
     <article aria-label={`Turn ${String(turn.turnId)}`} className="flex flex-col gap-3">
       {turn.prompt === null ? null : (
-        <div className="ml-6 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5">
+        <div
+          className={
+            // A command about an element takes the full width, so its chip never pushes it out.
+            turn.request === null
+              ? 'ml-6 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5'
+              : 'ml-6 min-w-0 self-stretch rounded-node bg-surface-3 px-3.5 py-2.5'
+          }
+        >
           <h3 className="sr-only">You</h3>
           {turn.request === null ? null : <SelectionChip context={turn.request.selection} />}
           <p className="max-w-[72ch] whitespace-pre-wrap text-md text-ink">{turn.prompt}</p>

@@ -34,7 +34,7 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
   return (
     <div className="mt-4 flex flex-col gap-1.5 border-t border-line pt-4">
       <label htmlFor={fieldId} className="text-sm font-medium text-ink-2">
-        Ask for a change
+        Change this element
       </label>
       <span id={hintId} className="sr-only">
         Enter sends, Shift+Enter adds a line.
@@ -51,7 +51,7 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
           rows={2}
           value={draft}
           disabled={noSelection}
-          placeholder={noSelection ? 'Nothing selected' : 'Make this bolder, tighten the spacing…'}
+          placeholder={noSelection ? 'Nothing selected' : 'Make it bolder, tighten the spacing…'}
           aria-describedby={status === null ? hintId : `${hintId} ${statusId}`}
           onChange={(event) => {
             setDraft(event.target.value);
@@ -75,6 +75,10 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
           />
         </div>
       </div>
+      {/* Sending and a refusal are announced; the standing reasons are read with the field. */}
+      <span aria-live="polite" className="sr-only">
+        {busy ? PHASE_TEXT[phase] : (error ?? '')}
+      </span>
       {status === null ? null : (
         <p
           id={statusId}
