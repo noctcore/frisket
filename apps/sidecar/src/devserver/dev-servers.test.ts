@@ -423,6 +423,26 @@ describe('dev server output and exposure', () => {
     }
   });
 
+  it('sends no running status when a stop lands during the exposure check', async () => {
+    const held: { stop: Promise<DevServerStatus> | null } = { stop: null };
+    const { servers, until, statuses } = harness(
+      fakeCommands('ok'),
+      { p1: await tempProject() },
+      {
+        exposed: () => {
+          held.stop ??= servers.stop('p1');
+          return [];
+        },
+      },
+    );
+    await servers.start('p1');
+    await until('p1', 'stopped');
+    await held.stop;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(statuses('p1').map((status) => status.state)).not.toContain('running');
+    expect(servers.status('p1').state).toBe('stopped');
+  });
+
   it('passes a server bound to loopback only', async () => {
     const { servers, until, statuses } = harness(fakeCommands('ok'), { p1: await tempProject() });
     await servers.start('p1');

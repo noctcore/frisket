@@ -726,10 +726,64 @@ describe('devserver methods on the wire', () => {
     expect(calls).toEqual(['start p1', 'stop p1']);
   });
 
-  it('stops the dev server before removing its project', async () => {
+  it('stops the dev server before and after forgetting its project', async () => {
     const { calls, request } = devHarness();
     await request('r1', 'projects.remove', { projectId: 'p1' });
-    expect(calls).toEqual(['stop p1', 'remove p1']);
+    expect(calls).toEqual(['stop p1', 'remove p1', 'stop p1']);
+  });
+
+  it('stops a server started while its project was being removed', async () => {
+    let finishRemove: () => void = () => undefined;
+    const calls: string[] = [];
+    const running = new Set<string>();
+    const sidecar = createSidecar(
+      new ProviderRegistry(),
+      { write: () => undefined, log: () => undefined },
+      memorySettings(),
+      stubProjects({
+        remove: (projectId) => {
+          calls.push(`remove ${projectId}`);
+          return new Promise((resolve) => {
+            finishRemove = resolve;
+          });
+        },
+      }),
+      createGrantStore({ now }),
+      () => {
+        const status = (projectId: string, state: DevServerStatus['state']) => ({
+          projectId,
+          state,
+          url: null,
+          port: null,
+          restarts: 0,
+          packageManager: null,
+          failure: null,
+        });
+        return {
+          start: (projectId) => {
+            running.add(projectId);
+            return Promise.resolve(status(projectId, 'starting'));
+          },
+          stop: (projectId) => {
+            running.delete(projectId);
+            return Promise.resolve(status(projectId, 'stopped'));
+          },
+          status: (projectId) => status(projectId, running.has(projectId) ? 'running' : 'stopped'),
+          stopAll: () => Promise.resolve(),
+        };
+      },
+    );
+    const request = (id: string, method: string, params: unknown) =>
+      sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
+    const removing = request('r1', 'projects.remove', { projectId: 'p1' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(calls).toEqual(['remove p1']);
+    // A start lands after the first stop and before the project is forgotten.
+    await request('s1', 'devserver.start', { projectId: 'p1' });
+    expect(running.has('p1')).toBe(true);
+    finishRemove();
+    await removing;
+    expect(running.has('p1')).toBe(false);
   });
 
   it('stops every dev server on shutdown', async () => {

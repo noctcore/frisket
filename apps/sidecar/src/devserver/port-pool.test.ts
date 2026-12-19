@@ -39,6 +39,26 @@ describe('port pool', () => {
 });
 
 describe('free ports', () => {
+  it('refuses a port another program holds on every interface', async () => {
+    // A Vite started by hand with --host: macOS would still let 127.0.0.1 bind the same port.
+    const wildcard = createServer((socket) => {
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => {
+      wildcard.listen({ host: '0.0.0.0', port: 0 }, resolve);
+    });
+    const port = (wildcard.address() as { port: number }).port;
+    try {
+      expect(await isPortFree(port)).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => {
+        wildcard.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
   it('picks a port that is bindable on the loopback address', async () => {
     const port = await pickFreePort();
     expect(port).toBeGreaterThan(0);
