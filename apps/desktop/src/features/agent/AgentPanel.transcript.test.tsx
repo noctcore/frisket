@@ -307,7 +307,7 @@ describe('AgentPanel with a stored conversation', () => {
     const chip = within(conversation()).getByText('HeroLink').closest('div')?.parentElement;
     if (chip == null) throw new Error('no chip');
     const seen = [
-      within(chip).queryByText('app/src/sections/Hero.tsx:42') !== null,
+      within(chip).queryByText('src/sections/Hero.tsx:42') !== null,
       within(chip).queryByText('Trimmed: HTML') !== null,
       chip.querySelector('img')?.getAttribute('src'),
     ];

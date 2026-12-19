@@ -141,7 +141,7 @@ const capturesTo = (target: { postMessage: ReturnType<typeof vi.fn> }) =>
     ([message]) => (message as { type?: string }).type === 'capture',
   ) as [{ id: string; stamp: string; index: number }, string][];
 
-const field = () => screen.getByRole('textbox', { name: 'Ask for a change' });
+const field = () => screen.getByRole('textbox', { name: 'Change this element' });
 const sendButton = () => screen.getByRole('button', { name: 'Send to the agent' });
 
 /** Runs the dev server, gives the frames windows and selects the link in the mobile proof. */
@@ -299,7 +299,13 @@ describe('the inspector command field', () => {
     await selected(emit);
     await user.click(screen.getByRole('radio', { name: 'Code' }));
     await user.type(field(), 'Make this bolder{Enter}');
-    await screen.findByText('Apply or discard the waiting proposal.');
+    // Shown under the field, read with it, and announced once.
+    await waitFor(() => {
+      expect(screen.getAllByText('Apply or discard the waiting proposal.')).toHaveLength(2);
+    });
+    const [live, shown] = screen.getAllByText('Apply or discard the waiting proposal.');
+    expect(live?.getAttribute('aria-live')).toBe('polite');
+    expect(field().getAttribute('aria-describedby')).toContain(shown?.id);
     expect((field() as HTMLTextAreaElement).value).toBe('Make this bolder');
   });
 });
