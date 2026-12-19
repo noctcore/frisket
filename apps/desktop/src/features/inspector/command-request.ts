@@ -1,4 +1,4 @@
-import { pngDataUrlData } from '@frisket/contracts';
+import { PROOF_CROP_FAILURES, pngDataUrlData } from '@frisket/contracts';
 import { type SelectionContext, type SelectionTrimPart, trimSelectionContext } from '@frisket/core';
 
 import type { CommandRequest } from '../../lib/session-state.ts';
@@ -7,6 +7,17 @@ import type { Selection } from '../selection/selection-store.ts';
 
 /** Said when the proof had no element with the stamp any more when the command was sent. */
 export const ELEMENT_GONE_NOTE = 'The element was no longer on the page, so no crop was taken.';
+
+/** Said for a crop failure the shell does not know: the page's own words are never forwarded. */
+export const CROP_FAILED_NOTE = 'The proof could not take a crop.';
+
+/**
+ * The shell's note for the reason a proof gave. The page writes that reason and a page script
+ * can answer a capture first, so only the overlay's known reasons pass, word for word.
+ */
+export function cropFailureNote(failure: string | null): string {
+  return PROOF_CROP_FAILURES.find((known) => known === failure) ?? CROP_FAILED_NOTE;
+}
 
 /**
  * The request for a command about `selection`: the context the sidecar builds the prompt from,
@@ -34,7 +45,7 @@ export function commandRequest(selection: Selection, outcome: CaptureOutcome): C
       ? outcome.note
       : element === null
         ? ELEMENT_GONE_NOTE
-        : (outcome.message.cropFailure ?? null);
+        : cropFailureNote(outcome.message.cropFailure);
   const context: SelectionContext = {
     ...base,
     text: element?.text ?? selection.text,
@@ -44,8 +55,7 @@ export function commandRequest(selection: Selection, outcome: CaptureOutcome): C
       crop === null || data === null
         ? null
         : { image: 1, width: crop.width, height: crop.height, thumbnail: crop.thumbnail },
-    cropNote:
-      crop === null || data === null ? (cropNote ?? 'The proof did not take a crop.') : null,
+    cropNote: crop === null || data === null ? cropNote : null,
     trimmed,
   };
   return {
