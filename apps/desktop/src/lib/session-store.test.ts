@@ -79,6 +79,38 @@ describe('SessionStore conversation start', () => {
     expect(store.getSnapshot().conversations).toEqual({ '/a': RECORDED_SESSION });
   });
 
+  it('keeps a failed start with its prompt per place until the next start', async () => {
+    const { store } = fakeSidecar({
+      'session.start': () => {
+        throw new Error('no agent');
+      },
+    });
+    await expect(
+      store.startConversation('/a', () => store.start(START), 'Make it calmer'),
+    ).rejects.toThrow('no agent');
+    expect(store.getSnapshot().startFailures).toEqual({
+      '/a': { message: 'no agent', prompt: 'Make it calmer' },
+    });
+    expect(store.takeStartPrompt('/b')).toBeNull();
+    expect(store.takeStartPrompt('/a')).toBe('Make it calmer');
+    expect(store.takeStartPrompt('/a')).toBeNull();
+    expect(store.getSnapshot().startFailures['/a']?.message).toBe('no agent');
+    await expect(store.startConversation('/a', () => store.start(START))).rejects.toThrow();
+    store.clearStartFailure('/a');
+    expect(store.getSnapshot().startFailures).toEqual({});
+  });
+
+  it('clears the pending start when begin throws before it returns a promise', async () => {
+    const { store } = fakeSidecar();
+    await expect(
+      store.startConversation('/a', () => {
+        throw new Error('broke at once');
+      }),
+    ).rejects.toThrow('broke at once');
+    expect(store.getSnapshot().pendingStarts).toEqual({});
+    expect(store.getSnapshot().startFailures['/a']?.message).toBe('broke at once');
+  });
+
   it('clears the pending start when it fails, so the next prompt can try again', async () => {
     const { store } = fakeSidecar({
       'session.start': () => {

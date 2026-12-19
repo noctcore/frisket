@@ -28,9 +28,13 @@ function setup(
   holdStart = false,
 ) {
   let releaseStart: () => void = () => undefined;
+  let failStart: (message: string) => void = () => undefined;
   const startGate = holdStart
-    ? new Promise<void>((resolve) => {
+    ? new Promise<void>((resolve, reject) => {
         releaseStart = resolve;
+        failStart = (message) => {
+          reject(new Error(message));
+        };
       })
     : null;
   const calls: [MethodName, unknown][] = [];
@@ -121,6 +125,9 @@ function setup(
     leaveAndReturn,
     releaseStart: () => {
       releaseStart();
+    },
+    failStart: (message: string) => {
+      failStart(message);
     },
   };
 }
@@ -348,11 +355,53 @@ describe('AgentPanel', () => {
     const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
     expect(send.getAttribute('aria-busy')).toBe('true');
     expect(send.disabled).toBe(true);
+    await user.type(field(), 'And the footer');
+    await user.keyboard('{Enter}');
+    expect(send.disabled).toBe(true);
+    expect(sent('session.start')).toHaveLength(1);
+    expect(field().value).toBe('And the footer');
     releaseStart();
     await waitFor(() => {
       expect(sent('session.send')).toHaveLength(1);
     });
     expect(sent('session.start')).toHaveLength(1);
+  });
+
+  it('reports a start that failed while away in the returned panel and gives the prompt back', async () => {
+    const { user, field, sent, leaveAndReturn, failStart } = setup(CWD, null, null, true);
+    await user.type(field(), 'Make the header calmer');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(1);
+    });
+    leaveAndReturn();
+    failStart('The agent could not start.');
+    expect(await screen.findByText('The agent could not start.')).toBeTruthy();
+    await waitFor(() => {
+      expect(field().value).toBe('Make the header calmer');
+    });
+    expect(sent('session.send')).toHaveLength(0);
+  });
+
+  it("does not show one folder's failed start in another folder", async () => {
+    const { user, field, sent, moveTo, failStart } = setup(CWD, null, null, true);
+    await user.type(field(), 'Make the header calmer');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(1);
+    });
+    moveTo('/Users/ada/other');
+    failStart('The agent could not start.');
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
+    });
+    expect(screen.queryByText('The agent could not start.')).toBeNull();
+    expect(field().value).toBe('');
+    moveTo(CWD);
+    expect(await screen.findByText('The agent could not start.')).toBeTruthy();
+    await waitFor(() => {
+      expect(field().value).toBe('Make the header calmer');
+    });
   });
 
   it('shows why a prompt was refused and gives it back to the composer', async () => {

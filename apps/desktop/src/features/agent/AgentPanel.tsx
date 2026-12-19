@@ -10,6 +10,7 @@ import {
   useOpenSet,
   useStickToBottom,
 } from './AgentPanel.hooks.ts';
+import { useReturnedStartPrompt } from './StartPrompt.hooks.ts';
 import { announcementFor } from './announce.ts';
 import { Composer } from './Composer.tsx';
 import { TurnView, type TurnViewProps } from './TurnView.tsx';
@@ -92,6 +93,8 @@ export function AgentPanel({ client, cwd, folderProblem = null, className }: Age
   const scrollRef = useStickToBottom(chat.segments);
   const empty = chat.segments.every((segment) => segment.turns.length === 0);
   const latestTurn = chat.lastTurn;
+
+  useReturnedStartPrompt(chat, draft, setDraft);
 
   const submit = (text: string) => {
     const prompt = text.trim();

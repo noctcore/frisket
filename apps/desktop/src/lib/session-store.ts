@@ -95,21 +95,46 @@ export class SessionStore {
    * session. While it is on its way the place shows as starting, and a second call joins it
    * instead of starting another session in the same place.
    */
-  startConversation(key: string, begin: () => Promise<string>): Promise<string> {
+  startConversation(key: string, begin: () => Promise<string>, prompt?: string): Promise<string> {
     const inFlight = this.starting.get(key);
     if (inFlight !== undefined) return inFlight;
     this.dispatch({ type: 'start-pending', key, pending: true });
-    const started = begin()
-      .then((sessionId) => {
-        this.dispatch({ type: 'conversation-set', key, sessionId });
-        return sessionId;
-      })
+    // `begin` runs inside the promise, so a synchronous throw settles the start like a rejection.
+    const started = Promise.resolve()
+      .then(begin)
+      .then(
+        (sessionId) => {
+          this.dispatch({ type: 'conversation-set', key, sessionId });
+          return sessionId;
+        },
+        (error: unknown) => {
+          this.dispatch({
+            type: 'start-failed',
+            key,
+            message: messageOf(error),
+            prompt: prompt ?? null,
+          });
+          throw error;
+        },
+      )
       .finally(() => {
         this.starting.delete(key);
         this.dispatch({ type: 'start-pending', key, pending: false });
       });
     this.starting.set(key, started);
     return started;
+  }
+
+  /** Hand the prompt of a place's failed start back (once); the reason stays shown. */
+  takeStartPrompt(key: string): string | null {
+    const prompt = this.state.startFailures[key]?.prompt ?? null;
+    if (prompt !== null) this.dispatch({ type: 'start-prompt-taken', key });
+    return prompt;
+  }
+
+  /** Forget a place's failed start. */
+  clearStartFailure(key: string): void {
+    this.dispatch({ type: 'start-failure-cleared', key });
   }
 
   /**
