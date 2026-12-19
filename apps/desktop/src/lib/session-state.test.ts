@@ -375,6 +375,29 @@ describe('permission requests', () => {
     expect(statuses(state)).toEqual([['p1', 'timed-out']]);
   });
 
+  it('lets the crop go when a turn ends, and keeps it for Try again after a failure', () => {
+    const image = { mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' };
+    const accepted: SessionAction = {
+      type: 'send-accepted',
+      ...ids,
+      text: 'Make it bolder',
+      request: { selection: {} as never, images: [image] },
+    };
+    const imagesAfter = (end: SessionEvent) =>
+      session(run([opened, ...events([started]), accepted, ...events([end])])).turns[0]?.request
+        ?.images;
+    expect([
+      imagesAfter({ type: 'done', ...ids, reason: 'completed', durationMs: 5 }),
+      imagesAfter({
+        type: 'error',
+        ...ids,
+        code: 'provider-failure',
+        message: 'x',
+        retryable: true,
+      }),
+    ]).toEqual([[], [image]]);
+  });
+
   it('records open requests as cancelled when the turn ends or is cut off', () => {
     const done = run([
       opened,
