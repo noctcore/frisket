@@ -37,6 +37,9 @@ repo (`minimumReleaseAge` in the template's `pnpm-workspace.yaml`; its empty
 2. Run `pnpm install`. pnpm refuses a version younger than 7 days; pick an older one.
 3. Run `pnpm --filter @frisket/templates test` and `pnpm --filter @frisket/templates smoke` from the
    repo root, then commit `package.json` and `pnpm-lock.yaml` together as `chore(templates): ...`.
+4. When `vite` or `magic-string` changes, set the same exact version in the devDependencies of
+   `packages/templates/package.json` (its tests run the template's source stamp plugin against
+   them) and run `pnpm install` at the repo root. A test fails while the two differ.
 
 A new version reaches only projects created after it. Existing projects keep the lockfile they were
 created with.
