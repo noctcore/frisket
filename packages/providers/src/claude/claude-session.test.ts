@@ -289,6 +289,75 @@ describe('ClaudeSession', () => {
     await session.close();
   });
 
+  /**
+   * A resumed session whose CLI, started through the session's own spawn, prints `stderr` and
+   * exits 1; the SDK's exit error then carries only the exit code. A second query (the fresh
+   * conversation) succeeds.
+   */
+  async function resumeAgainstFailingCli(stderr: string) {
+    const calls: Options[] = [];
+    const query = ((params: { options?: Options }) => {
+      const options = params.options ?? {};
+      calls.push(options);
+      if (calls.length > 1) {
+        return (async function* () {
+          await Promise.resolve();
+          yield sdk.init();
+          yield sdk.success('fresh');
+        })();
+      }
+      const spawnCli = options.spawnClaudeCodeProcess;
+      if (spawnCli === undefined) throw new Error('spawnClaudeCodeProcess is not set');
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
+      const child: ChildProcess = spawnCli({
+        command: process.execPath,
+        args: ['-e', `console.error(${JSON.stringify(stderr)}); process.exit(1);`],
+        env: {},
+        signal: new AbortController().signal,
+      }) as ChildProcess;
+      spawned.push(child);
+      return (async function* () {
+        await new Promise((resolve) => child.once('exit', resolve));
+        yield sdk.init();
+        throw new Error('Claude Code process exited with code 1');
+      })();
+    }) as unknown as QueryFn;
+    const session = new ClaudeSession({
+      id: 'resume-stderr',
+      providerId: 'claude',
+      options: { cwd: process.cwd(), resumeSessionId: 'abc' },
+      launch: { path: '/bin/claude', runtime: null },
+      query,
+      env: {},
+    });
+    const events: SessionEvent[] = [];
+    session.onEvent((event) => events.push(event));
+    const terminal = await session.send({ text: 'hi' }).finished;
+    await session.close();
+    return { calls, events, terminal };
+  }
+
+  it('falls back once to a fresh conversation when the missing session is only on stderr', async () => {
+    const { calls, events, terminal } = await resumeAgainstFailingCli(
+      'No conversation found with session ID: abc',
+    );
+    expect(terminal).toMatchObject({ type: 'done', reason: 'completed' });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.resume).toBe('abc');
+    expect(calls[1]?.resume).toBeUndefined();
+    const notices = events.filter(
+      (event) => event.type === 'text' && event.text.includes('new one'),
+    );
+    expect(notices).toHaveLength(1);
+  });
+
+  it('does not fall back when the CLI fails for another reason, such as a bad key', async () => {
+    const { calls, terminal } = await resumeAgainstFailingCli('Invalid API key');
+    expect(terminal).toMatchObject({ type: 'error', code: 'provider-failure' });
+    expect((terminal as { message: string }).message).toContain('Invalid API key');
+    expect(calls).toHaveLength(1);
+  });
+
   it('adds the redacted end of the CLI stderr to the exit error', async () => {
     const query = ((params: { options?: Options }) => {
       const spawnCli = params.options?.spawnClaudeCodeProcess;
