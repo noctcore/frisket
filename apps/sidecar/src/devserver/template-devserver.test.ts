@@ -15,8 +15,9 @@ import { isPortFree } from './free-port.ts';
  * The real template end to end: write a project, install its dependencies with the package
  * manager this machine has (from the network on a cold store), start Vite, get a 200 and stop
  * it with no process left. It needs the network and a few hundred megabytes of package store, so
- * it only runs when FRISKET_DEVSERVER_TEMPLATE=1 is set; CI never sets it. The default suite
- * covers the same supervisor with a small fake server.
+ * it only runs when FRISKET_DEVSERVER_TEMPLATE=1 is set. The default suite (and the required CI
+ * gate) leaves it off and covers the same supervisor with a small fake server; the `template
+ * smoke` CI job, which is not a required check, sets it and runs this file.
  */
 const enabled = process.env.FRISKET_DEVSERVER_TEMPLATE === '1';
 

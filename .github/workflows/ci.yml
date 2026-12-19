@@ -62,7 +62,8 @@ jobs:
         run: pnpm gate
 
   # Writes a fresh project from each starter template into a temp folder, installs it from the
-  # template's own frozen lockfile, builds it and checks the built page. Not a required check.
+  # template's own frozen lockfile, builds it and checks the built page, then starts the landing
+  # template's dev server and checks it answers and stops cleanly. Not a required check.
   template-smoke:
     name: template smoke
     runs-on: ubuntu-latest
@@ -87,3 +88,9 @@ jobs:
 
       - name: Write, install and build a project from each template
         run: pnpm --filter @frisket/templates smoke
+
+      # The workspace packages the sidecar imports export their source, so nothing needs building.
+      - name: Start the landing template dev server and stop it with no process left
+        run: pnpm --filter @frisket/sidecar test src/devserver/template-devserver.test.ts
+        env:
+          FRISKET_DEVSERVER_TEMPLATE: '1'

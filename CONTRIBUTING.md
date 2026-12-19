@@ -58,7 +58,7 @@ bundles it. A release build without that config stops in `build.rs` with a messa
   usage: `FRISKET_LIVE_CLAUDE=1 pnpm --filter @frisket/providers test`. CI never sets it.
 - The real template dev server test installs from the network and is opt-in:
   `FRISKET_DEVSERVER_TEMPLATE=1 pnpm --filter @frisket/sidecar test src/devserver/template-devserver.test.ts`.
-  CI never sets it.
+  The required gate leaves it off; the `template smoke` CI job (not a required check) sets it.
 - Rust tests: unit tests next to the code, integration tests in `apps/desktop/src-tauri/tests`. The
   real-sidecar test skips itself when Bun or the installed workspace is missing.
 
