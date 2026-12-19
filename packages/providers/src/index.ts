@@ -15,9 +15,11 @@ export { findExecutable } from './process/find-executable.ts';
 export {
   type CommandResult,
   type CommandRunner,
+  type Invocation,
   nodeCommandRunner,
   resolveInvocation,
 } from './process/command-runner.ts';
+export { buildSubprocessEnv } from './process/subprocess-env.ts';
 export {
   isInsideFolder,
   type PermissionAnswer,
