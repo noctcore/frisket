@@ -13,6 +13,8 @@ import { type ProviderRegistry, type ProviderSession, ProviderError } from '@fri
 import type { z } from 'zod';
 
 import type { DevServers } from './devserver/dev-servers.ts';
+import type { ProjectSessions } from './transcripts/project-sessions.ts';
+import type { TranscriptStore } from './transcripts/transcript-store.ts';
 import type { GrantStore } from './grants/grant-store.ts';
 import { createToolchainDetector } from './toolchain/detect.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
@@ -35,6 +37,12 @@ function sessionOf(host: SessionHost, sessionId: string): ProviderSession {
   return session;
 }
 
+/** What stored transcripts need: the session recorder and the store the shell reads from. */
+export interface TranscriptHost {
+  readonly sessions: ProjectSessions;
+  readonly store: TranscriptStore;
+}
+
 /** The settings the handlers read and update; the sidecar's `SettingsStore` in production. */
 export interface SettingsHost {
   current(): Settings;
@@ -55,8 +63,16 @@ export function createHandlers(
   projects: ProjectsHost,
   grants: GrantStore,
   devServers: DevServers,
+  transcripts: TranscriptHost | undefined,
   detectTools: () => Promise<ToolDetection[]> = createToolchainDetector(),
 ): Handlers {
+  const transcriptsOrThrow = (): TranscriptHost => {
+    if (transcripts === undefined) {
+      throw new ProviderError('unsupported', 'this sidecar keeps no project transcripts');
+    }
+    return transcripts;
+  };
+
   return {
     'providers.list': () => Promise.resolve({ providers: host.registry.summaries() }),
 
@@ -80,19 +96,30 @@ export function createHandlers(
       models: await host.registry.get(providerId).listModels(),
     }),
 
-    'session.start': async ({ providerId, cwd, model, systemPrompt }) => {
-      const session = await host.registry.get(providerId).startSession({
+    'session.start': async ({ providerId, cwd, model, systemPrompt, projectId, fresh }) => {
+      const provider = host.registry.get(providerId);
+      const prepared =
+        projectId === undefined
+          ? null
+          : await transcriptsOrThrow().sessions.prepare(projectId, cwd, providerId, fresh === true);
+      const session = await provider.startSession({
         cwd,
         ...(model === undefined ? {} : { model }),
         ...(systemPrompt === undefined ? {} : { systemPrompt }),
+        ...(prepared?.resumeSessionId == null ? {} : { resumeSessionId: prepared.resumeSessionId }),
       });
       host.sessions.set(session.id, session);
+      // Recording attaches first, so the transcript sees an event before the shell does.
+      if (prepared !== null) transcriptsOrThrow().sessions.attach(prepared, session);
       session.onEvent(host.onSessionEvent);
-      return { sessionId: session.id };
+      return { sessionId: session.id, resumed: prepared?.resumeSessionId != null };
     },
 
-    'session.send': ({ sessionId, text }) =>
-      Promise.resolve({ turnId: sessionOf(host, sessionId).send({ text }).turnId }),
+    'session.send': ({ sessionId, text }) => {
+      const { turnId } = sessionOf(host, sessionId).send({ text });
+      transcripts?.sessions.recordPrompt(sessionId, turnId, text);
+      return Promise.resolve({ turnId });
+    },
 
     'session.interrupt': async ({ sessionId }) => {
       await sessionOf(host, sessionId).interrupt();
@@ -107,11 +134,16 @@ export function createHandlers(
     'session.close': async ({ sessionId }) => {
       const session = sessionOf(host, sessionId);
       host.sessions.delete(sessionId);
+      transcripts?.sessions.forget(sessionId);
       await session.close();
       return {};
     },
 
     'toolchain.detect': async () => ({ tools: await detectTools() }),
+    'transcripts.read': async ({ projectId }) => {
+      const { rootPath } = await projects.locate(projectId);
+      return transcriptsOrThrow().store.read(rootPath);
+    },
 
     'settings.get': () =>
       Promise.resolve({ settings: settings.current(), recovery: settings.recovery() }),

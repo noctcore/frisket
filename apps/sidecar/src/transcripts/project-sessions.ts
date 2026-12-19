@@ -1,0 +1,117 @@
+import type { SessionEvent, TranscriptLine } from '@frisket/contracts';
+import { isTerminalEvent } from '@frisket/contracts';
+import type { ProviderSession } from '@frisket/providers';
+import { ProviderError } from '@frisket/providers';
+
+import { identityOf } from '../projects/identity.ts';
+import type { ProjectsHost } from '../projects/projects-host.ts';
+import type { TranscriptStore } from './transcript-store.ts';
+
+export interface ProjectSessionsDeps {
+  readonly projects: Pick<ProjectsHost, 'locate' | 'saveSession'>;
+  readonly transcripts: TranscriptStore;
+  readonly now: () => Date;
+  readonly log: (message: string) => void;
+}
+
+/** What `prepare` found out about the project a session is about to start in. */
+export interface PreparedProject {
+  readonly projectId: string;
+  readonly rootPath: string;
+  /** The provider session to continue, or null for a new conversation. */
+  readonly resumeSessionId: string | null;
+  /** The person asked for a new conversation, so the transcript says where it begins. */
+  readonly fresh: boolean;
+}
+
+/**
+ * Ties provider sessions to projects: finds the saved session to continue, appends every event
+ * (and every prompt) of a project's session to the project's transcript, and saves the
+ * provider's session id in the manifest once the provider reports it.
+ */
+export interface ProjectSessions {
+  /**
+   * Check that `cwd` is the project's folder and find the session to continue (none when the
+   * manifest has none, `fresh` is set, or the manifest names another provider).
+   */
+  prepare(
+    projectId: string,
+    cwd: string,
+    providerId: string,
+    fresh: boolean,
+  ): Promise<PreparedProject>;
+  /** Start recording `session`'s events; it ends when the session closes. */
+  attach(prepared: PreparedProject, session: ProviderSession): void;
+  /** Stop recording prompts for a closed session. */
+  forget(sessionId: string): void;
+  /** Record what the person sent in a turn of an attached session. */
+  recordPrompt(sessionId: string, turnId: number, text: string): void;
+}
+
+export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSessions {
+  const { projects, transcripts, log } = deps;
+  const at = (): string => deps.now().toISOString();
+  /** The attached sessions' writers, by Frisket session id. */
+  const writers = new Map<string, (line: TranscriptLine) => void>();
+
+  return {
+    async prepare(projectId, cwd, providerId, fresh) {
+      const { rootPath, manifest } = await projects.locate(projectId);
+      const [asked, actual] = await Promise.all([identityOf(cwd), identityOf(rootPath)]);
+      if (asked === null || asked !== actual) {
+        throw new ProviderError('invalid-input', 'cwd is not the folder of this project');
+      }
+      const saved = manifest.providerId === providerId ? manifest.sessionId : null;
+      return { projectId, rootPath, resumeSessionId: fresh ? null : saved, fresh };
+    },
+
+    attach(prepared, session) {
+      const { projectId, rootPath } = prepared;
+      /** The file the lines go to: the provider's id once known. Earlier lines wait for it. */
+      let key: string | null = null;
+      let waiting: TranscriptLine[] = [];
+      const appendTo = (id: string, line: TranscriptLine): void => {
+        void transcripts.append(rootPath, id, line);
+      };
+      const write = (line: TranscriptLine): void => {
+        if (key === null) waiting.push(line);
+        else appendTo(key, line);
+      };
+      const settle = (id: string): void => {
+        key = id;
+        for (const line of waiting) appendTo(id, line);
+        waiting = [];
+      };
+      writers.set(session.id, write);
+
+      if (prepared.fresh) {
+        write({
+          kind: 'notice',
+          at: at(),
+          sessionId: session.id,
+          text: 'A new chat started here.',
+        });
+      }
+      session.onProviderSessionId((id) => {
+        if (key === null) settle(id);
+        else key = id;
+        projects.saveSession(projectId, id).catch((error: unknown) => {
+          log(`sidecar: the session id was not saved in the project: ${String(error)}`);
+        });
+      });
+      session.onEvent((event: SessionEvent) => {
+        write({ kind: 'event', at: at(), event });
+        // A turn that ended before the provider named its conversation still gets recorded.
+        if (key === null && isTerminalEvent(event)) settle(session.id);
+      });
+    },
+
+    forget(sessionId) {
+      writers.delete(sessionId);
+    },
+
+    recordPrompt(sessionId, turnId, text) {
+      writers.get(sessionId)?.({ kind: 'prompt', at: at(), sessionId, turnId, text });
+    },
+  };
+}

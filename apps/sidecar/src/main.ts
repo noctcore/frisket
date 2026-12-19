@@ -17,6 +17,7 @@ import {
   describeTemplateSource,
   templateSourceFrom,
 } from './projects/template-source.ts';
+import { createTranscriptStore } from './transcripts/transcript-store.ts';
 import { createDefaultRegistry } from './registry.ts';
 import { currentAppConfigDir } from './settings/config-dir.ts';
 import { createSettingsStore } from './settings/settings-store.ts';
@@ -42,7 +43,10 @@ await settings.load();
 const templateSource = templateSourceFrom(process.env);
 log(await describeTemplateSource(templateSource));
 
+const transcripts = createTranscriptStore({ log });
+
 const projects = createProjectsHost({
+  removeTranscripts: (root) => transcripts.remove(root),
   settings: () => settings.current(),
   recents: createRecentsStore(configDir),
   templates: createTemplateWriter({ find: findTemplate, write: writeTemplate }, templateSource),
@@ -66,6 +70,7 @@ const sidecar = createSidecar(
   settings,
   projects,
   createGrantStore({ now }),
+  transcripts,
 );
 
 // The shell closes stdin to stop the sidecar; signals cover a shell that died or a terminal.

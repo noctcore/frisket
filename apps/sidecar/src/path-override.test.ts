@@ -74,6 +74,7 @@ describe('the Claude CLI path override', () => {
         projectRoot: () => Promise.reject(new Error('unused')),
         emit: () => undefined,
       }),
+      undefined,
     );
     // A candidate is tested through a grant, as the shell's file dialog would issue it.
     const detect = async (candidatePath?: string) => {
@@ -144,6 +145,7 @@ describe('the Claude CLI path override', () => {
         projectRoot: () => Promise.reject(new Error('unused')),
         emit: () => undefined,
       }),
+      undefined,
     );
     const { grantId } = grants.issue('claude-cli', good);
     await expect(handlers['providers.detect']({ candidateGrantId: grantId })).rejects.toMatchObject(
