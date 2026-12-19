@@ -25,7 +25,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function harness() {
+function harness(removal: Promise<void> = Promise.resolve()) {
   const out: SidecarOutbound[] = [];
   const manifest = () => ({
     version: 1 as const,
@@ -48,7 +48,7 @@ function harness() {
     },
     memorySettings(),
     stubProjects({
-      remove: () => Promise.resolve(),
+      remove: () => removal,
       locate: (id) =>
         id === 'p1'
           ? Promise.resolve({ rootPath: root, manifest: manifest() })
@@ -192,6 +192,31 @@ describe('project sessions', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await store.settled();
     expect(await readdir(join(root, '.frisket'))).toEqual([]);
+    await sidecar.shutdown();
+  });
+
+  it('refuses a session that starts while its project is being removed', async () => {
+    let finishRemove: () => void = () => undefined;
+    const { request, store, sidecar } = harness(
+      new Promise<void>((resolve) => {
+        finishRemove = resolve;
+      }),
+    );
+    const removal = request('projects.remove', { projectId: 'p1' });
+    await expect(
+      request('session.start', { providerId: 'fake', cwd: root, projectId: 'p1' }),
+    ).rejects.toThrow(/being removed/);
+    finishRemove();
+    await removal;
+    await store.settled();
+    expect(await readdir(join(root, '.frisket'))).toEqual([]);
+    // Once the removal is over (here it did not delete anything) the project can record again.
+    const again = await request('session.start', {
+      providerId: 'fake',
+      cwd: root,
+      projectId: 'p1',
+    });
+    expect(again.sessionId).toBeTruthy();
     await sidecar.shutdown();
   });
 });

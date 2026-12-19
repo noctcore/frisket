@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { SessionIdSchema, type TranscriptLine, TranscriptLineSchema } from '@frisket/contracts';
@@ -79,30 +79,47 @@ const IGNORE_FILE = '.gitignore';
 async function keepOutOfGit(dir: string): Promise<void> {
   const path = join(dir, IGNORE_FILE);
   // `wx` creates the file or fails when anything (a link included) is already there.
-  await writeFile(path, '*\n', { flag: 'wx' }).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error;
-  });
+  const created = await writeFile(path, IGNORE_RULE, { flag: 'wx' }).then(
+    () => true,
+    (error: unknown) => {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error;
+      return false;
+    },
+  );
+  if (created) return;
+  // Something is there. Git ignores a symlinked or empty .gitignore, so only a regular file
+  // holding exactly the rule is accepted; a regular file with other content is rewritten.
+  const info = await lstat(path);
+  if (!info.isFile() || info.nlink > 1) throw new Error(`${path} is not a regular file`);
+  if ((await readFile(path, 'utf8')) === IGNORE_RULE) return;
+  await writeRegular(path, IGNORE_RULE, constants.O_TRUNC);
 }
 
+const IGNORE_RULE = '*\n';
+
+const openFlags = (extra: number): number =>
+  constants.O_WRONLY | extra | ((constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
+
 /**
- * Append to a regular file, creating it. On POSIX the open itself refuses a link (`O_NOFOLLOW`),
- * so nothing can swap one in between a check and the write; the handle is checked too. Where the
- * flag does not exist (Windows) the caller has already refused a link with `lstat`.
+ * Write to a regular file with one link only. On POSIX the open itself refuses a symlink
+ * (`O_NOFOLLOW`), so nothing can swap one in between a check and the write. Windows has no such
+ * flag: the caller's `lstat` check leaves a short window there. The open handle is checked on
+ * every OS: a file with more than one hard link is refused, since it may be someone else's file.
  */
-async function appendRegular(path: string, text: string): Promise<void> {
-  const flags =
-    constants.O_APPEND |
-    constants.O_CREAT |
-    constants.O_WRONLY |
-    ((constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
-  const handle = await open(path, flags, 0o600);
+async function writeRegular(path: string, text: string, extra: number): Promise<void> {
+  const handle = await open(path, openFlags(extra), 0o600);
   try {
-    if (!(await handle.stat()).isFile()) throw new Error(`${path} is not a regular file`);
-    await handle.appendFile(text, 'utf8');
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink > 1) throw new Error(`${path} is not a regular file`);
+    await handle.writeFile(text, 'utf8');
   } finally {
     await handle.close();
   }
 }
+
+/** Append to a regular file, creating it; see {@link writeRegular} for the checks. */
+const appendRegular = (path: string, text: string): Promise<void> =>
+  writeRegular(path, text, constants.O_APPEND | constants.O_CREAT);
 
 /** True when `path` is a regular file (not a link, junction or other reparse point). */
 async function isRegularFile(path: string): Promise<boolean | null> {

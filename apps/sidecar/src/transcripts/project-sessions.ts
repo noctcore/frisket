@@ -43,10 +43,13 @@ export interface ProjectSessions {
   /** Start recording `session`'s events; it ends when the session closes. */
   attach(prepared: PreparedProject, session: ProviderSession): void;
   /**
-   * Stop recording the open sessions of a project and saving their ids, such as before the
-   * project is removed: a session that goes on must not bring its transcript folder back.
+   * Stop recording the open sessions of a project and saving their ids, and refuse new ones,
+   * until `finishRemoval`: a session that goes on, or one that starts while the project is being
+   * removed, must not bring its transcript folder back.
    */
   detachProject(projectId: string): void;
+  /** The removal that `detachProject` began is over (done or failed). */
+  finishRemoval(projectId: string): void;
   /** Stop recording prompts for a closed session. */
   forget(sessionId: string): void;
   /** Record what the person sent in a turn of an attached session. */
@@ -60,20 +63,31 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
   const writers = new Map<string, (line: TranscriptLine) => void>();
   /** The attached sessions of each project. */
   const byProject = new Map<string, Set<string>>();
+  /** Projects whose removal is running. */
+  const removing = new Set<string>();
+  const refuseRemoving = (projectId: string): void => {
+    if (removing.has(projectId)) {
+      throw new ProviderError('invalid-input', 'this project is being removed');
+    }
+  };
 
   return {
     async prepare(projectId, cwd, providerId, fresh) {
+      refuseRemoving(projectId);
       const { rootPath, manifest } = await projects.locate(projectId);
       const [asked, actual] = await Promise.all([identityOf(cwd), identityOf(rootPath)]);
       if (asked === null || asked !== actual) {
         throw new ProviderError('invalid-input', 'cwd is not the folder of this project');
       }
       const saved = manifest.providerId === providerId ? manifest.sessionId : null;
+      refuseRemoving(projectId);
       return { projectId, rootPath, resumeSessionId: fresh ? null : saved, fresh };
     },
 
     attach(prepared, session) {
       const { projectId, rootPath } = prepared;
+      // The start passed `prepare` before the removal began: it runs, but is never recorded.
+      if (removing.has(projectId)) return;
       /** The file the lines go to: the provider's id once known. Earlier lines wait for it. */
       let key: string | null = null;
       let waiting: TranscriptLine[] = [];
@@ -121,8 +135,13 @@ export function createProjectSessions(deps: ProjectSessionsDeps): ProjectSession
     },
 
     detachProject(projectId) {
+      removing.add(projectId);
       for (const sessionId of byProject.get(projectId) ?? []) writers.delete(sessionId);
       byProject.delete(projectId);
+    },
+
+    finishRemoval(projectId) {
+      removing.delete(projectId);
     },
 
     forget(sessionId) {

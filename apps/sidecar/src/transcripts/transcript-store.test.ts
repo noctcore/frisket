@@ -1,5 +1,6 @@
 import {
   appendFile,
+  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -227,5 +228,45 @@ describe('transcript store', () => {
     await store.append(root, 's1', notice(2, 'late'));
     await removal;
     expect(await readdir(join(root, '.frisket'))).toEqual([]);
+  });
+
+  it('refuses a transcript file that is hard linked to another file', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'frisket-outside-'));
+    try {
+      const target = join(outside, 'victim.txt');
+      await writeFile(target, 'keep\n');
+      await mkdir(dir(), { recursive: true });
+      await link(target, join(dir(), 's1.ndjson'));
+      const logs: string[] = [];
+      const store = createTranscriptStore({ log: (message) => logs.push(message) });
+      await store.append(root, 's1', notice(1));
+      expect(await readFile(target, 'utf8')).toBe('keep\n');
+      expect(logs).toHaveLength(1);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rewrites an empty or wrong .gitignore and refuses a linked one', async () => {
+    const store = createTranscriptStore();
+    await mkdir(dir(), { recursive: true });
+    await writeFile(join(dir(), '.gitignore'), '');
+    await store.append(root, 's1', notice(1));
+    expect(await readFile(join(dir(), '.gitignore'), 'utf8')).toBe('*\n');
+
+    await rm(join(dir(), '.gitignore'));
+    const outside = await mkdtemp(join(tmpdir(), 'frisket-outside-'));
+    try {
+      await writeFile(join(outside, 'ignore'), '# nothing\n');
+      await symlink(join(outside, 'ignore'), join(dir(), '.gitignore'), 'file');
+      const logs: string[] = [];
+      const guarded = createTranscriptStore({ log: (message) => logs.push(message) });
+      await guarded.append(root, 's2', notice(2));
+      expect(logs).toHaveLength(1);
+      expect(await readFile(join(outside, 'ignore'), 'utf8')).toBe('# nothing\n');
+      expect(await readdir(dir())).not.toContain('s2.ndjson');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
