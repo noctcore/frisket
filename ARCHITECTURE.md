@@ -436,8 +436,61 @@ repository's `templates/`. A sidecar test fails when the resource list and the m
 lists drift apart.
 
 **A generated project needs pnpm.** The template ships a pnpm lockfile and the manifest says
-`packageManager: 'pnpm'`, so the dev server (#25) installs with it and first boot should check that
-`pnpm` is on the path.
+`packageManager: 'pnpm'`, so the dev server installs with it. First boot checks only the agent
+CLI, Node, Bun and Git, so pnpm may be missing: the dev server runs `pnpm` from the PATH when there
+is one, else `corepack pnpm` (corepack ships with Node 20 and 22 and fetches the exact pnpm the
+template's `packageManager` field pins, with its download prompt turned off), and otherwise
+reports the typed failure `package-manager-missing` (see "Dev servers" below).
+
+### Dev servers
+
+Previews need each open project's Vite dev server. The sidecar runs and supervises them
+(`apps/sidecar/src/devserver/`), at most one per project, through three methods and two events
+(`packages/contracts/src/devserver.ts`):
+
+- `devserver.start { projectId }` returns at once with the current status, because an install can
+  outlast a request. It installs the app's dependencies (`pnpm install --frozen-lockfile`), then
+  starts `pnpm exec vite --host 127.0.0.1 --port <n> --strictPort` in `<project>/app`. Starting a
+  server that is installing, starting or running changes nothing.
+- `devserver.stop { projectId }` resolves once the whole process tree is gone.
+- `devserver.status { projectId }` returns the status: `state` (`installing`, `starting`,
+  `running`, `restarting`, `failed`, `stopped`), `url` (`http://127.0.0.1:<port>/`), `port`,
+  `restarts`, `packageManager` (`pnpm` or `corepack`) and `failure`.
+- `devserver.status` events carry every state change, so install progress shows as `installing`,
+  then `starting`, then `running`. `devserver.log` events carry each line the install
+  (`phase: 'install'`) or the server (`phase: 'server'`) writes.
+
+**Loopback only.** The sidecar picks a port by binding port 0 on 127.0.0.1 and releasing it, and
+Vite binds that address and port only (`--strictPort` makes it exit instead of drifting to another
+port). A port another program takes in between is detected (the server exits before it answers and
+the port is still busy) and a new one is picked, up to five times. Ports reserved for one project
+are never handed to another, so two open projects always get different ports.
+
+**Crashes.** The server counts as up once it answers any HTTP request on its port (within 60
+seconds). A server that exits, or never answers, is restarted after a backoff of 500 ms doubling
+each time; after three restarts it reports `failed` with `failure.code: 'crashed'` and the last 50
+log lines in `failure.lastLines`. A server that ran for 30 seconds starts a fresh budget. A restart
+keeps its port when it is still free. Other failures: `install-failed` (with the install's last
+lines), `app-missing` (no `app/package.json`), `package-manager-missing` and `port-unavailable`.
+
+**Stopping the tree.** On macOS and Linux each server starts as the leader of its own process
+group, and a stop signals the group (SIGTERM, then SIGKILL after three seconds) and waits until no
+process of it is left, so Vite does not outlive the package manager that started it. On Windows a
+`.cmd` shim runs through `cmd.exe` the way the provider runs one, a stop runs `taskkill /T /F`, and
+the sidecar's job object ends the whole tree when the app exits. Servers stop on `devserver.stop`,
+before `projects.remove` deletes the folder, and when the sidecar shuts down (stdin closed or a
+signal; `Sidecar.shutdown`). The UI that starts a server (the proofs canvas) calls `devserver.stop` when its project closes. A sidecar
+killed outright on macOS or Linux leaves its servers running, since they are in their own groups;
+the shell's normal exit closes stdin and waits for the sidecar, which stops them.
+
+The environment is the agent CLI's allowlist plus the package manager's own `NPM_CONFIG_*`,
+`PNPM_*` and `COREPACK_*` variables, with colour codes off.
+
+**Enforced by:** `apps/sidecar/src/devserver/*.test.ts` with a small fake server (loopback bind,
+two projects on different ports, crash and backoff to `failed` with the last lines, a taken port,
+a failed install, no process left after stop and shutdown) and the opt-in real template test,
+which installs from the network: `FRISKET_DEVSERVER_TEMPLATE=1 pnpm --filter @frisket/sidecar test
+src/devserver/template-devserver.test.ts`. CI never sets it.
 
 **Tokens.** `src/styles/tokens.css` holds the project's tokens as `--token-*` CSS variables; Frisket
 writes it from `.frisket/tokens/`. `src/styles/index.css` maps them into Tailwind with
