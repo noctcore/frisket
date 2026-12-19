@@ -418,8 +418,10 @@ project's folder (compared by folder identity, as everywhere else), every `sessi
 session first snapshots the folder, then runs the turn, then snapshots it again. A turn that
 changed nothing leaves nothing behind; any other turn ends as a pending proposal: the changed
 files and a unified diff (git's binary format for binary files). Sessions outside a project run
-turns as before. A folder on a file system with no inodes cannot be matched to a project, so
-`session.start` refuses it (`unsafe-location`) rather than run turns there without proposals.
+turns as before. A folder on a file system with no inodes cannot be matched by identity, so
+`session.start` falls back to the native realpath there and refuses the session
+(`unsafe-location`) when that path is a project folder or inside one, rather than run turns there
+without proposals; a session anywhere else runs as before.
 The session is linked to its project before it is registered, and closed if that fails.
 
 **Snapshots, not HEAD.** The folder may already hold uncommitted work, so the pre-turn state is
@@ -438,6 +440,33 @@ and `.frisket/proposals` must be real folders inside the project: a link there r
 proposal operation. Every git call goes through the sidecar's git plumbing: no shell, the
 filtered environment, a timeout (longer, still bounded, for hashing a whole folder) and an
 output cap.
+
+**No program from a repository's config runs.** Every git call passes
+`-c core.fsmonitor=false -c core.hooksPath=<a path below the sidecar's own executable, which
+cannot exist>`, so no file system monitor and no hook (reference-transaction, post-index-change,
+pre-commit) runs, from `.git/hooks` or from a configured hooks folder. No call reads files through
+filters or textconv: hashing uses `--no-filters`, diffs use `--no-textconv --no-ext-diff`, nothing
+checks files out, refreshes the index or runs `diff-files`. Writing the person's index after
+Apply makes git recheck entries it cannot trust by timestamp, through the attributes' filters, so
+that one write reads attributes from the empty tree (`GIT_ATTR_SOURCE`, git 2.40 or later; older
+git ignores the variable). Apply refuses with a clear error when the project's local or worktree
+config names a signing program (`gpg.program`, `gpg.openpgp.program`, `gpg.x509.program`,
+`gpg.ssh.program`, `gpg.ssh.defaultKeyCommand`); a signing setup in the person's global config
+still applies.
+
+**Bounded requests.** Each request that can snapshot, capture or restore a project folder
+(`session.send`, `projects.open` with its recovery, every `proposals.*` method) runs under one
+240 s deadline that all its git steps share; the desktop relay waits 300 s for exactly those
+methods (30 s for the rest), so the sidecar always answers first. The capture after a turn runs
+under a deadline of its own.
+
+**The record is checked.** `proposal.json` sits where the agent can write, so its tree ids must
+match the refs Frisket wrote (`refs/frisket/proposals/<id>/base` and `proposed`) before anything is
+restored or committed from it; a mismatch is `proposal-conflict`. Before finishing an Apply that
+was cut short, the commit HEAD points at must have the recorded HEAD as its only parent and that
+HEAD's tree plus the turn's changes as its tree. The local exclude file is appended only when
+`.git`, `.git/info` and the file itself are not links (with `O_NOFOLLOW` where the platform has
+it).
 
 **Ignore rules are the pre-turn ones.** A turn can edit `.gitignore`. The after-turn snapshot
 keeps every pre-turn path that is still on disk (so ignoring a folder cannot make its files look
@@ -470,7 +499,13 @@ between the proposed and the pre-turn state; asking for the state already shown 
 **Never overwrite later edits.** Before Discard, Compare or Apply rewrites anything, the current
 bytes of each changed path are hashed (without writing objects) and compared with the side the
 proposal shows; if the person changed a file after the turn, the call fails with
-`proposal-conflict` and names the files, and nothing is touched. While Compare or Discard
+`proposal-conflict` and names the files (the first 20, then "and N more"), and nothing is
+touched. A failed proposal has no after-turn tree to compare with, so its Discard instead refuses
+when a changed file was modified (mtime or ctime) after the turn ended, the moment its capture
+started. `proposals.discard` with `overwrite: true` skips that check, for a pending or a failed
+proposal, and writes the pre-turn side over those edits: it is the only way Frisket ever
+overwrites edits made after a turn. Apply never needs it: it commits the captured bytes and
+leaves later edits uncommitted on disk. While Compare or Discard
 rewrites files the proposal's view is `switching`; a call cut short leaves it there, and the next
 Compare or Discard accepts either side per file and finishes the switch. Every write and delete
 checks, right before it runs, that every folder above the path is a real folder inside the
@@ -492,8 +527,11 @@ marker, written with the pre-turn tree before the turn starts. If the sidecar di
 now as a pending proposal (turns still running in this process are left alone). Keeping it
 rather than restoring the tree loses nothing: the person sees what the agent got done and can
 still Discard back to the exact pre-turn tree, or Apply it. A capture that fails (a git error,
-a timeout) leaves a `failed` proposal instead of a stuck marker: it blocks the next turn, shows
-in the list, and Discard captures again and restores the pre-turn tree.
+a timeout, a file it cannot read) leaves a `failed` proposal instead of a stuck marker: it blocks
+the next turn, shows in the list, and Discard works out the changes again without needing every
+file to hash. A file that cannot be read counts as changed: Discard rewrites it from the pre-turn
+tree, or removes it when the turn created it. Every hashing error names the unreadable file, so
+the person can fix its permissions.
 
 ## Settings
 
