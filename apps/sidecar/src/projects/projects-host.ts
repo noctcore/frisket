@@ -91,6 +91,8 @@ export interface ProjectsHost {
   open(projectId: string): Promise<OpenedProject>;
   rename(projectId: string, name: string): Promise<OpenedProject>;
   remove(projectId: string): Promise<void>;
+  /** Check the saved projects folder again (it can be deleted or locked after it was chosen). */
+  checkSavedProjectsFolder(): Promise<void>;
   /**
    * Refuse a projects folder that new projects could not safely be created in: a network or
    * foreign path, or one at or inside a known project. Called before the setting is saved.
@@ -789,6 +791,23 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
             -FORGOTTEN_MAX,
           ),
         });
+      });
+    },
+
+    checkSavedProjectsFolder() {
+      return exclusive(async () => {
+        const folder = deps.settings().projectsFolder;
+        if (folder === null) {
+          throw new ProjectOperationError(
+            'projects-folder-unset',
+            'Choose a projects folder before creating a project.',
+          );
+        }
+        const shape = checkPathShape(rules, folder);
+        if (shape !== null) throw new ProjectOperationError(shape.code, shape.message);
+        const target = await realTarget(folder);
+        await refuseInsideProject(target);
+        await requireWritableFolder(target);
       });
     },
 

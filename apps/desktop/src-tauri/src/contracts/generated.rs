@@ -271,6 +271,8 @@ pub enum MethodName {
     SettingsGet,
     #[serde(rename = "settings.update")]
     SettingsUpdate,
+    #[serde(rename = "projects.checkFolder")]
+    ProjectsCheckFolder,
     #[serde(rename = "projects.create")]
     ProjectsCreate,
     #[serde(rename = "projects.list")]

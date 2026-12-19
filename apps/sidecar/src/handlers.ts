@@ -150,6 +150,11 @@ export function createHandlers(
         }),
       ),
 
+    'projects.checkFolder': async () => {
+      await projects.checkSavedProjectsFolder();
+      return {};
+    },
+
     'projects.list': async () => ({ projects: await projects.list() }),
 
     'projects.open': async ({ projectId }) => wireProject(await projects.open(projectId)),

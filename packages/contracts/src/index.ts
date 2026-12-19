@@ -101,6 +101,8 @@ export {
   ProjectRefParamsSchema,
   ProjectsCreateParamsSchema,
   ProjectsCreateResultSchema,
+  ProjectsCheckFolderParamsSchema,
+  ProjectsCheckFolderResultSchema,
   ProjectsListParamsSchema,
   ProjectsListResultSchema,
   ProjectsOpenResultSchema,

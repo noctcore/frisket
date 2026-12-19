@@ -10,6 +10,8 @@ import {
 } from './provider.ts';
 import {
   ProjectRefParamsSchema,
+  ProjectsCheckFolderParamsSchema,
+  ProjectsCheckFolderResultSchema,
   ProjectsCreateParamsSchema,
   ProjectsCreateResultSchema,
   ProjectsListParamsSchema,
@@ -103,6 +105,10 @@ export const METHODS = {
   },
   'settings.get': { params: SettingsGetParamsSchema, result: SettingsGetResultSchema },
   'settings.update': { params: SettingsUpdateParamsSchema, result: SettingsUpdateResultSchema },
+  'projects.checkFolder': {
+    params: ProjectsCheckFolderParamsSchema,
+    result: ProjectsCheckFolderResultSchema,
+  },
   'projects.create': { params: ProjectsCreateParamsSchema, result: ProjectsCreateResultSchema },
   'projects.list': { params: ProjectsListParamsSchema, result: ProjectsListResultSchema },
   'projects.open': { params: ProjectRefParamsSchema, result: ProjectsOpenResultSchema },

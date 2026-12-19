@@ -411,6 +411,31 @@ describe('locations inside existing projects', () => {
     expect(file.code).toBe('projects-folder-missing');
   });
 
+  it('checks the saved projects folder again, without a new pick', async () => {
+    const projects = host();
+    await expect(projects.checkSavedProjectsFolder()).resolves.toBeUndefined();
+    await rm(projectsFolder, { recursive: true });
+    expect((await failure(projects.checkSavedProjectsFolder())).code).toBe(
+      'projects-folder-missing',
+    );
+    settings = { ...settings, projectsFolder: null };
+    expect((await failure(projects.checkSavedProjectsFolder())).code).toBe('projects-folder-unset');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses a saved projects folder that has become read only',
+    async () => {
+      await chmod(projectsFolder, 0o500);
+      try {
+        expect((await failure(host().checkSavedProjectsFolder())).code).toBe(
+          'projects-folder-not-writable',
+        );
+      } finally {
+        await chmod(projectsFolder, 0o700);
+      }
+    },
+  );
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'refuses a projects folder it cannot write to',
     async () => {

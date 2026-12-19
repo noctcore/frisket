@@ -129,3 +129,7 @@ export const ProjectsRenameResultSchema = ProjectsOpenResultSchema;
 
 /** `projects.remove` forgets the project: it leaves the recent list and its folder is untouched. */
 export const ProjectsRemoveResultSchema = z.object({});
+
+/** Checks the saved projects folder again: it fails with a `project-error` when it cannot be used. */
+export const ProjectsCheckFolderParamsSchema = z.strictObject({});
+export const ProjectsCheckFolderResultSchema = z.object({});
