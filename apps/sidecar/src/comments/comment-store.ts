@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
   type CommentElement,
+  CommentTextSchema,
   COMMENTS_FILE_MAX_BYTES,
   COMMENTS_FILE_VERSION,
   COMMENTS_MAX,
@@ -33,6 +34,8 @@ export interface CommentStoreOptions {
   readonly maxBytes?: number;
   /** The most comments a project keeps. */
   readonly maxComments?: number;
+  /** The native `lstat` unless a test swaps one in; it checks that `.frisket` stayed the same. */
+  readonly lstat?: typeof lstat;
 }
 
 /**
@@ -63,6 +66,12 @@ export function stampIsSafe(stamp: string): boolean {
 }
 
 const NO_FOLLOW = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+/** A FIFO opened for reading would block until a writer comes; this open returns at once. */
+const NON_BLOCK = (constants as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0;
+
+/** A temp file left by a write that never finished is removed after this long. */
+const STALE_TEMP_MS = 60_000;
+const STALE_TEMP = /^\.comments\.json\.[0-9a-f]+\.tmp$/;
 
 const missing = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
@@ -86,17 +95,34 @@ async function dataFolder(root: string, create: boolean): Promise<string | null>
   return folder;
 }
 
+/** Removes temp files an interrupted write left in `.frisket`: plain files only, never links. */
+async function removeStaleTemps(root: string, nowMs: number): Promise<void> {
+  const folder = await dataFolder(root, false);
+  if (folder === null) return;
+  const names = await readdir(folder).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!STALE_TEMP.test(name)) continue;
+    const path = join(folder, name);
+    const info = await lstat(path).catch(() => null);
+    if (info === null || !info.isFile() || nowMs - info.mtimeMs < STALE_TEMP_MS) continue;
+    await rm(path, { force: true }).catch(() => undefined);
+  }
+}
+
 /** The comments the file holds, checked whole; an empty list when there is no file yet. */
 async function readComments(root: string, maxBytes: number): Promise<ElementComment[]> {
   const folder = await dataFolder(root, false);
   if (folder === null) return [];
   const path = join(folder, COMMENTS_FILE);
   // The open itself refuses a final link where the platform can; the checks below cover the rest.
-  const handle = await open(path, constants.O_RDONLY | NO_FOLLOW).catch((error: unknown) => {
-    if (missing(error)) return null;
-    if ((error as NodeJS.ErrnoException | null)?.code === 'ELOOP') throw unavailable();
-    throw error;
-  });
+  const handle = await open(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK).catch(
+    (error: unknown) => {
+      if (missing(error)) return null;
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ELOOP' || code === 'ENXIO') throw unavailable();
+      throw error;
+    },
+  );
   if (handle === null) return [];
   let bytes: Buffer | null;
   try {
@@ -131,6 +157,7 @@ async function writeComments(
   root: string,
   comments: readonly ElementComment[],
   maxBytes: number,
+  statFolder: typeof lstat,
 ): Promise<void> {
   const file: CommentsFile = { version: COMMENTS_FILE_VERSION, comments: [...comments] };
   const text = `${JSON.stringify(CommentsFileSchema.parse(file), null, 2)}\n`;
@@ -149,7 +176,12 @@ async function writeComments(
     throw error;
   });
   if (info !== null && !info.isFile()) throw unavailable();
+  const before = await statFolder(folder, { bigint: true });
   await writeFileAtomic(path, text);
+  // `.frisket` must still be the folder the write began in; if it was swapped meanwhile the write
+  // may have landed elsewhere, so nothing is claimed and the call is refused.
+  const after = await statFolder(folder, { bigint: true }).catch(() => null);
+  if (after?.ino !== before.ino || after.dev !== before.dev) throw unavailable();
 }
 
 export function createCommentStore(options: CommentStoreOptions = {}): CommentStore {
@@ -157,6 +189,17 @@ export function createCommentStore(options: CommentStoreOptions = {}): CommentSt
   const newId = options.newId ?? randomUUID;
   const maxBytes = options.maxBytes ?? COMMENTS_FILE_MAX_BYTES;
   const maxComments = options.maxComments ?? COMMENTS_MAX;
+  const statFolder = options.lstat ?? lstat;
+  /** Projects whose leftover temp files were already cleaned by this store. */
+  const cleaned = new Set<string>();
+
+  async function load(root: string): Promise<ElementComment[]> {
+    if (!cleaned.has(root)) {
+      cleaned.add(root);
+      await removeStaleTemps(root, now().getTime()).catch(() => undefined);
+    }
+    return readComments(root, maxBytes);
+  }
   /** The tail of each project's queue, so one project's calls run one at a time. */
   const queues = new Map<string, Promise<unknown>>();
 
@@ -178,26 +221,29 @@ export function createCommentStore(options: CommentStoreOptions = {}): CommentSt
     change: (comment: ElementComment) => ElementComment,
   ): Promise<ElementComment> {
     return queued(root, async () => {
-      const comments = await readComments(root, maxBytes);
+      const comments = await load(root);
       const index = comments.findIndex((comment) => comment.id === commentId);
       const current = comments[index];
       if (current === undefined) throw unknownComment();
       const changed = change(current);
       comments[index] = changed;
-      await writeComments(root, comments, maxBytes);
+      await writeComments(root, comments, maxBytes, statFolder);
       return changed;
     });
   }
 
   return {
-    list: (root) => queued(root, () => readComments(root, maxBytes)),
+    list: (root) => queued(root, () => load(root)),
 
     add: (root, element, text) =>
       queued(root, async () => {
         if (!stampIsSafe(element.stamp)) {
           throw new ProjectOperationError('invalid-input', 'The element stamp is not usable.');
         }
-        const comments = await readComments(root, maxBytes);
+        if (!CommentTextSchema.safeParse(text).success) {
+          throw new ProjectOperationError('invalid-input', 'The comment text is not usable.');
+        }
+        const comments = await load(root);
         if (comments.length >= maxComments) {
           throw new ProjectOperationError(
             'comments-full',
@@ -212,7 +258,7 @@ export function createCommentStore(options: CommentStoreOptions = {}): CommentSt
           sentAt: null,
           resolvedAt: null,
         };
-        await writeComments(root, [...comments, comment], maxBytes);
+        await writeComments(root, [...comments, comment], maxBytes, statFolder);
         return comment;
       }),
 
@@ -224,15 +270,15 @@ export function createCommentStore(options: CommentStoreOptions = {}): CommentSt
 
     remove: (root, commentId) =>
       queued(root, async () => {
-        const comments = await readComments(root, maxBytes);
+        const comments = await load(root);
         const kept = comments.filter((comment) => comment.id !== commentId);
         if (kept.length === comments.length) throw unknownComment();
-        await writeComments(root, kept, maxBytes);
+        await writeComments(root, kept, maxBytes, statFolder);
       }),
 
     markSent: (root, commentIds) =>
       queued(root, async () => {
-        const comments = await readComments(root, maxBytes);
+        const comments = await load(root);
         const wanted = new Set(commentIds);
         if (![...wanted].every((id) => comments.some((comment) => comment.id === id))) {
           throw unknownComment();
@@ -241,7 +287,7 @@ export function createCommentStore(options: CommentStoreOptions = {}): CommentSt
         const next = comments.map((comment) =>
           wanted.has(comment.id) ? { ...comment, sentAt: at } : comment,
         );
-        await writeComments(root, next, maxBytes);
+        await writeComments(root, next, maxBytes, statFolder);
         return next.filter((comment) => wanted.has(comment.id));
       }),
   };
