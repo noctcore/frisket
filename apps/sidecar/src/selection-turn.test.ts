@@ -1,0 +1,192 @@
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  type SelectionContextWire,
+  type SidecarOutbound,
+  SidecarOutboundSchema,
+  type TurnImage,
+} from '@frisket/contracts';
+import { SELECTION_CONTEXT_LIMITS, type SelectionContext } from '@frisket/core';
+import { ProviderRegistry, type TurnInput } from '@frisket/providers';
+import { FakeProvider } from '@frisket/providers/testing';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+
+import { stubProjects } from './projects/stub-projects.ts';
+import { NO_IMAGES_NOTE, selectionTurn } from './selection-turn.ts';
+import { memorySettings } from './settings/memory-settings.ts';
+import { createSidecar } from './sidecar.ts';
+import { createTranscriptStore } from './transcripts/transcript-store.ts';
+
+/** A whole 1 x 1 PNG, as base64. */
+const PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const IMAGE: TurnImage = { mediaType: 'image/png', data: PNG };
+
+const SELECTION: SelectionContextWire = {
+  stamp: 'src/sections/Hero.tsx:42:7',
+  file: 'app/src/sections/Hero.tsx',
+  line: 42,
+  column: 7,
+  tag: 'a',
+  component: null,
+  text: 'Open an account',
+  html: '<a href="#next">Open an account</a>',
+  styles: [{ name: 'font-weight', value: '500' }],
+  crop: { image: 1, width: 1, height: 1, thumbnail: `data:image/png;base64,${PNG}` },
+  cropNote: null,
+  trimmed: [],
+};
+
+describe('the selection context type', () => {
+  it('is the same shape on the wire as in core', () => {
+    expectTypeOf<keyof SelectionContextWire>().toEqualTypeOf<keyof SelectionContext>();
+    expectTypeOf<SelectionContextWire>().toExtend<SelectionContext>();
+  });
+});
+
+describe('selectionTurn', () => {
+  it('sends a plain command as it is', () => {
+    expect(selectionTurn('Make it blue', undefined, [IMAGE], true)).toEqual({
+      input: { text: 'Make it blue' },
+      selection: null,
+    });
+  });
+
+  it('builds the prompt around the command and sends the crop as its image', () => {
+    const turn = selectionTurn('Make this bolder', SELECTION, [IMAGE], true);
+    expect(turn.input.text).toMatch(/^Make this bolder\n/);
+    expect(turn.input.text).toContain('- Stamp: src/sections/Hero.tsx:42:7');
+    expect(turn.input.text).toContain('- Source: app/src/sections/Hero.tsx, line 42, column 7');
+    expect(turn.input.text).toContain('- Crop: attached image 1, 1 x 1 px');
+    expect(turn.input.images).toEqual([IMAGE]);
+    expect(turn.selection).toEqual(SELECTION);
+  });
+
+  it('drops the crop for an agent that cannot take images, and says so', () => {
+    const turn = selectionTurn('Make this bolder', SELECTION, [IMAGE], false);
+    expect(turn.input.images).toBeUndefined();
+    expect(turn.input.text).toContain(`- Crop: none. ${NO_IMAGES_NOTE}`);
+    expect(turn.selection).toMatchObject({ crop: null, cropNote: NO_IMAGES_NOTE });
+  });
+
+  it('sends no image without a crop, and applies the caps again', () => {
+    const turn = selectionTurn(
+      'Fix it',
+      { ...SELECTION, crop: null, html: 'h'.repeat(SELECTION_CONTEXT_LIMITS.html + 10) },
+      [IMAGE],
+      true,
+    );
+    expect(turn.input.images).toBeUndefined();
+    expect(turn.selection?.html).toHaveLength(SELECTION_CONTEXT_LIMITS.html);
+    expect(turn.selection?.trimmed).toEqual(['html']);
+    expect(turn.input.text).toContain('(trimmed to the first');
+  });
+});
+
+describe('session.send with a selection, through the sidecar', () => {
+  let root: string;
+
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'frisket-selection-')));
+    await mkdir(join(root, '.frisket'));
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('gives the fake provider the stamp, file, line and crop, and keeps the chip in the transcript', async () => {
+    const inputs: TurnInput[] = [];
+    const provider = new FakeProvider({
+      id: 'fake',
+      script: (input) => {
+        inputs.push(input);
+        return [{ type: 'text', text: 'Done.' }];
+      },
+    });
+    const out: SidecarOutbound[] = [];
+    const store = createTranscriptStore();
+    const sidecar = createSidecar(
+      new ProviderRegistry().register(provider),
+      {
+        write: (line) => out.push(SidecarOutboundSchema.parse(JSON.parse(line))),
+        log: () => undefined,
+      },
+      memorySettings(),
+      stubProjects({
+        locate: () =>
+          Promise.resolve({
+            rootPath: root,
+            manifest: {
+              version: 1 as const,
+              id: 'p1',
+              name: 'A',
+              createdAt: '2026-12-19T09:00:00.000Z',
+              updatedAt: '2026-12-19T09:00:00.000Z',
+              stage: 'design' as const,
+              providerId: 'fake',
+              sessionId: null,
+              templateId: 'landing',
+              devices: [{ id: 'desktop', label: 'Desktop', width: 1440, height: 900 }],
+            },
+          }),
+      }),
+      undefined,
+      undefined,
+      store,
+    );
+    const request = async (id: string, method: string, params: unknown) => {
+      await sidecar.handleLine(JSON.stringify({ v: 1, kind: 'request', id, method, params }));
+      return out.find((message) => message.kind !== 'event' && message.id === id);
+    };
+    const started = await request('a', 'session.start', {
+      providerId: 'fake',
+      cwd: root,
+      projectId: 'p1',
+    });
+    const sessionId =
+      started?.kind === 'response' ? (started.result as { sessionId: string }).sessionId : '';
+    const sent = await request('b', 'session.send', {
+      sessionId,
+      text: 'Make this bolder',
+      selection: SELECTION,
+      images: [IMAGE],
+    });
+    expect(sent).toMatchObject({ kind: 'response', result: { turnId: 1 } });
+    await expect
+      .poll(() =>
+        out.some(
+          (message) =>
+            message.kind === 'event' &&
+            message.event.type === 'session.event' &&
+            message.event.event.type === 'done',
+        ),
+      )
+      .toBe(true);
+
+    const [input] = inputs;
+    expect(input?.text).toContain('Make this bolder');
+    expect(input?.text).toContain('src/sections/Hero.tsx:42:7');
+    expect(input?.text).toContain('app/src/sections/Hero.tsx, line 42');
+    expect(input?.text).toContain('attached image 1');
+    expect(input?.images).toEqual([IMAGE]);
+
+    // A crop that does not match its image is refused before any turn.
+    const refused = await request('c', 'session.send', {
+      sessionId,
+      text: 'Again',
+      selection: SELECTION,
+      images: [],
+    });
+    expect(refused).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
+
+    await request('d', 'session.close', { sessionId });
+    await sidecar.shutdown();
+    const read = await store.read(root);
+    const prompt = read.lines.find((line) => line.kind === 'prompt');
+    expect(prompt).toMatchObject({ text: 'Make this bolder', selection: SELECTION });
+    expect(read.skippedLines).toBe(0);
+  });
+});

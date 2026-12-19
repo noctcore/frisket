@@ -1,5 +1,5 @@
 import type { Proposal, ProposalsChangedEvent, ProposalView } from '@frisket/contracts';
-import type { ProviderSession, TurnHandle } from '@frisket/providers';
+import type { ProviderSession, TurnHandle, TurnInput } from '@frisket/providers';
 
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative } from 'node:path';
@@ -34,8 +34,17 @@ export interface TurnProposals {
    * no longer be listed, so its sessions must not start turns that end as proposals.
    */
   detachProject(projectId: string): void;
-  /** Send a turn, wrapped in a proposal when the session works in a project. */
-  send(sessionId: string, session: ProviderSession, text: string): Promise<TurnHandle>;
+  /**
+   * Send a turn, wrapped in a proposal when the session works in a project. The proposal records
+   * `text`, what the person wrote; `input` is what the agent gets when it differs (a command
+   * about a selected element is sent inside its context).
+   */
+  send(
+    sessionId: string,
+    session: ProviderSession,
+    text: string,
+    input?: TurnInput,
+  ): Promise<TurnHandle>;
   /**
    * Wait up to `ms` for captures still running, so a quit right after a turn still records it
    * as captured rather than as a marker to recover.
@@ -176,9 +185,9 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
       }
     },
 
-    async send(sessionId, session, text) {
+    async send(sessionId, session, text, input = { text }) {
       const project = sessionProjects.get(sessionId);
-      if (project === undefined) return session.send({ text });
+      if (project === undefined) return session.send(input);
       if ((busy.get(project.root) ?? 0) > 0) {
         // Refused at once: waiting behind a long capture would use up this request's deadline.
         throw new ProjectOperationError(
@@ -196,7 +205,7 @@ export function createTurnProposals(deps: TurnProposalsDeps): TurnProposals {
         throw error;
       }
       try {
-        handle = session.send({ text });
+        handle = session.send(input);
       } catch (error) {
         await store.abandonTurn(project, proposalId).finally(release);
         throw error;
