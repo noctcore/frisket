@@ -430,7 +430,7 @@ describe('Workspace', () => {
     expect(inspector.textContent).toContain('Element not found in any proof.');
     expect(inspector.textContent).toContain('Two bars read as a pause icon.');
     // Resolving goes to the sidecar, which keeps the comment in the file.
-    fireEvent.click(within(inspector).getByRole('button', { name: 'Resolve' }));
+    fireEvent.click(within(inspector).getByRole('button', { name: /^Resolve comment/ }));
     await waitFor(() => {
       expect(calls).toContainEqual([
         'comments.resolve',
@@ -532,7 +532,9 @@ describe('Workspace', () => {
     mount(RUNNING, [STORED, FOOTER]);
     const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     await within(inspector).findByRole('checkbox', { name: 'Send comment 2 on footer' });
-    fireEvent.click(within(inspector).getAllByRole('button', { name: 'Resolve' })[0] as Element);
+    fireEvent.click(
+      within(inspector).getAllByRole('button', { name: /^Resolve comment/ })[0] as Element,
+    );
     const footer = await within(inspector).findByRole('checkbox', {
       name: 'Send comment 1 on footer',
     });
@@ -540,16 +542,20 @@ describe('Workspace', () => {
       expect(document.activeElement).toBe(footer);
     });
     // Resolving the last open comment leaves the section itself focused.
-    fireEvent.click(within(inspector).getByRole('button', { name: 'Resolve' }));
+    fireEvent.click(within(inspector).getByRole('button', { name: /^Resolve comment/ }));
     const section = within(inspector).getByRole('region', { name: /^Comments/ });
     await waitFor(() => {
       expect(document.activeElement).toBe(section);
     });
     // Reopen moves focus to the resolved row that takes its place.
-    const [first, second] = within(inspector).getAllByRole('button', { name: 'Reopen' });
+    const [first, second] = within(inspector).getAllByRole('button', {
+      name: /^Reopen resolved comment/,
+    });
     fireEvent.click(first as Element);
     await waitFor(() => {
-      expect(within(inspector).getAllByRole('button', { name: 'Reopen' })).toHaveLength(1);
+      expect(
+        within(inspector).getAllByRole('button', { name: /^Reopen resolved comment/ }),
+      ).toHaveLength(1);
     });
     await waitFor(() => {
       expect(document.activeElement).toBe(second);
