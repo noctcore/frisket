@@ -1,4 +1,14 @@
-import { lstat, mkdir, open, readlink, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readlink,
+  rm,
+  rmdir,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { GitError, type GitPlumbing } from '../projects/git.ts';
@@ -153,11 +163,56 @@ function createFolderWalker(root: string) {
 /** True for a name `hash-object --stdin-paths` would misread (it C-unquotes a leading `"`). */
 const needsOwnHash = (path: string): boolean => path.startsWith('"') || /[\r\n]/.test(path);
 
+/** Files git could not read (no permission, locked): named, so the person can fix them. */
+export class UnreadableFilesError extends GitError {
+  readonly paths: readonly string[];
+
+  constructor(paths: readonly string[]) {
+    const more = paths.length > 1 ? ` and ${String(paths.length - 1)} more` : '';
+    super(
+      'git-failed',
+      `Frisket cannot read ${String(paths[0])}${more}; check the file's permissions.`,
+    );
+    this.paths = paths;
+    this.name = 'UnreadableFilesError';
+  }
+}
+
+/** The files among `paths` that cannot be opened for reading. */
+async function unreadableOf(root: string, paths: readonly string[]): Promise<string[]> {
+  const unreadable: string[] = [];
+  for (const path of paths) {
+    try {
+      const handle = await open(diskPath(root, path), 'r');
+      await handle.close();
+    } catch (error) {
+      if (!isMissing(error)) unreadable.push(path);
+    }
+  }
+  return unreadable;
+}
+
 /**
  * Hash files as they are on disk with `--no-filters` (exact bytes, no line ending conversion).
- * `write` stores them in the object database; without it only the ids come back.
+ * `write` stores them in the object database; without it only the ids come back. A file git
+ * cannot read fails the call with an {@link UnreadableFilesError} that names it.
  */
 async function hashFiles(
+  deps: SnapshotDeps,
+  root: string,
+  paths: readonly string[],
+  write: boolean,
+): Promise<Map<string, string>> {
+  try {
+    return await hashAll(deps, root, paths, write);
+  } catch (error) {
+    const unreadable = await unreadableOf(root, paths);
+    if (unreadable.length > 0) throw new UnreadableFilesError(unreadable);
+    throw error;
+  }
+}
+
+async function hashAll(
   deps: SnapshotDeps,
   root: string,
   paths: readonly string[],
@@ -199,6 +254,37 @@ export interface IgnoreRules {
   ignored(paths: readonly string[]): Promise<Set<string>>;
 }
 
+/**
+ * The files under `folder` the pre-turn rules do not ignore, walked level by level: a folder the
+ * rules ignore (`web/node_modules/`) is dropped before it is read, and a nested repository or a
+ * link is never entered.
+ */
+async function walkNotIgnored(root: string, folder: string, rules: IgnoreRules): Promise<string[]> {
+  const files: string[] = [];
+  let level = [folder];
+  while (level.length > 0) {
+    const folders: string[] = [];
+    for (const current of level) {
+      let entries;
+      try {
+        entries = await readdir(diskPath(root, current), { withFileTypes: true });
+      } catch (error) {
+        if (isMissing(error)) continue;
+        throw error;
+      }
+      if (entries.some((entry) => entry.name === '.git')) continue;
+      for (const entry of entries) {
+        const path = `${current}/${entry.name}`;
+        if (entry.isDirectory()) folders.push(`${path}/`);
+        else files.push(path);
+      }
+    }
+    const ignored = await rules.ignored(folders);
+    level = folders.filter((entry) => !ignored.has(entry)).map((entry) => entry.slice(0, -1));
+  }
+  return files;
+}
+
 /** Fail unless `root` is the top folder of its own git repository. */
 export async function assertRepositoryRoot(git: GitPlumbing, root: string): Promise<void> {
   const prefix = (await git.run(root, ['rev-parse', '--show-prefix'])).toString('utf8').trim();
@@ -212,6 +298,11 @@ export interface SnapshotScope {
   readonly basePaths?: ReadonlySet<string>;
   /** For the after-turn snapshot: a new path the pre-turn rules ignore never enters. */
   readonly rules?: IgnoreRules;
+  /**
+   * Collect files that cannot be read here instead of failing: they are left out of the tree.
+   * Only Discard of a failed proposal uses it, and treats each one as changed.
+   */
+  readonly unreadable?: Set<string>;
 }
 
 /**
@@ -269,12 +360,7 @@ export async function snapshotTree(
         candidates.add(path);
         continue;
       }
-      const inside = await git.run(
-        root,
-        ['--literal-pathspecs', 'ls-files', '-z', '--others', '--', path],
-        { timeoutMs: PLUMBING_TIMEOUT_MS },
-      );
-      for (const file of nulFields(inside)) candidates.add(file);
+      for (const file of await walkNotIgnored(root, path, scope.rules)) candidates.add(file);
     }
   }
   for (const path of scope.basePaths ?? []) candidates.add(path);
@@ -331,13 +417,27 @@ export async function snapshotTree(
   };
   for (const path of [...candidates].sort()) await visit(path);
 
-  const oids = await hashFiles(
-    deps,
-    root,
-    files.map(({ path }) => path),
-    true,
-  );
-  for (const { path, mode } of files)
+  let readable = files;
+  let oids: Map<string, string>;
+  try {
+    oids = await hashFiles(
+      deps,
+      root,
+      files.map(({ path }) => path),
+      true,
+    );
+  } catch (error) {
+    if (!(error instanceof UnreadableFilesError) || scope.unreadable === undefined) throw error;
+    for (const path of error.paths) scope.unreadable.add(path);
+    readable = files.filter(({ path }) => !scope.unreadable?.has(path));
+    oids = await hashFiles(
+      deps,
+      root,
+      readable.map(({ path }) => path),
+      true,
+    );
+  }
+  for (const { path, mode } of readable)
     entries.set(path, `${mode} ${String(oids.get(path))}\t${path}`);
 
   await rm(indexFile, { force: true });
@@ -377,7 +477,21 @@ export async function hashOnDisk(
     else if (info.isFile()) files.push(path);
     else result.set(path, 'not-a-file');
   }
-  for (const [path, oid] of await hashFiles(deps, root, files, false)) result.set(path, oid);
+  let hashed: Map<string, string>;
+  try {
+    hashed = await hashFiles(deps, root, files, false);
+  } catch (error) {
+    if (!(error instanceof UnreadableFilesError)) throw error;
+    // A file that cannot be read matches no side, so it shows as changed after the turn.
+    for (const path of error.paths) result.set(path, 'unreadable');
+    hashed = await hashFiles(
+      deps,
+      root,
+      files.filter((path) => !error.paths.includes(path)),
+      false,
+    );
+  }
+  for (const [path, oid] of hashed) result.set(path, oid);
   return result;
 }
 
@@ -542,17 +656,17 @@ async function writeBlob(
     }
     return;
   }
-  // A big blob streams from git straight into the new file.
-  const { truncated } = await deps.git.toFile(root, ['cat-file', 'blob', entry.oid], target, {
-    flags: 'wx',
-    maxBytes: size,
-    timeoutMs: PLUMBING_TIMEOUT_MS,
-  });
-  if (truncated) throw new GitError('git-failed', 'a proposal blob was larger than recorded');
-  if (deps.platform === 'win32') return;
-  const handle = await open(target, 'r+');
+  // A big blob streams from git straight into the new file, through the handle that made it.
+  const handle = await open(target, 'wx', mode);
   try {
-    await handle.chmod(mode);
+    const { truncated } = await deps.git.toFile(root, ['cat-file', 'blob', entry.oid], target, {
+      flags: 'wx',
+      fd: handle.fd,
+      maxBytes: size,
+      timeoutMs: PLUMBING_TIMEOUT_MS,
+    });
+    if (truncated) throw new GitError('git-failed', 'a proposal blob was larger than recorded');
+    if (deps.platform !== 'win32') await handle.chmod(mode);
   } finally {
     await handle.close();
   }

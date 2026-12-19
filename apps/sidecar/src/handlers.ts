@@ -250,8 +250,8 @@ export function createHandlers(
 
     'proposals.apply': ({ projectId, proposalId }) => turns.apply(projectId, proposalId),
 
-    'proposals.discard': async ({ projectId, proposalId }) => {
-      await turns.discard(projectId, proposalId);
+    'proposals.discard': async ({ projectId, proposalId, overwrite }) => {
+      await turns.discard(projectId, proposalId, overwrite === true);
       return {};
     },
 
