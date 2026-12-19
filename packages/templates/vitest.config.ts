@@ -21,4 +21,10 @@ export default defineConfig({
       { find: /^#landing-plugins$/, replacement: landingPlugins },
     ],
   },
+  test: {
+    // A template write checks the identity of every folder it made before each file, and the
+    // stamp tests load vite. The gate runs every package's tests at once, and on a loaded Windows
+    // runner one template write took longer than the 5 s default.
+    testTimeout: 30_000,
+  },
 });
