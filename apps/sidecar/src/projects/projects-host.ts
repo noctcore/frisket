@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
-  access,
-  constants,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   realpath as nativeRealpath,
   rm,
+  rmdir,
   stat,
 } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -63,6 +63,14 @@ export interface ProjectsHostDeps {
    * that misses an alias. The guards never trust its spelling: they compare folder identities.
    */
   readonly realpath?: (path: string) => Promise<string>;
+  /**
+   * Makes and removes a uniquely named empty folder, for the writable check; the native
+   * `mkdtemp` and `rmdir` unless a test swaps in ones that fail the way a locked folder does.
+   */
+  readonly writeProbe?: {
+    readonly make: (prefix: string) => Promise<string>;
+    readonly remove: (path: string) => Promise<void>;
+  };
   /** Reads a folder's manifest; injected so a test can see which folders are read. */
   readonly readManifest?: (root: string) => Promise<ReadManifestResult>;
 }
@@ -320,13 +328,20 @@ export function createProjectsHost(deps: ProjectsHostDeps): ProjectsHost {
         'That folder does not exist. Pick a folder that is there.',
       );
     }
+    // A real write, not a permission bit: on Windows access() ignores ACLs, so a folder the
+    // person cannot write to would pass. The folder is unique and empty, and removed with rmdir
+    // (never a recursive delete) whatever happens.
+    const probe = deps.writeProbe ?? { make: mkdtemp, remove: rmdir };
+    let made: string | null = null;
     try {
-      await access(folder.real, constants.W_OK);
+      made = await probe.make(join(folder.real, '.frisket-write-check-'));
     } catch {
       throw new ProjectOperationError(
         'projects-folder-not-writable',
         'Frisket cannot write to that folder. Pick another one, or change its permissions.',
       );
+    } finally {
+      if (made !== null) await probe.remove(made).catch(() => undefined);
     }
   }
 

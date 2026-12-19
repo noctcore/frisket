@@ -7,12 +7,13 @@ import {
   type Settings,
   type SettingsRecovery,
   type SettingsValuesPatch,
+  type ToolDetection,
 } from '@frisket/contracts';
 import { type ProviderRegistry, type ProviderSession, ProviderError } from '@frisket/providers';
 import type { z } from 'zod';
 
 import type { GrantStore } from './grants/grant-store.ts';
-import { detectToolchain } from './toolchain/detect.ts';
+import { createToolchainDetector } from './toolchain/detect.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 
 type ParsedParams<M extends MethodName> = z.output<(typeof METHODS)[M]['params']>;
@@ -52,6 +53,7 @@ export function createHandlers(
   settings: SettingsHost,
   projects: ProjectsHost,
   grants: GrantStore,
+  detectTools: () => Promise<ToolDetection[]> = createToolchainDetector(),
 ): Handlers {
   return {
     'providers.list': () => Promise.resolve({ providers: host.registry.summaries() }),
@@ -107,7 +109,7 @@ export function createHandlers(
       return {};
     },
 
-    'toolchain.detect': async () => ({ tools: await detectToolchain() }),
+    'toolchain.detect': async () => ({ tools: await detectTools() }),
 
     'settings.get': () =>
       Promise.resolve({ settings: settings.current(), recovery: settings.recovery() }),
