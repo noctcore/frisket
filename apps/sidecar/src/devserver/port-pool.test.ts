@@ -1,8 +1,8 @@
-import { createServer } from 'node:net';
+import { createServer, Server } from 'node:net';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { isPortFree, LOOPBACK_HOST, pickFreePort } from './free-port.ts';
+import { exposedAddresses, isPortFree, LOOPBACK_HOST, pickFreePort } from './free-port.ts';
 import { createPortPool } from './port-pool.ts';
 
 describe('port pool', () => {
@@ -38,26 +38,51 @@ describe('port pool', () => {
   });
 });
 
+/**
+ * Tests that listen on 0.0.0.0 run in CI and on macOS and Linux, never in a local Windows run:
+ * there the firewall would ask the person to allow network access for node. They also need a
+ * network address to probe.
+ */
+const canListenOnEveryInterface =
+  !(process.platform === 'win32' && process.env.CI === undefined) && exposedAddresses().length > 0;
+
 describe('free ports', () => {
-  it('refuses a port another program holds on every interface', async () => {
-    // A Vite started by hand with --host: macOS would still let 127.0.0.1 bind the same port.
-    const wildcard = createServer((socket) => {
-      socket.destroy();
-    });
-    await new Promise<void>((resolve) => {
-      wildcard.listen({ host: '0.0.0.0', port: 0 }, resolve);
-    });
-    const port = (wildcard.address() as { port: number }).port;
+  it('only ever listens on the loopback address', async () => {
+    // The spy calls through, so the real binds happen and their hosts are recorded.
+    const listen = vi.spyOn(Server.prototype, 'listen');
     try {
-      expect(await isPortFree(port)).toBe(false);
+      const port = await pickFreePort();
+      await isPortFree(port);
+      const hosts = listen.mock.calls.map((call) => (call[0] as { host?: unknown }).host);
+      expect(hosts.length).toBeGreaterThan(0);
+      expect(new Set(hosts)).toEqual(new Set([LOOPBACK_HOST]));
     } finally {
-      await new Promise<void>((resolve) => {
-        wildcard.close(() => {
-          resolve();
-        });
-      });
+      listen.mockRestore();
     }
   });
+
+  it.runIf(canListenOnEveryInterface)(
+    'refuses a port another program holds on every interface',
+    async () => {
+      // A Vite started by hand with --host: macOS would still let 127.0.0.1 bind the same port.
+      const wildcard = createServer((socket) => {
+        socket.destroy();
+      });
+      await new Promise<void>((resolve) => {
+        wildcard.listen({ host: '0.0.0.0', port: 0 }, resolve);
+      });
+      const port = (wildcard.address() as { port: number }).port;
+      try {
+        expect(await isPortFree(port)).toBe(false);
+      } finally {
+        await new Promise<void>((resolve) => {
+          wildcard.close(() => {
+            resolve();
+          });
+        });
+      }
+    },
+  );
 
   it('picks a port that is bindable on the loopback address', async () => {
     const port = await pickFreePort();
