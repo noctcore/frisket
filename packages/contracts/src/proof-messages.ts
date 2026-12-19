@@ -154,6 +154,22 @@ export const ProofElementDetailSchema = z.strictObject({
 export type ProofElementDetail = z.infer<typeof ProofElementDetailSchema>;
 
 /**
+ * Why the overlay could not take a crop, in the words it sends. The page writes `cropFailure`, so
+ * the shell shows and forwards only one of these, and a generic note for anything else.
+ */
+export const PROOF_CROP_FAILURES = [
+  'The element has no size on this page.',
+  'The element holds too many others to crop.',
+  'The element is too detailed to crop.',
+  'This page cannot draw the crop.',
+  'The crop took too long to draw.',
+  'The page could not draw the crop.',
+  'This browser does not let the page read its own crop.',
+  'The crop is too large to send.',
+  'The crop is too detailed.',
+] as const;
+
+/**
  * The answer to a `capture`: the element's detail (null when the frame has no element with the
  * stamp) and its crop, or why the crop could not be taken.
  */

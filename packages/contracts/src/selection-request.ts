@@ -22,6 +22,9 @@ import {
 
 const position = z.number().int().min(1).max(999_999_999);
 
+/** No control characters (newlines included): these values go into the prompt as one line. */
+const ONE_LINE = /^[^\p{Cc}]*$/u;
+
 /** The most images one turn may carry. */
 export const TURN_IMAGES_MAX = 1;
 
@@ -48,9 +51,9 @@ export const SelectionCropSchema = z.strictObject({
 export const SelectionTrimPartSchema = z.enum(['text', 'html', 'styles']);
 
 export const SelectionContextSchema = z.strictObject({
-  stamp: z.string().min(1).max(PROOF_MESSAGE_MAX_STAMP),
+  stamp: z.string().min(1).max(PROOF_MESSAGE_MAX_STAMP).regex(ONE_LINE),
   /** A project path (`app/src/...`); the sidecar only puts it in the prompt, it reads no file. */
-  file: z.string().min(1).max(PROOF_MESSAGE_MAX_STAMP),
+  file: z.string().min(1).max(PROOF_MESSAGE_MAX_STAMP).regex(ONE_LINE),
   line: position,
   column: position,
   tag: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
@@ -62,7 +65,7 @@ export const SelectionContextSchema = z.strictObject({
   html: z.string().max(PROOF_MESSAGE_MAX_HTML).nullable(),
   styles: z.array(ProofStyleSchema).max(PROOF_MESSAGE_MAX_STYLES),
   crop: SelectionCropSchema.nullable(),
-  cropNote: z.string().max(PROOF_MESSAGE_MAX_FAILURE).nullable(),
+  cropNote: z.string().max(PROOF_MESSAGE_MAX_FAILURE).regex(ONE_LINE).nullable(),
   trimmed: z.array(SelectionTrimPartSchema).max(3),
 });
 export type SelectionContextWire = z.infer<typeof SelectionContextSchema>;
