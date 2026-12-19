@@ -682,24 +682,26 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
         await mkdir(path);
       }
     }
-    let current = '';
+    // One handle for the read and the append, opened without following a link where the
+    // platform can; elsewhere the opened path is checked before anything is written.
+    const noFollow = (constants as Partial<typeof constants>).O_NOFOLLOW;
+    let handle;
     try {
-      if ((await lstat(file)).isSymbolicLink()) throw unsafeGitFolder();
-      current = await readFile(file, 'utf8');
+      handle = await open(
+        file,
+        constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (noFollow ?? 0),
+        0o644,
+      );
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw unsafeGitFolder();
+      throw error;
     }
-    if (current.split(/\r?\n/).includes(EXCLUDE_LINE)) return;
-    const separator = current === '' || current.endsWith('\n') ? '' : '\n';
-    const handle = await open(
-      file,
-      constants.O_WRONLY |
-        constants.O_APPEND |
-        constants.O_CREAT |
-        ((constants as Partial<typeof constants>).O_NOFOLLOW ?? 0),
-      0o644,
-    );
     try {
+      if (!(await handle.stat()).isFile()) throw unsafeGitFolder();
+      if (noFollow === undefined && (await lstat(file)).isSymbolicLink()) throw unsafeGitFolder();
+      const current = await handle.readFile('utf8');
+      if (current.split(/\r?\n/).includes(EXCLUDE_LINE)) return;
+      const separator = current === '' || current.endsWith('\n') ? '' : '\n';
       await handle.appendFile(`${separator}${EXCLUDE_LINE}\n`);
     } finally {
       await handle.close();
