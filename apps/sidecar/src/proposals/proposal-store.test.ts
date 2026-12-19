@@ -194,6 +194,9 @@ describe.runIf(hasGit)('proposals on a real git repository', () => {
     const before = await treeOf(root);
     const id = await store().beginTurn(project, 'Crashing turn');
     await agentEdits();
+    // The agent's last activity was noted before the crash, a moment after its edits.
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    await store().touch(project, id);
     // A new process: nothing is live, the marker is still on disk.
     const reopened = store();
     await reopened.recover(project, new Set());
@@ -243,6 +246,7 @@ describe.runIf(hasGit)('proposals on a real git repository', () => {
           };
         }),
       }),
+      onEvent: () => () => undefined,
     } as unknown as ProviderSession;
     const captured: (Proposal | null)[] = [];
     let done: () => void = () => undefined;

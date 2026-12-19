@@ -83,6 +83,9 @@ function internalMessage(error: unknown): string {
  * It reads request envelopes, answers each with a response or error envelope carrying the same
  * id, and forwards every session event as an event envelope.
  */
+/** How long shutdown waits for captures still running; the shell allows 5 s in all. */
+export const CAPTURE_DRAIN_MS = 3_000;
+
 export function createSidecar(
   registry: ProviderRegistry,
   io: SidecarIo,
@@ -103,6 +106,11 @@ export function createSidecar(
     send({ v: PROTOCOL_VERSION, kind: 'event', event });
   });
   const sessions = new Map<string, ProviderSession>();
+  const turns = createTurnProposals({
+    projects,
+    store: createProposalStore({ git: createGitPlumbing(), now, log: io.log }),
+    log: io.log,
+  });
   const handlers = createHandlers(
     {
       registry,
@@ -124,11 +132,7 @@ export function createSidecar(
         log: io.log,
       }),
     },
-    createTurnProposals({
-      projects,
-      store: createProposalStore({ git: createGitPlumbing(), now, log: io.log }),
-      log: io.log,
-    }),
+    turns,
   );
 
   const fail = (id: string | null, error: WireError): void => {
@@ -186,9 +190,17 @@ export function createSidecar(
     },
 
     async shutdown() {
+      const started = now().getTime();
       const open = [...sessions.values()];
       sessions.clear();
-      await Promise.allSettled([...open.map((session) => session.close()), devServers.stopAll()]);
+      const closed = Promise.allSettled(open.map((session) => session.close()));
+      await Promise.allSettled([
+        closed,
+        devServers.stopAll(),
+        // Closing ends each turn, which starts its capture: wait for those, well inside the
+        // shell's shutdown grace, so a quit right after a turn leaves a captured proposal.
+        closed.then(() => turns.drain(Math.max(0, CAPTURE_DRAIN_MS - (now().getTime() - started)))),
+      ]);
       await transcriptStore.settled();
     },
   };

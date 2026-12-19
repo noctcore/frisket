@@ -1,5 +1,6 @@
 import type { ProviderSession, TurnHandle } from '@frisket/providers';
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import {
   chmod,
   mkdir,
@@ -9,6 +10,7 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -123,11 +125,17 @@ describe.runIf(hasGit)('proposal hardening on a real git repository', () => {
     return proposal;
   }
 
-  async function failedTurn(edit: () => Promise<void>) {
+  async function failedTurn(edit: () => Promise<void>, wallClock?: () => Date) {
     const { plumbing } = wrapped((args) => args[0] === 'diff-tree' && args[1] === '-p');
-    const proposals = store(plumbing);
+    const proposals = createProposalStore({
+      git: plumbing,
+      now: () => new Date('2026-12-19T10:00:00Z'),
+      ...(wallClock === undefined ? {} : { wallClock }),
+    });
     const id = await proposals.beginTurn(project, 'Fails to capture');
     await edit();
+    // Past the slack for coarse file times, so the agent's edit is not taken for a later one.
+    await pause(2_100);
     await expect(proposals.finishTurn(project, id)).rejects.toThrow('injected');
     return id;
   }
@@ -171,6 +179,7 @@ describe.runIf(hasGit)('proposal hardening on a real git repository', () => {
       await chmod(join(root, 'app', 'src', 'secret.tsx'), 0o000);
       await writeFile(join(root, 'app', 'src', 'footer.tsx'), 'export const Footer = 2;\n');
       await chmod(join(root, 'app', 'src', 'footer.tsx'), 0o000);
+      await pause(2_100);
       await expect(proposals.finishTurn(project, id)).rejects.toThrow(
         /cannot read app\/src\/(footer|secret)\.tsx and 1 more/,
       );
@@ -252,44 +261,218 @@ describe.runIf(hasGit)('proposal hardening on a real git repository', () => {
     });
   });
 
-  describe('a project filter program on git older than 2.40 (3)', () => {
-    const versioned = (version: string) =>
-      createProposalStore({
-        git: createGitPlumbing(),
-        now: () => new Date('2026-12-19T10:00:00Z'),
-        gitVersion: () => Promise.resolve(version),
+  it('blanks the project filter drivers when it writes the index on git before 2.40 (A)', async () => {
+    const markers = join(base, 'markers');
+    await mkdir(markers);
+    const marker = join(markers, 'clean').replaceAll('\\', '/');
+    const filter = join(base, 'clean.sh');
+    await writeFile(filter, `#!/bin/sh\necho ran > "${marker}"\ncat\n`);
+    await chmod(filter, 0o755);
+    await writeFile(join(root, '.gitattributes'), '* filter=mark.v1\n');
+    // Make the footer's index entry racily clean, the case git rechecks through the filter
+    // whenever it writes the index: the entry and the index file get the same time.
+    const footer = join(root, 'app', 'src', 'footer.tsx');
+    const then = new Date(Math.floor(Date.now() / 1000) * 1000 - 100_000);
+    await utimes(footer, then, then);
+    gitIn(root, ['update-index', '--refresh']);
+    gitIn(root, ['config', 'filter.mark.v1.clean', `sh "${filter.replaceAll('\\', '/')}"`]);
+    gitIn(root, ['config', 'filter.mark.v1.required', 'true']);
+    const proposal = await turn(editHero);
+    await utimes(join(root, '.git', 'index'), then, then);
+    const oldGit = createProposalStore({
+      git: createGitPlumbing(),
+      now: () => new Date('2026-12-19T10:00:00Z'),
+      // As on git before 2.40, which ignores GIT_ATTR_SOURCE: Frisket does not set it.
+      gitVersion: () => Promise.resolve('git version 2.39.5 (Apple Git-154)'),
+    });
+    await oldGit.apply(project, proposal.id);
+    expect(await readdir(markers)).toEqual([]);
+    expect(gitIn(root, ['diff', '--cached', '--name-only', 'HEAD']).trim()).toBe('');
+  });
+
+  it('keeps edits made after a stop out of a recovered proposal (B)', async () => {
+    const id = await store().beginTurn(project, 'Interrupted');
+    await editHero();
+    await store().touch(project, id);
+    // Frisket stopped; time passes and the person edits a file the turn changed.
+    await pause(2_100);
+    await writeFile(hero(), 'my edit after the stop\n');
+    const reopened = store();
+    await reopened.recover(project, new Set());
+    const [proposal] = await reopened.list(project);
+    expect(proposal).toMatchObject({ id, status: 'pending', recovered: true });
+    await expect(reopened.discard(project, id)).rejects.toMatchObject({
+      code: 'proposal-conflict',
+      message: expect.stringContaining('app/src/hero.tsx') as unknown,
+    });
+    await reopened.discard(project, id, { overwrite: true });
+    expect(await readFile(hero(), 'utf8')).toBe('export const Hero = 1;\n');
+  });
+
+  it('counts an edit as later even when coarse file times round it down (C)', async () => {
+    // The capture's clock runs 1.5 s ahead: a later edit's time can then fall before it.
+    const id = await failedTurn(editHero, () => new Date(Date.now() + 1_500));
+    await writeFile(hero(), 'my own edit after the turn\n');
+    await expect(store().discard(project, id)).rejects.toMatchObject({
+      code: 'proposal-conflict',
+    });
+  });
+
+  it.each([
+    ['a damaged record', () => '{ not json'],
+    [
+      'a record from another version',
+      (text: string) => text.replace('"version": 3', '"version": 2'),
+    ],
+  ])('keeps a proposal with %s as failed until it is discarded (D)', async (_what, damage) => {
+    const proposal = await turn(editHero);
+    const record = join(root, '.frisket', 'proposals', proposal.id, 'proposal.json');
+    await writeFile(record, damage(await readFile(record, 'utf8')));
+    const [kept] = await store().list(project);
+    expect(kept).toMatchObject({ id: proposal.id, status: 'failed' });
+    await expect(store().beginTurn(project, 'Next')).rejects.toMatchObject({
+      code: 'proposal-pending',
+    });
+    // No reliable time is left, so only an explicit overwrite discards it.
+    await expect(store().discard(project, proposal.id)).rejects.toMatchObject({
+      code: 'proposal-conflict',
+    });
+    await store().discard(project, proposal.id, { overwrite: true });
+    expect(await readFile(hero(), 'utf8')).toBe('export const Hero = 1;\n');
+    expect(await store().list(project)).toEqual([]);
+  });
+
+  it('drops a damaged record only when its snapshot is gone too (D)', async () => {
+    const proposal = await turn(editHero);
+    const folder = join(root, '.frisket', 'proposals', proposal.id);
+    await writeFile(join(folder, 'proposal.json'), '{ not json');
+    gitIn(root, ['update-ref', '-d', `refs/frisket/proposals/${proposal.id}/base`]);
+    expect(await store().list(project)).toEqual([]);
+    await expect(stat(folder)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('keeps a crashed marker whose record does not match as failed (E)', async () => {
+    const id = await store().beginTurn(project, 'Tampered');
+    await editHero();
+    const record = join(root, '.frisket', 'proposals', id, 'proposal.json');
+    const meta = JSON.parse(await readFile(record, 'utf8')) as Record<string, unknown>;
+    const other = execFileSync('git', ['mktree'], { cwd: root, input: '' }).toString('utf8').trim();
+    await writeFile(record, JSON.stringify({ ...meta, baseTree: other }));
+    await store().recover(project, new Set());
+    const [kept] = await store().list(project);
+    expect(kept).toMatchObject({ id, status: 'failed' });
+    await store().discard(project, id, { overwrite: true });
+    expect(await readFile(hero(), 'utf8')).toBe('export const Hero = 1;\n');
+    await store().abandonTurn(project, await store().beginTurn(project, 'Next'));
+  });
+
+  describe('turns while a capture runs (B, F)', () => {
+    /** Plumbing whose patch write waits until `release` is called. */
+    function slowCapture() {
+      const real = createGitPlumbing();
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
       });
+      let reached: () => void = () => undefined;
+      const blocked = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const plumbing: GitPlumbing = {
+        run: (...call) => real.run(...call),
+        toFile: async (...call) => {
+          reached();
+          await gate;
+          return real.toFile(...call);
+        },
+      };
+      return { plumbing, release, blocked };
+    }
 
-    beforeEach(async () => {
-      // Defined in a file the project's config includes: it still counts as the project's own.
-      await writeFile(join(root, '.git', 'filters'), '[filter "mark"]\n\tclean = cat\n');
-      gitIn(root, ['config', 'include.path', 'filters']);
+    const projectsOf = () => ({
+      list: () =>
+        Promise.resolve([
+          {
+            status: 'available' as const,
+            id: project.id,
+            name: 'Demo',
+            rootPath: root,
+            stage: 'references' as const,
+            createdAt: '2026-12-19T10:00:00.000Z',
+            updatedAt: '2026-12-19T10:00:00.000Z',
+            lastOpenedAt: '2026-12-19T10:00:00.000Z',
+          },
+        ]),
+    });
+    /** A session whose turn edits the hero and ends at once. */
+    const finishedSession = () =>
+      ({
+        send: (): TurnHandle => {
+          writeFileSync(hero(), `export const Hero = ${String(Math.random())};\n`);
+          return { turnId: 1, finished: Promise.resolve({} as never) };
+        },
+        onEvent: () => () => undefined,
+      }) as unknown as ProviderSession;
+
+    it('refuses a new turn at once while the last one is still being captured (F)', async () => {
+      const { plumbing, release, blocked } = slowCapture();
+      const turns = createTurnProposals({
+        projects: projectsOf(),
+        store: createProposalStore({ git: plumbing, now: () => new Date() }),
+      });
+      await turns.attachSession('s1', root);
+      await turns.send('s1', finishedSession(), 'First');
+      await blocked;
+      const second = turns.send('s1', finishedSession(), 'Second');
+      const outcome = await Promise.race([
+        second.then(
+          () => 'accepted',
+          (error: unknown) => (error as { code?: string }).code ?? 'failed',
+        ),
+        pause(1_000).then(() => 'still waiting'),
+      ]);
+      release();
+      await turns.drain(10_000);
+      expect(outcome).toBe('proposal-pending');
     });
 
-    it.each(['git version 2.39.5 (Apple Git-154)', 'git version 2.34.1', 'unreadable'])(
-      'refuses Apply on %s',
-      async (version) => {
-        const proposal = await turn(editHero);
-        const head = gitIn(root, ['rev-parse', 'HEAD']).trim();
-        await expect(versioned(version).apply(project, proposal.id)).rejects.toThrow(
-          'Update git to 2.40 or later, or remove the filter',
-        );
-        expect(gitIn(root, ['rev-parse', 'HEAD']).trim()).toBe(head);
-      },
+    it('waits for a running capture when asked to drain (B)', async () => {
+      const { plumbing, release, blocked } = slowCapture();
+      const captured: unknown[] = [];
+      const turns = createTurnProposals({
+        projects: projectsOf(),
+        store: createProposalStore({ git: plumbing, now: () => new Date() }),
+        onCaptured: (proposal) => captured.push(proposal),
+      });
+      await turns.attachSession('s1', root);
+      await turns.send('s1', finishedSession(), 'Edits');
+      await blocked;
+      setTimeout(release, 200);
+      await turns.drain(10_000);
+      expect(captured).toHaveLength(1);
+    });
+  });
+
+  it('captures a linked folder inside a newly ignored folder as a link, never entering it (G)', async () => {
+    await mkdir(join(root, 'web'));
+    await mkdir(join(outside, 'kept'));
+    await writeFile(join(outside, 'kept', 'secret.txt'), 'outside\n');
+    // A junction on Windows (no privilege needed), a folder link elsewhere.
+    await symlink(
+      join(outside, 'kept'),
+      join(root, 'web', 'linked'),
+      process.platform === 'win32' ? 'junction' : 'dir',
     );
-
-    it('applies on git 2.40 or later', async () => {
-      const proposal = await turn(editHero);
-      await versioned('git version 2.40.0').apply(project, proposal.id);
-      expect(await store().list(project)).toEqual([]);
-    });
-
-    it('applies on older git when the project config defines no filter', async () => {
-      gitIn(root, ['config', '--unset', 'include.path']);
-      const proposal = await turn(editHero);
-      await versioned('git version 2.34.1').apply(project, proposal.id);
-      expect(await store().list(project)).toEqual([]);
-    });
+    await writeFile(join(root, 'web', 'app.js'), 'app\n');
+    const { plumbing, inputs } = wrapped();
+    const proposal = await turn(async () => {
+      await writeFile(join(root, '.gitignore'), 'node_modules/\nweb/\n');
+      await writeFile(join(root, 'web', 'new.js'), 'new\n');
+    }, store(plumbing));
+    expect(proposal.files.map(({ path }) => path)).not.toContain('web/linked/secret.txt');
+    expect(inputs.some(({ input }) => input.includes('web/linked/'))).toBe(false);
+    await store().discard(project, proposal.id);
+    expect(await readFile(join(outside, 'kept', 'secret.txt'), 'utf8')).toBe('outside\n');
   });
 
   it('stops proposal work at the request deadline (4)', async () => {
@@ -401,7 +584,10 @@ describe('a file system without inodes (5)', () => {
     const proposals = turns();
     await proposals.attachSession('s1', '/elsewhere/sketch');
     const handle: TurnHandle = { turnId: 1, finished: new Promise(() => undefined) };
-    const session = { send: () => handle } as unknown as ProviderSession;
+    const session = {
+      send: () => handle,
+      onEvent: () => () => undefined,
+    } as unknown as ProviderSession;
     expect(await proposals.send('s1', session, 'Hello')).toBe(handle);
   });
 });

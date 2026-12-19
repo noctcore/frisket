@@ -47,7 +47,12 @@ const META_FILE = 'proposal.json';
 const PATCH_FILE = 'changes.patch';
 const INDEX_FILE = 'index';
 const RULES_DIR = 'rules';
-const META_VERSION = 2;
+const META_VERSION = 3;
+/**
+ * File times can be coarse (1 s on HFS+, 2 s on FAT32) and round an edit down: a file counts as
+ * edited after a time when its mtime or ctime is later than that time minus this slack.
+ */
+const EDIT_TIME_SLACK_MS = 2_000;
 const SUBJECT_MAX_LENGTH = 64;
 const BODY_PROMPT_MAX_LENGTH = 2_000;
 /** The most of a diff kept on disk; the rest is cut and the proposal says so. */
@@ -90,6 +95,15 @@ const MetaSchema = z.object({
   changesIgnoreRules: z.boolean(),
   /** When the after-turn capture started: the end of the turn. Later edits are newer. */
   capturedAt: z.iso.datetime().nullable(),
+  /** The agent's last activity while the turn ran (wall clock), kept for recovery. */
+  lastActivityAt: z.iso.datetime().nullable(),
+  /** Captured on a later open, after Frisket stopped during the turn or its capture. */
+  recovered: z.boolean(),
+  /**
+   * While set, the files on disk are still those a recovery captured, which may hold edits made
+   * after the turn: a file modified after this time counts as changed after the turn.
+   */
+  editedAfter: z.iso.datetime().nullable(),
   /** Set just before Apply moves HEAD, so an Apply cut short finishes instead of committing twice. */
   applyingCommit: TreeIdSchema.nullable(),
   /** The HEAD that commit was made on (null for the first commit of a repository). */
@@ -106,9 +120,11 @@ export interface ProposalStoreDeps {
   readonly log?: (message: string) => void;
   /** `git --version` output; injected so a test can stand in for an older git. */
   readonly gitVersion?: () => Promise<string>;
+  /** The wall clock compared with file times; injected so a test can move it. */
+  readonly wallClock?: () => Date;
 }
 
-/** The first git that reads `GIT_ATTR_SOURCE`, so writing an index never runs a filter. */
+/** The first git that reads `GIT_ATTR_SOURCE`, which keeps an index write from reading attributes. */
 const ATTR_SOURCE_GIT: readonly [number, number] = [2, 40];
 
 /** True when `version` (`git version 2.39.5 (Apple Git-154)`) is older than `minimum`. */
@@ -141,6 +157,8 @@ export interface ProposalStore {
   recover(project: ProposalProject, live: ReadonlySet<string>): Promise<void>;
   list(project: ProposalProject): Promise<Proposal[]>;
   apply(project: ProposalProject, proposalId: string): Promise<{ commit: string }>;
+  /** Note the agent's activity in a running turn's marker, for recovery after a stop. */
+  touch(project: ProposalProject, proposalId: string): Promise<void>;
   /**
    * Put the pre-turn tree back. Refused with `proposal-conflict` when files changed after the
    * turn, unless `overwrite` is true: the only way Frisket overwrites later edits.
@@ -199,6 +217,7 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   const snapshot: SnapshotDeps = { git, platform: deps.platform ?? process.platform };
   const newId = deps.newId ?? randomUUID;
   const locks = new Map<string, Promise<unknown>>();
+  const clock = deps.wallClock ?? wallClock;
   let versionOnce: Promise<string> | undefined;
   /** The git version, read once per store. */
   const gitVersionOf = (root: string): Promise<string> => {
@@ -285,26 +304,86 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
     await writeFileAtomic(join(dir, META_FILE), `${JSON.stringify(meta, null, 2)}\n`);
   }
 
-  /** Every proposal folder's meta; a folder without a readable meta is `null`. Links are skipped. */
-  async function readAll(root: string): Promise<{ id: string; meta: Meta | null }[]> {
+  /**
+   * Every proposal folder's meta. A folder with no `proposal.json` is `null`: its turn never
+   * started. A record that cannot be read or parsed (or comes from another Frisket version) is a
+   * `failed` proposal rebuilt from the base ref, so it is never dropped while that ref exists.
+   * Links are skipped.
+   */
+  async function readAll(project: ProposalProject): Promise<{ id: string; meta: Meta | null }[]> {
+    const { root } = project;
     const parent = await proposalsDir(root, false);
     if (parent === null) return [];
     const all: { id: string; meta: Meta | null }[] = [];
     const entries = await readdir(parent, { withFileTypes: true });
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory() || !ProposalIdSchema.safeParse(entry.name).success) continue;
-      let meta: Meta | null;
+      let text: string;
       try {
-        const parsed = MetaSchema.safeParse(
-          JSON.parse(await readFile(join(parent, entry.name, META_FILE), 'utf8')),
-        );
-        meta = parsed.success && parsed.data.id === entry.name ? parsed.data : null;
-      } catch {
-        meta = null;
+        text = await readFile(join(parent, entry.name, META_FILE), 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          all.push({ id: entry.name, meta: null });
+          continue;
+        }
+        text = '';
       }
-      all.push({ id: entry.name, meta });
+      let parsed: Meta | null = null;
+      try {
+        const result = MetaSchema.safeParse(JSON.parse(text));
+        if (result.success && result.data.id === entry.name) parsed = result.data;
+      } catch {
+        // Not JSON: rebuilt below.
+      }
+      all.push({ id: entry.name, meta: parsed ?? (await rebuilt(project, entry.name)) });
     }
     return all;
+  }
+
+  /**
+   * A proposal whose record cannot be trusted, rebuilt as `failed` from its base ref with the
+   * given reason. With no reliable time, its Discard needs `overwrite`. Null (and the folder is
+   * removed) only when the base ref is gone too: then there is nothing to restore from.
+   */
+  async function rebuilt(
+    project: ProposalProject,
+    id: string,
+    reason = 'The proposal record could not be read (it is damaged or from another Frisket version)',
+  ): Promise<Meta | null> {
+    const base = await refValue(project.root, refOf(id, 'base'));
+    if (base === '') {
+      deps.log?.(`sidecar: proposal ${id} has no readable record and no snapshot; removing it`);
+      await remove(project.root, id);
+      return null;
+    }
+    const meta: Meta = {
+      version: META_VERSION,
+      id,
+      projectId: project.id,
+      state: 'failed',
+      prompt: '',
+      createdAt: deps.now().toISOString(),
+      view: 'proposed',
+      baseTree: base,
+      baseHead: null,
+      keptFolders: [],
+      excludeText: await readLocalExclude(git, project.root),
+      proposedTree: null,
+      files: [],
+      patchTruncated: false,
+      changesIgnoreRules: false,
+      capturedAt: null,
+      lastActivityAt: null,
+      recovered: false,
+      editedAfter: null,
+      applyingCommit: null,
+      applyingParent: null,
+      failure: `${reason.replace(/\.$/, '')}; discarding it restores the files from before the turn.`,
+    };
+    await writeMeta(project.root, meta);
+    // The base ref is the only thing kept: a stale proposed ref must not outlive the record.
+    await git.run(project.root, ['update-ref', '-d', refOf(id, 'proposed')]).catch(() => undefined);
+    return meta;
   }
 
   async function remove(root: string, id: string): Promise<void> {
@@ -316,7 +395,7 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   }
 
   async function metaOf(project: ProposalProject, id: string): Promise<Meta> {
-    const found = (await readAll(project.root)).find((entry) => entry.id === id)?.meta;
+    const found = (await readAll(project)).find((entry) => entry.id === id)?.meta;
     if (found === undefined || found === null || found.state === 'running') {
       throw new ProjectOperationError('unknown-proposal', 'No proposal with this id is waiting.');
     }
@@ -380,6 +459,7 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
       patch: text,
       patchTruncated: meta.patchTruncated || cut,
       changesIgnoreRules: meta.changesIgnoreRules,
+      recovered: meta.recovered,
     };
   }
 
@@ -410,10 +490,21 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
     });
   }
 
-  /** Capture the tree now as the proposed side of a running (or failed) marker. */
-  async function capture(root: string, running: Meta): Promise<Proposal | null> {
+  /**
+   * Capture the tree now as the proposed side of a running (or failed) marker. A recovered turn
+   * ended at its last recorded activity, not now: later edits are the person's.
+   */
+  async function capture(root: string, running: Meta, recovered = false): Promise<Proposal | null> {
     // The wall clock, not the injected one: it is compared with file modification times.
-    const meta: Meta = { ...running, capturedAt: wallClock().toISOString() };
+    const endedAt = recovered
+      ? (running.lastActivityAt ?? running.createdAt)
+      : clock().toISOString();
+    const meta: Meta = {
+      ...running,
+      capturedAt: endedAt,
+      recovered,
+      editedAfter: recovered ? endedAt : null,
+    };
     try {
       const proposedTree = await proposedTreeOf(root, meta);
       const changes = await diffTrees(git, root, meta.baseTree, proposedTree);
@@ -496,8 +587,12 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
    * For a failed proposal, which holds no after-turn tree to compare with: refuse when a changed
    * path was modified (or had its permissions changed) after the turn ended.
    */
-  async function assertNotEditedSince(root: string, meta: Meta, changes: readonly TreeChange[]) {
-    const since = meta.capturedAt === null ? Number.NEGATIVE_INFINITY : Date.parse(meta.capturedAt);
+  async function assertNotEditedSince(
+    root: string,
+    time: string | null,
+    changes: readonly TreeChange[],
+  ) {
+    const since = time === null ? Number.NEGATIVE_INFINITY : Date.parse(time) - EDIT_TIME_SLACK_MS;
     const edited: string[] = [];
     for (const { path } of changes) {
       try {
@@ -516,9 +611,12 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
    */
   async function assertUntouched(root: string, meta: Meta, changes: readonly TreeChange[]) {
     if (meta.proposedTree === null) {
-      await assertNotEditedSince(root, meta, changes);
+      await assertNotEditedSince(root, meta.capturedAt, changes);
       return;
     }
+    // A recovered capture may hold edits made after the turn, so its bytes prove nothing until
+    // Frisket itself rewrote the files.
+    if (meta.editedAfter !== null) await assertNotEditedSince(root, meta.editedAfter, changes);
     const onDisk = await hashOnDisk(
       snapshot,
       root,
@@ -547,7 +645,8 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
       keptFolders: await keptFoldersOf(root, meta),
       rules: await rulesOf(root, meta),
     });
-    const next: Meta = { ...meta, view };
+    // The files now hold what Frisket wrote, so the byte check alone guards them.
+    const next: Meta = { ...meta, view, editedAfter: null };
     await writeMeta(root, next);
     return next;
   }
@@ -628,18 +727,47 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   /** Finish an Apply whose commit is already HEAD: update the index and drop the proposal. */
   async function finishApply(root: string, meta: Meta, changes: readonly TreeChange[]) {
     // The person's index now matches the new commit for the changed paths. Writing their index
-    // makes git recheck entries it cannot trust by timestamp, through the repository's filters;
-    // reading attributes from the empty tree means no filter program runs for that.
-    const emptyTree = (
-      await git.run(root, ['hash-object', '-t', 'tree', '-w', '--stdin'], { input: '' })
-    )
-      .toString('utf8')
-      .trim();
-    await git.run(root, ['update-index', '-z', '--index-info'], {
+    // makes git recheck entries it cannot trust by timestamp, through the attributes' filters.
+    // Every filter driver the project's own config defines is blanked for this one call (on any
+    // git), and on git 2.40 or later attributes are also read from the empty tree. Drivers in the
+    // person's global or system config (git-lfs) stay as they set them.
+    const blanked = (await projectFilterNames(root)).flatMap((name) =>
+      ['clean=', 'smudge=', 'process=', 'required=false'].flatMap((setting) => [
+        '-c',
+        `filter.${name}.${setting}`,
+      ]),
+    );
+    const env: Record<string, string> = {};
+    if (!isOlderGit(await gitVersionOf(root), ATTR_SOURCE_GIT)) {
+      env.GIT_ATTR_SOURCE = (
+        await git.run(root, ['hash-object', '-t', 'tree', '-w', '--stdin'], { input: '' })
+      )
+        .toString('utf8')
+        .trim();
+    }
+    await git.run(root, [...blanked, 'update-index', '-z', '--index-info'], {
       input: indexInfoOf(changes),
-      env: { GIT_ATTR_SOURCE: emptyTree },
+      env,
     });
     await remove(root, meta.id);
+  }
+
+  /** The names of the filter drivers the project's own config defines (names may hold dots). */
+  async function projectFilterNames(root: string): Promise<string[]> {
+    const names = new Set<string>();
+    for (const key of await projectConfigKeys(root, '^filter\\.')) {
+      const name = key.slice('filter.'.length, key.lastIndexOf('.'));
+      if (name === '') continue;
+      if (name.includes('=')) {
+        // `-c` cannot name it, so it could not be blanked: refuse rather than run it.
+        throw new GitError(
+          'git-failed',
+          `This project's git config defines a filter named ${name}, which Frisket cannot switch off; remove it from the project's git settings.`,
+        );
+      }
+      names.add(name);
+    }
+    return [...names];
   }
 
   /**
@@ -684,14 +812,11 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   }
 
   /**
-   * Refuse to Apply when it would run a program the project's own git config names: Frisket
-   * never runs those, and the agent can write that config. A signing program is always refused.
-   * A filter driver is refused only on git older than 2.40: writing the person's index after the
-   * commit rechecks entries through the filters, and only 2.40 and later let Frisket turn that
-   * off (`GIT_ATTR_SOURCE`). Signing and filters in the person's global or system config (such as
-   * git-lfs) still apply.
+   * Refuse to Apply when it would run a signing program the project's own git config names:
+   * Frisket never runs those, and the agent can write that config. Signing set up in the
+   * person's global or system config still applies.
    */
-  async function assertNoProjectPrograms(root: string): Promise<void> {
+  async function assertNoProjectSigner(root: string): Promise<void> {
     const signers = await projectConfigKeys(
       root,
       '^gpg\\.(program|openpgp\\.program|x509\\.program|ssh\\.program|ssh\\.defaultkeycommand)$',
@@ -700,14 +825,6 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
       throw new GitError(
         'git-failed',
         `This project's git config names a signing program (${signers.join(', ')}); Frisket does not run programs a project's own config names. Remove it from the project's config or commit by hand.`,
-      );
-    }
-    if (!isOlderGit(await gitVersionOf(root), ATTR_SOURCE_GIT)) return;
-    const filters = await projectConfigKeys(root, '^filter\\..+\\.(clean|smudge|process)$');
-    if (filters.length > 0) {
-      throw new GitError(
-        'git-failed',
-        `This project's git config defines a filter program (${filters.join(', ')}), and with git older than 2.40 Frisket cannot apply without running it. Update git to 2.40 or later, or remove the filter from the project's git settings.`,
       );
     }
   }
@@ -759,7 +876,7 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
   }
 
   async function commitTree(root: string, meta: Meta, tree: string, head: string | null) {
-    await assertNoProjectPrograms(root);
+    await assertNoProjectSigner(root);
     try {
       const output = await git.run(
         root,
@@ -788,9 +905,10 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
         await assertRepositoryRoot(git, project.root);
         const parent = await proposalsDir(project.root, true);
         if (parent === null) throw unsafeData();
-        for (const { id, meta } of await readAll(project.root)) {
+        for (const { id, meta } of await readAll(project)) {
           if (meta === null) {
-            // A folder from a turn that crashed before its marker was written: nothing ran yet.
+            // A folder with no record: its turn crashed before the marker was written, so
+            // nothing ran yet.
             await remove(project.root, id);
             continue;
           }
@@ -841,6 +959,10 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
             patchTruncated: false,
             changesIgnoreRules: false,
             capturedAt: null,
+            // The wall clock: compared with file times if the turn has to be recovered.
+            lastActivityAt: clock().toISOString(),
+            recovered: false,
+            editedAfter: null,
             applyingCommit: null,
             applyingParent: null,
             failure: null,
@@ -854,10 +976,17 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
 
     finishTurn: (project, proposalId) =>
       locked(project.root, async () => {
-        const meta = (await readAll(project.root)).find((entry) => entry.id === proposalId)?.meta;
+        const meta = (await readAll(project)).find((entry) => entry.id === proposalId)?.meta;
         if (meta?.state !== 'running') return null;
         await assertRecordMatches(project.root, meta);
         return capture(project.root, meta);
+      }),
+
+    touch: (project, proposalId) =>
+      locked(project.root, async () => {
+        const meta = (await readAll(project)).find((entry) => entry.id === proposalId)?.meta;
+        if (meta?.state !== 'running') return;
+        await writeMeta(project.root, { ...meta, lastActivityAt: clock().toISOString() });
       }),
 
     abandonTurn: (project, proposalId) =>
@@ -865,23 +994,29 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
 
     recover: (project, live) =>
       locked(project.root, async () => {
-        for (const { id, meta } of await readAll(project.root)) {
+        for (const { id, meta } of await readAll(project)) {
           if (live.has(id)) continue;
           if (meta === null) {
             await remove(project.root, id);
           } else if (meta.state === 'running') {
             deps.log?.(`sidecar: keeping an interrupted turn as proposal ${id}`);
+            try {
+              await assertRecordMatches(project.root, meta);
+            } catch (error) {
+              // A marker whose record does not match its snapshot would lock the project for
+              // good: keep it as failed, rebuilt from the base ref, so it can be discarded.
+              await rebuilt(project, id, error instanceof Error ? error.message : String(error));
+              continue;
+            }
             // A failed capture is recorded as `failed`; the open goes on.
-            await assertRecordMatches(project.root, meta)
-              .then(() => capture(project.root, meta))
-              .catch(() => undefined);
+            await capture(project.root, meta, true).catch(() => undefined);
           }
         }
       }),
 
     list: (project) =>
       locked(project.root, async () => {
-        const all = await readAll(project.root);
+        const all = await readAll(project);
         const shown = all.flatMap(({ meta }) =>
           meta !== null && meta.state !== 'running' ? [meta] : [],
         );
@@ -900,7 +1035,6 @@ export function createProposalStore(deps: ProposalStoreDeps): ProposalStore {
           // An earlier Apply moved HEAD and stopped before it finished.
           const changes = await changesOf(root, meta);
           await assertOwnCommit(root, meta, head, changes);
-          await assertNoProjectPrograms(root);
           await finishApply(root, meta, changes);
           return { commit: head };
         }
