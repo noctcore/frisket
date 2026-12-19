@@ -18,6 +18,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
+// Each test runs dozens of real git processes, which are slow to start on Windows runners.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const hasGit = (() => {
   try {
     execFileSync('git', ['--version'], { stdio: 'ignore' });
