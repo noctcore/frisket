@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -168,10 +168,13 @@ describe('nested dialogs', () => {
     );
   }
 
-  it('closes only the inner dialog on a native cancel', () => {
+  it('closes only the inner dialog on a native cancel', async () => {
     const onOuter = vi.fn();
     const onInner = vi.fn();
-    render(nested(onOuter, onInner));
+    await act(() => {
+      render(nested(onOuter, onInner));
+      return Promise.resolve();
+    });
     fireEvent(
       screen.getByRole('dialog', { name: 'Inner', hidden: true }),
       new Event('cancel', { cancelable: true }),
@@ -180,20 +183,50 @@ describe('nested dialogs', () => {
     expect(onOuter).not.toHaveBeenCalled();
   });
 
-  it('stacks dialogs that open on the same render in document order', () => {
+  it('shows dialogs that open on the same render outer first, and focuses the inner one', async () => {
+    const shown: string[] = [];
+    const proto = HTMLDialogElement.prototype;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called back with the dialog as this
+    const real = proto.showModal;
+    proto.showModal = function showModal(this: HTMLDialogElement) {
+      shown.push(this.textContent);
+      real.call(this);
+    };
     function Probe() {
       const top = useTopModal();
-      return <output>{top?.getAttribute('aria-labelledby') ?? 'none'}</output>;
+      return <output>{top?.textContent.includes('Inner') === true ? 'inner' : 'other'}</output>;
     }
-    render(
-      <>
-        {nested(vi.fn(), vi.fn())}
-        <Probe />
-      </>,
-    );
+    try {
+      await act(() => {
+        render(
+          <>
+            {nested(vi.fn(), vi.fn())}
+            <Probe />
+          </>,
+        );
+        return Promise.resolve();
+      });
+    } finally {
+      proto.showModal = real;
+    }
     const inner = screen.getByRole('dialog', { name: 'Inner', hidden: true });
-    expect(screen.getByRole('status', { hidden: true }).textContent).toBe(
-      inner.getAttribute('aria-labelledby'),
-    );
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toContain('Outer');
+    expect(shown[1]).not.toContain('Outer');
+    expect(inner.contains(document.activeElement)).toBe(true);
+    expect(screen.getByRole('status', { hidden: true }).textContent).toBe('inner');
+  });
+
+  it('keeps Tab inside the inner dialog without running the outer trap', async () => {
+    const user = userEvent.setup();
+    await act(() => {
+      render(nested(vi.fn(), vi.fn()));
+      return Promise.resolve();
+    });
+    const inner = screen.getByRole('dialog', { name: 'Inner', hidden: true });
+    const close = within(inner).getByRole('button', { name: 'Close', hidden: true });
+    expect(document.activeElement).toBe(close);
+    await user.tab();
+    expect(document.activeElement).toBe(close);
   });
 });
