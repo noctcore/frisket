@@ -1,0 +1,39 @@
+import { z } from 'zod';
+
+import { ProjectIdSchema } from './project-manifest.ts';
+import { SessionEventSchema } from './session-events.ts';
+
+/**
+ * One line of a project's transcript, `.frisket/transcripts/<session>.ndjson`. Every line is a
+ * JSON object on its own line. `event` is a session event as the sidecar emitted it; `prompt` is
+ * what the person sent (events carry only the agent's side); `notice` is a line Frisket itself
+ * wrote into the conversation, such as "the earlier session could not be resumed".
+ */
+export const TranscriptLineSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('event'), at: z.iso.datetime(), event: SessionEventSchema }),
+  z.object({
+    kind: z.literal('prompt'),
+    at: z.iso.datetime(),
+    sessionId: z.string().min(1),
+    turnId: z.number().int().min(1),
+    text: z.string(),
+  }),
+  z.object({
+    kind: z.literal('notice'),
+    at: z.iso.datetime(),
+    sessionId: z.string().min(1),
+    text: z.string(),
+  }),
+]);
+export type TranscriptLine = z.infer<typeof TranscriptLineSchema>;
+
+export const TranscriptsReadParamsSchema = z.object({ projectId: ProjectIdSchema });
+
+/**
+ * The stored conversation of a project, oldest line first, from every transcript file of the
+ * project that is still kept. `skippedLines` counts lines that were damaged and left out.
+ */
+export const TranscriptsReadResultSchema = z.object({
+  lines: z.array(TranscriptLineSchema),
+  skippedLines: z.number().int().min(0),
+});

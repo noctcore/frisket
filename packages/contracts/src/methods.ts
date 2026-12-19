@@ -28,12 +28,14 @@ import {
   ProjectsRenameResultSchema,
 } from './projects.ts';
 import { ToolchainDetectParamsSchema, ToolchainDetectResultSchema } from './toolchain.ts';
+import { ProjectIdSchema } from './project-manifest.ts';
 import {
   SettingsGetParamsSchema,
   SettingsGetResultSchema,
   SettingsUpdateParamsSchema,
   SettingsUpdateResultSchema,
 } from './settings.ts';
+import { TranscriptsReadParamsSchema, TranscriptsReadResultSchema } from './transcripts.ts';
 
 export { AbsolutePathSchema } from './paths.ts';
 
@@ -64,8 +66,19 @@ export const SessionStartParamsSchema = z.object({
   cwd: AbsolutePathSchema,
   model: z.string().optional(),
   systemPrompt: z.string().optional(),
+  /**
+   * The project this session works in. The sidecar then stores the session's transcript in the
+   * project, saves the provider's session id in the manifest and resumes it when it can.
+   */
+  projectId: ProjectIdSchema.optional(),
+  /** With a project: start a new conversation instead of continuing the saved one. */
+  fresh: z.boolean().optional(),
 });
-export const SessionStartResultSchema = z.object({ sessionId: z.string() });
+export const SessionStartResultSchema = z.object({
+  sessionId: z.string(),
+  /** True when the project had a saved provider session and this session continues it. */
+  resumed: z.boolean().optional(),
+});
 
 /** Starts one turn. The reply arrives as `session.event` events, not in the result. */
 export const SessionSendParamsSchema = z.object({
@@ -120,6 +133,7 @@ export const METHODS = {
   'projects.open': { params: ProjectRefParamsSchema, result: ProjectsOpenResultSchema },
   'projects.rename': { params: ProjectsRenameParamsSchema, result: ProjectsRenameResultSchema },
   'projects.remove': { params: ProjectRefParamsSchema, result: ProjectsRemoveResultSchema },
+  'transcripts.read': { params: TranscriptsReadParamsSchema, result: TranscriptsReadResultSchema },
   'session.permission-reply': {
     params: SessionPermissionReplyParamsSchema,
     result: AckResultSchema,
