@@ -2,6 +2,7 @@ import type { PermissionDecision } from '@frisket/contracts';
 import { type FocusEvent, useEffect, useRef, useState } from 'react';
 
 import { nowMs } from '../../lib/clock.ts';
+import { LAST_CALL_SECONDS } from './permission-copy.ts';
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -26,12 +27,40 @@ export function useSecondsLeft(deadline: number | null): number | null {
   return deadline === null ? null : Math.max(0, Math.ceil((deadline - clockState.now) / 1_000));
 }
 
+const LAST_CALL_MS = LAST_CALL_SECONDS * 1_000;
+
+/**
+ * True once `deadline` (epoch ms) is at most 30 seconds away. One timer per deadline, so the
+ * panel that reads it re-renders once, not every second.
+ */
+export function useLastCall(deadline: number | null): boolean {
+  const near = (): boolean => deadline !== null && deadline - nowMs() <= LAST_CALL_MS;
+  const [flag, setFlag] = useState(() => ({ deadline, on: near() }));
+  if (flag.deadline !== deadline) setFlag({ deadline, on: near() });
+  const on = flag.deadline === deadline && flag.on;
+  useEffect(() => {
+    if (deadline === null || on) return undefined;
+    const timer = setTimeout(
+      () => {
+        setFlag({ deadline, on: true });
+      },
+      deadline - LAST_CALL_MS - nowMs(),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [deadline, on]);
+  return on;
+}
+
 export interface PermissionCardState {
   readonly denyRef: React.RefObject<HTMLButtonElement | null>;
   readonly outcomeRef: React.RefObject<HTMLParagraphElement | null>;
   /** The answer on its way, until the sidecar takes it or refuses it. */
   readonly pending: PermissionDecision | null;
   readonly error: string | null;
+  /** Seconds until the request is denied; null when it has no deadline or is answered. */
+  readonly secondsLeft: number | null;
   reply: (decision: PermissionDecision) => void;
   onFocus: () => void;
   onBlur: (event: FocusEvent<HTMLElement>) => void;
@@ -44,6 +73,7 @@ export interface PermissionCardState {
  */
 export function usePermissionCard(
   open: boolean,
+  deadline: number | null,
   onReply: (decision: PermissionDecision) => Promise<void>,
 ): PermissionCardState {
   const denyRef = useRef<HTMLButtonElement | null>(null);
@@ -52,6 +82,8 @@ export function usePermissionCard(
   const firstOpen = useRef(open);
   const [pending, setPending] = useState<PermissionDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The card ticks on its own, so the rest of the conversation does not re-render each second.
+  const secondsLeft = useSecondsLeft(open ? deadline : null);
 
   useEffect(() => {
     // Only a request that shows while waiting takes focus; an old one in the transcript does not.
@@ -76,6 +108,7 @@ export function usePermissionCard(
     outcomeRef,
     pending,
     error,
+    secondsLeft,
     reply,
     onFocus: () => {
       focusInside.current = true;

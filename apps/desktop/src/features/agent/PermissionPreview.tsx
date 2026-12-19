@@ -26,11 +26,13 @@ function Collapsible({
   id,
   long,
   lines,
+  label,
   children,
 }: {
   readonly id: string;
   readonly long: boolean;
   readonly lines: number;
+  readonly label: string;
   readonly children: ReactNode;
 }) {
   const { open, toggle } = useExpanded();
@@ -39,8 +41,10 @@ function Collapsible({
     <div className="flex flex-col items-start gap-1">
       <div
         id={id}
+        // Expanded, a long value scrolls inside the box: it takes focus so keys can scroll it.
+        {...(long && open ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}
         className={cx(
-          'w-full overflow-auto rounded-ctl border border-line bg-surface-2',
+          'focus-ring w-full overflow-auto rounded-ctl border border-line bg-surface-2',
           // Collapsed, the last lines fade out so the cut reads as "more below", not as an end.
           collapsed
             ? 'max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]'
@@ -106,7 +110,12 @@ export function PermissionPreview({ preview, inputSummary, idBase }: PermissionP
     const text = preview === null ? inputSummary : preview.command;
     return (
       <div className="flex flex-col gap-1">
-        <Collapsible id={`${idBase}-value`} long={isLong([text])} lines={lineCount(text)}>
+        <Collapsible
+          id={`${idBase}-value`}
+          long={isLong([text])}
+          lines={lineCount(text)}
+          label={preview === null ? 'Tool input' : 'Command'}
+        >
           <pre className={PRE}>
             {preview === null ? null : (
               <span aria-hidden="true" className="select-none pr-2 text-ink-3">
@@ -126,7 +135,7 @@ export function PermissionPreview({ preview, inputSummary, idBase }: PermissionP
   const lines = texts.reduce((sum, text) => sum + lineCount(text), 0);
   return (
     <div className="flex flex-col gap-1">
-      <Collapsible id={`${idBase}-value`} long={isLong(texts)} lines={lines}>
+      <Collapsible id={`${idBase}-value`} long={isLong(texts)} lines={lines} label="Changes">
         {before === undefined ? null : (
           <pre className={PRE}>
             <span className="sr-only">Removed:</span>

@@ -14,7 +14,7 @@ import { useReturnedStartPrompt } from './StartPrompt.hooks.ts';
 import { useFirstMessage } from './FirstMessage.hooks.ts';
 import { announcementFor } from './announce.ts';
 import { Composer } from './Composer.tsx';
-import { useSecondsLeft } from './PermissionCard.hooks.ts';
+import { useLastCall } from './PermissionCard.hooks.ts';
 import { folderName } from './permission-copy.ts';
 import { TurnView, type TurnViewProps } from './TurnView.tsx';
 
@@ -106,7 +106,7 @@ export function AgentPanel({
   const scrollRef = useStickToBottom(chat.segments);
   const empty = chat.segments.every((segment) => segment.turns.length === 0);
   const latestTurn = chat.lastTurn;
-  const secondsLeft = useSecondsLeft(chat.openPermission?.deadline ?? null);
+  const lastCall = useLastCall(chat.openPermission?.deadline ?? null);
 
   useReturnedStartPrompt(chat, draft, setDraft);
 
@@ -134,7 +134,6 @@ export function AgentPanel({
         onRetry: submit,
         retryDisabled: chat.running || chat.sending,
         permission: {
-          secondsLeft,
           allowSession: chat.allowSession,
           onReply: chat.replyPermission,
         },
@@ -160,7 +159,7 @@ export function AgentPanel({
   const announcement =
     latestTurn === null
       ? ''
-      : `${announcementFor(latestTurn, secondsLeft)}${latestTurn.turnId % 2 === 0 ? ' ' : ''}`;
+      : `${announcementFor(latestTurn, lastCall)}${latestTurn.turnId % 2 === 0 ? ' ' : ''}`;
 
   return (
     <Panel

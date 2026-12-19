@@ -7,7 +7,6 @@ import { Button } from '../../components/index.ts';
 import type { PermissionBlock } from '../../lib/session-state.ts';
 import {
   clock,
-  folderName,
   LAST_CALL_SECONDS,
   outcomeText,
   requestQuestion,
@@ -19,8 +18,6 @@ import { PermissionPreview } from './PermissionPreview.tsx';
 
 export interface PermissionCardProps {
   readonly block: PermissionBlock;
-  /** Seconds until the request is denied; null when unknown or the request is answered. */
-  readonly secondsLeft: number | null;
   /** False in the mode that always asks: no approval outlives the call. */
   readonly allowSession: boolean;
   /** Sends the answer; rejects when the sidecar refused it. */
@@ -47,12 +44,19 @@ function Outcome({
     <p
       ref={focusRef}
       tabIndex={-1}
-      className="focus-ring flex min-w-0 items-center gap-2 rounded-ctl text-sm"
+      className="focus-ring grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 rounded-ctl text-sm"
     >
-      <Icon aria-hidden="true" className={`size-3.5 shrink-0 ${tone}`} />
-      <span className={`shrink-0 ${tone}`}>{outcomeText(status, block.timeoutMs)}</span>
-      <span className="mono min-w-0 truncate text-ink-3" title={requestTarget(block)}>
-        {requestTarget(block)}
+      <Icon aria-hidden="true" className={`mt-[3px] size-3.5 shrink-0 ${tone}`} />
+      {/* A hanging indent: a long target wraps under the words, never under the icon. */}
+      <span className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5">
+        <span className={tone}>{outcomeText(status, block.timeoutMs)}</span>
+        {/* Two lines at most, rather than losing the part that was answered. */}
+        <span
+          className="mono line-clamp-2 min-w-0 break-all text-ink-3"
+          title={requestTarget(block)}
+        >
+          {requestTarget(block)}
+        </span>
       </span>
     </p>
   );
@@ -64,12 +68,10 @@ function Outcome({
  * deny. Focus lands on Deny, which comes first; Enter never approves. Once answered (or timed
  * out) it shrinks to one line that stays in the transcript.
  */
-export function PermissionCard({ block, secondsLeft, allowSession, onReply }: PermissionCardProps) {
+export function PermissionCard({ block, allowSession, onReply }: PermissionCardProps) {
   const open = block.status === 'open';
-  const { denyRef, outcomeRef, pending, error, reply, onFocus, onBlur } = usePermissionCard(
-    open,
-    onReply,
-  );
+  const { denyRef, outcomeRef, pending, error, secondsLeft, reply, onFocus, onBlur } =
+    usePermissionCard(open, block.deadline, onReply);
   const idBase = `permission-${block.requestId}`;
 
   if (!open) return <Outcome block={block} focusRef={outcomeRef} />;
@@ -116,9 +118,8 @@ export function PermissionCard({ block, secondsLeft, allowSession, onReply }: Pe
         <dt className="text-ink-3">Tool</dt>
         <dd className="mono truncate text-ink">{block.toolName}</dd>
         <dt className="text-ink-3">Folder</dt>
-        <dd className="mono truncate text-ink" title={block.projectPath}>
-          {folderName(block.projectPath)}
-        </dd>
+        {/* The whole path, so it is plain where the tool acts; long paths wrap. */}
+        <dd className="mono break-all text-ink">{block.projectPath}</dd>
       </dl>
       <PermissionPreview
         preview={block.preview}

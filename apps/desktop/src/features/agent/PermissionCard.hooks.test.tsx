@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useSecondsLeft } from './PermissionCard.hooks.ts';
+import { useLastCall, useSecondsLeft } from './PermissionCard.hooks.ts';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -27,5 +27,19 @@ describe('useSecondsLeft', () => {
       vi.advanceTimersByTime(5_000);
     });
     expect(result.current).toBe(0);
+  });
+
+  it('flips to the last call once, 30 seconds before the deadline', () => {
+    vi.useFakeTimers({ now: 0 });
+    const { result } = renderHook(() => useLastCall(60_000));
+    expect(result.current).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(29_000);
+    });
+    expect(result.current).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(true);
   });
 });

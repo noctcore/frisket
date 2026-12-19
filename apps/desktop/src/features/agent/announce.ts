@@ -14,7 +14,7 @@ export function replyText(turn: Turn): string {
 /** Why a turn failed, in plain words where the provider's message is technical. */
 export function failureText(turn: Turn): string {
   if (turn.error?.code === 'permission-timeout') {
-    return 'Nobody answered the permission request in time, so it was denied and the turn stopped.';
+    return 'The permission request went unanswered, so the turn stopped.';
   }
   return turn.error?.message ?? 'The agent stopped.';
 }
@@ -24,13 +24,13 @@ export function failureText(turn: Turn): string {
  * announced, once per state, so old messages are never read again and streamed chunks are not
  * read one by one: the whole reply is read when it is done.
  */
-export function announcementFor(turn: Turn, secondsLeft: number | null = null): string {
+export function announcementFor(turn: Turn, lastCall = false): string {
   switch (turn.status) {
     case 'running': {
       // A request the agent waits on, or one just answered with nothing after it yet.
       const last = turn.blocks.at(-1);
       return last?.kind === 'permission'
-        ? permissionAnnouncement(last, secondsLeft)
+        ? permissionAnnouncement(last, lastCall)
         : 'The agent is working.';
     }
     case 'completed': {
