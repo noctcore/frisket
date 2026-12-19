@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   RequestEnvelopeSchema,
   type SessionEvent,
+  type SidecarEvent,
   type SidecarOutbound,
   type WireError,
 } from '@frisket/contracts';
@@ -10,6 +11,7 @@ import { isProviderError, type ProviderRegistry, type ProviderSession } from '@f
 import { ZodError } from 'zod';
 
 import { now } from './clock.ts';
+import { createDevServers, type DevServers } from './devserver/dev-servers.ts';
 import { createGrantStore, GrantError, type GrantStore } from './grants/grant-store.ts';
 import { createHandlers, dispatch, type SettingsHost } from './handlers.ts';
 import { ProjectOperationError } from './projects/errors.ts';
@@ -29,7 +31,7 @@ export interface Sidecar {
   ready(): void;
   /** Handle one inbound line. Never throws: every failure becomes an error envelope. */
   handleLine(line: string): Promise<void>;
-  /** Close every open session. */
+  /** Close every open session and stop every dev server with its process tree. */
   shutdown(): Promise<void>;
 }
 
@@ -79,10 +81,18 @@ export function createSidecar(
   settings: SettingsHost,
   projects: ProjectsHost,
   grants: GrantStore = createGrantStore({ now }),
+  makeDevServers: (emit: (event: SidecarEvent) => void) => DevServers = (emit) =>
+    createDevServers({
+      projectRoot: async (projectId) => (await projects.open(projectId)).project.rootPath,
+      emit,
+    }),
 ): Sidecar {
   const send = (message: SidecarOutbound): void => {
     io.write(encodeLine(message));
   };
+  const devServers = makeDevServers((event) => {
+    send({ v: PROTOCOL_VERSION, kind: 'event', event });
+  });
   const sessions = new Map<string, ProviderSession>();
   const handlers = createHandlers(
     {
@@ -95,6 +105,7 @@ export function createSidecar(
     settings,
     projects,
     grants,
+    devServers,
   );
 
   const fail = (id: string | null, error: WireError): void => {
@@ -154,7 +165,7 @@ export function createSidecar(
     async shutdown() {
       const open = [...sessions.values()];
       sessions.clear();
-      await Promise.allSettled(open.map((session) => session.close()));
+      await Promise.allSettled([...open.map((session) => session.close()), devServers.stopAll()]);
     },
   };
 }

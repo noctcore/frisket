@@ -12,6 +12,7 @@ import { createHandlers } from './handlers.ts';
 import { stubProjects } from './projects/stub-projects.ts';
 import { createDefaultRegistry } from './registry.ts';
 import { memorySettings } from './settings/memory-settings.ts';
+import { createDevServers } from './devserver/dev-servers.ts';
 
 const posixOnly = process.platform === 'win32' ? it.skip : it;
 
@@ -69,6 +70,10 @@ describe('the Claude CLI path override', () => {
       settings,
       stubProjects(),
       grants,
+      createDevServers({
+        projectRoot: () => Promise.reject(new Error('unused')),
+        emit: () => undefined,
+      }),
     );
     // A candidate is tested through a grant, as the shell's file dialog would issue it.
     const detect = async (candidatePath?: string) => {
@@ -135,6 +140,10 @@ describe('the Claude CLI path override', () => {
       settings,
       stubProjects(),
       grants,
+      createDevServers({
+        projectRoot: () => Promise.reject(new Error('unused')),
+        emit: () => undefined,
+      }),
     );
     const { grantId } = grants.issue('claude-cli', good);
     await expect(handlers['providers.detect']({ candidateGrantId: grantId })).rejects.toMatchObject(
