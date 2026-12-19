@@ -993,24 +993,32 @@ after checking that the reported URL is exactly that, with the port the supervis
 (`proof-origin.ts`; `localhost`, other hosts, https, credentials, paths and other ports are
 refused and show the failure state). The Tauri CSP allows frames from `http://127.0.0.1:*` only
 (`frame-src`, checked by `src-tauri/tests/capabilities.rs`), so a page that navigates its frame
-elsewhere is blocked too. The sandbox is `allow-scripts allow-same-origin`: scripts run the page
+to another host is blocked too. It can still navigate to another loopback port, since the CSP has
+no way to name the port the supervisor picks at run time. That is acceptable because such a frame
+gains nothing: no capability file lists a remote URL, so no page outside the app bundle reaches
+the Tauri IPC, and no `message` listener in the shell trusts a frame. The sandbox is `allow-scripts allow-same-origin`: scripts run the page
 and its hot reload client, and the page keeps its own origin (the dev server's port), which Vite
 needs for its modules and socket. That origin differs from the shell's, so the two tokens cannot
 lift the sandbox from inside. Top navigation, popups, modals, forms and downloads are left out. A
 later overlay talks to the shell with `postMessage`, which needs no token.
 
 **Code view.** Code shows one project file read only, through `projects.readFile { projectId,
-path }`: a relative path with `/` separators and no `.`, `..` or dot-prefixed segment (so `.git`,
-`.env` and `.frisket` are out of reach), resolved with the native realpath under the project's
-real root, opened without following a link where the platform can, refused when it has more than
-one hard link, is larger than 256 KiB, or is not UTF-8 text (`apps/sidecar/src/projects/read-file.ts`).
+path }`: a relative path with `/` separators and no `.`, `..` or dot-prefixed segment (on Windows
+also no short name such as `GIT~1`), resolved with the native realpath under the project's real
+root. The resolved path must also have no dot-prefixed segment, so a link inside the project
+cannot reach `.git`, `.env` or `.frisket`. Only a regular file is opened (a FIFO would block),
+without following a final link where the platform can; after the open the path is resolved and
+checked again and must name the opened file (same device and inode, neither zero), so a folder
+swapped for a link in between is refused. A file with more than one hard link, over 256 KiB, or
+not UTF-8 text is refused (`apps/sidecar/src/projects/read-file.ts`).
 Until selection lands the view opens `app/src/App.tsx`; the view takes a file and a line, which
 the selection will pass.
 
 **Enforced by:** `proof-origin.test.ts` (the loopback origin only), `proof-layout.test.ts`
-(order, hide and zoom survive a restart), `dev-server-leases.test.ts`, `Workspace.test.tsx`
-(three sandboxed frames of the loopback server, one starting and one failure state, Start again,
-the stop on close, the Code view), `read-file.test.ts` (links, hard links, size and binary files)
+(order, hide and zoom survive a restart), `dev-server-leases.test.ts` (no start after a restart once the lease is gone),
+`Workspace.test.tsx` (three sandboxed frames of the loopback server, one starting and one failure state, Start again,
+the stop on close, focus kept on a moved frame, the Code view), `read-file.test.ts` (links out of the project and to hidden files, a folder junction, a path
+swapped after the open, short names, a FIFO, hard links, size and binary files)
 and the contract test of the path schema.
 
 ## The gate
