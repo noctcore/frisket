@@ -4,6 +4,7 @@ import type { ReactNode, Ref } from 'react';
 import { Button } from '../../components/index.ts';
 import type { DesktopOs } from '../first-boot/install-commands.ts';
 import type { FolderPickState } from './Onboarding.hooks.ts';
+import type { FolderCheckState } from './OnboardingChecks.hooks.ts';
 import { PLATFORM_COPY } from './tool-fixes.ts';
 
 export interface StepHeadingProps {
@@ -31,6 +32,7 @@ export function StepHeading({ title, headingRef, children }: StepHeadingProps) {
 export interface ProjectsFolderBodyProps {
   readonly saved: string | null;
   readonly pick: FolderPickState;
+  readonly check: FolderCheckState;
   readonly os: DesktopOs;
   readonly onChoose: () => void;
 }
@@ -38,6 +40,7 @@ export interface ProjectsFolderBodyProps {
 /** What the folder check last said, as one line for the status region. */
 function folderStatus(
   pick: FolderPickState,
+  check: FolderCheckState,
   saved: string | null,
 ): { text: string; fail: boolean } {
   if (pick.status === 'picking')
@@ -45,6 +48,10 @@ function folderStatus(
   if (pick.status === 'saving')
     return { text: 'Checking that the folder exists and can be written to.', fail: false };
   if (pick.status === 'failed') return { text: pick.message, fail: true };
+  if (saved !== null && check.status === 'failed') return { text: check.message, fail: true };
+  if (saved !== null && check.status !== 'ok') {
+    return { text: 'Checking that the folder still exists and can be written to.', fail: false };
+  }
   if (saved !== null)
     return { text: 'This folder exists and Frisket can write to it.', fail: false };
   return { text: 'Continue unlocks once you choose a folder.', fail: false };
@@ -55,11 +62,12 @@ function folderStatus(
  * dialog (the page never takes a typed path), and the choice is checked and saved in one step, so
  * a folder shown as chosen is one that works.
  */
-export function ProjectsFolderBody({ saved, pick, os, onChoose }: ProjectsFolderBodyProps) {
+export function ProjectsFolderBody({ saved, pick, check, os, onChoose }: ProjectsFolderBodyProps) {
   const copy = PLATFORM_COPY[os];
   const busy = pick.status === 'picking' || pick.status === 'saving';
-  const status = folderStatus(pick, saved);
-  const StatusIcon = status.fail ? CircleAlert : saved === null || busy ? null : CircleCheck;
+  const verified = saved !== null && check.status === 'ok';
+  const status = folderStatus(pick, check, saved);
+  const StatusIcon = status.fail ? CircleAlert : !verified || busy ? null : CircleCheck;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">

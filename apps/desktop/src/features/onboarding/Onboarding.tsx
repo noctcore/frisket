@@ -79,6 +79,7 @@ function OnboardingSteps({ client, settings, update, onFinish, onSetPath }: Onbo
     copy,
     openLoginDoc,
     folder,
+    folderCheck,
     finish,
     finishSetup,
     recheck,
@@ -132,7 +133,7 @@ function OnboardingSteps({ client, settings, update, onFinish, onSetPath }: Onbo
       </>
     );
   } else if (step === 'projects-folder') {
-    canGoOn = folderSaved !== null && !folderBusy;
+    canGoOn = folderSaved !== null && folderCheck.status === 'ok' && !folderBusy;
     continueNote = null;
     body = (
       <>
@@ -146,6 +147,7 @@ function OnboardingSteps({ client, settings, update, onFinish, onSetPath }: Onbo
           <ProjectsFolderBody
             saved={folderSaved}
             pick={folder.state}
+            check={folderCheck}
             os={os}
             onChoose={() => {
               void folder.choose();

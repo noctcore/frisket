@@ -46,6 +46,8 @@ interface FakeOptions {
   readonly tools?: ToolDetection[];
   /** Refuses the projects folder with this message, as the sidecar's folder check would. */
   readonly refuseFolder?: string;
+  /** Fails the re-check of the saved folder with this message, as the sidecar would. */
+  readonly failCheck?: string;
   readonly failUpdate?: (patch: Record<string, unknown>) => string | null;
 }
 
@@ -53,14 +55,21 @@ interface FakeOptions {
 function fakeClient(options: FakeOptions = {}) {
   let settings: Settings = { ...DEFAULT_SETTINGS, ...options.settings };
   const updates: Record<string, unknown>[] = [];
+  const methods: string[] = [];
   const transport: SidecarTransport = {
     name: 'test',
     request: (method: MethodName, params: unknown) => {
+      methods.push(method);
       if (method === 'providers.detect') {
         return Promise.resolve({ providers: [options.detection ?? DETECTED.ready] });
       }
       if (method === 'toolchain.detect') {
         return Promise.resolve({ tools: options.tools ?? ALL_TOOLS });
+      }
+      if (method === 'projects.checkFolder') {
+        return options.failCheck === undefined
+          ? Promise.resolve({})
+          : Promise.reject(new Error(options.failCheck));
       }
       if (method === 'settings.get') return Promise.resolve({ settings, recovery: null });
       if (method === 'settings.update') {
@@ -82,7 +91,12 @@ function fakeClient(options: FakeOptions = {}) {
       return Promise.reject(new Error(`unexpected ${method}`));
     },
   };
-  return { client: new SidecarClient(transport), updates, current: () => settings };
+  return {
+    client: new SidecarClient(transport),
+    updates,
+    calls: () => methods,
+    current: () => settings,
+  };
 }
 
 let pendingPath = '';
@@ -227,11 +241,25 @@ describe('step 2, projects folder', () => {
     expect(button('Continue').hasAttribute('disabled')).toBe(true);
   });
 
-  it('shows a folder saved earlier as ready, and offers to choose another', async () => {
-    setup({ settings: { onboardingStep: 'projects-folder', projectsFolder: '/Users/ada/P' } });
+  it('checks a folder saved earlier before Continue unlocks, and offers to choose another', async () => {
+    const { calls } = setup({
+      settings: { onboardingStep: 'projects-folder', projectsFolder: '/Users/ada/P' },
+    });
     await screen.findByText('/Users/ada/P');
+    await screen.findByText('This folder exists and Frisket can write to it.');
+    expect(calls()).toContain('projects.checkFolder');
     expect(button('Choose another folder')).toBeTruthy();
     expect(button('Continue').hasAttribute('disabled')).toBe(false);
+  });
+
+  it('keeps Continue off when the saved folder no longer passes the check', async () => {
+    setup({
+      settings: { onboardingStep: 'projects-folder', projectsFolder: '/Users/ada/Gone' },
+      failCheck: 'That folder does not exist. Pick a folder that is there.',
+    });
+    await screen.findByText(/does not exist/);
+    expect(button('Continue').hasAttribute('disabled')).toBe(true);
+    expect(button('Choose another folder')).toBeTruthy();
   });
 
   it.each([
