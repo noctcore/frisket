@@ -10,6 +10,30 @@ const STREAM_EVENTS = {
   status: 'sidecar-status',
 } as const satisfies Record<SidecarSignal['channel'], string>;
 
+const listeners = new Set<(signal: SidecarSignal) => void>();
+let stream: EventSource | null = null;
+
+/**
+ * One event stream for every subscriber. A browser keeps at most six HTTP/1.1 connections to one
+ * origin, so a stream per subscriber (the sessions, each dev server view, the lease book) would
+ * use them all up and leave the requests waiting forever.
+ */
+function openStream(): EventSource {
+  const source = new EventSource('/__frisket/events');
+  for (const channel of Object.keys(STREAM_EVENTS) as SidecarSignal['channel'][]) {
+    source.addEventListener(STREAM_EVENTS[channel], (message: MessageEvent<string>) => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(message.data);
+      } catch {
+        return;
+      }
+      for (const listener of [...listeners]) listener({ channel, payload });
+    });
+  }
+  return source;
+}
+
 /** In a plain browser during `pnpm dev:web`: the Vite dev server relays to a sidecar it spawned. */
 export const devBridgeTransport: SidecarTransport = {
   name: 'dev-bridge',
@@ -29,20 +53,13 @@ export const devBridgeTransport: SidecarTransport = {
     return ResponseEnvelopeSchema.parse(body).result;
   },
   subscribe(listener) {
-    const source = new EventSource('/__frisket/events');
-    for (const channel of Object.keys(STREAM_EVENTS) as SidecarSignal['channel'][]) {
-      source.addEventListener(STREAM_EVENTS[channel], (message: MessageEvent<string>) => {
-        let payload: unknown;
-        try {
-          payload = JSON.parse(message.data);
-        } catch {
-          return;
-        }
-        listener({ channel, payload });
-      });
-    }
+    listeners.add(listener);
+    stream ??= openStream();
     return () => {
-      source.close();
+      listeners.delete(listener);
+      if (listeners.size > 0) return;
+      stream?.close();
+      stream = null;
     };
   },
 };

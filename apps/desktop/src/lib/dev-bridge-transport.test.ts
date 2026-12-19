@@ -5,6 +5,7 @@ import type { SidecarSignal } from './transport.ts';
 
 class FakeEventSource {
   static last: FakeEventSource | null = null;
+  static opened = 0;
   readonly url: string;
   readonly handlers = new Map<string, (message: { data: string }) => void>();
   closed = false;
@@ -12,6 +13,7 @@ class FakeEventSource {
   constructor(url: string) {
     this.url = url;
     FakeEventSource.last = this;
+    FakeEventSource.opened += 1;
   }
 
   addEventListener(name: string, handler: (message: { data: string }) => void): void {
@@ -42,6 +44,23 @@ describe('devBridgeTransport.subscribe', () => {
       { channel: 'status', payload: { state: 'stopped' } },
     ]);
     unsubscribe?.();
+    expect(source?.closed).toBe(true);
+  });
+
+  it('shares one stream between subscribers and closes it when the last one leaves', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    FakeEventSource.opened = 0;
+    const first: unknown[] = [];
+    const second: unknown[] = [];
+    const leaveFirst = devBridgeTransport.subscribe?.((signal) => first.push(signal.payload));
+    const leaveSecond = devBridgeTransport.subscribe?.((signal) => second.push(signal.payload));
+    const source = FakeEventSource.last;
+    expect(FakeEventSource.opened).toBe(1);
+    source?.handlers.get('sidecar-status')?.({ data: '{"state":"stopped"}' });
+    expect([first, second]).toEqual([[{ state: 'stopped' }], [{ state: 'stopped' }]]);
+    leaveFirst?.();
+    expect(source?.closed).toBe(false);
+    leaveSecond?.();
     expect(source?.closed).toBe(true);
   });
 });
