@@ -46,6 +46,11 @@ describe('wire samples', () => {
         selection: params.selection && { ...params.selection, crop: crop && { ...crop, width: 2 } },
       },
       { ...params, images: [{ mediaType: 'image/png', data: 'R0lGODlhAQABAAAAACw=' }] },
+      // Stamp, file and note go into the prompt as one line: no control characters.
+      ...(['stamp', 'file', 'cropNote'] as const).map((key) => ({
+        ...params,
+        selection: params.selection && { ...params.selection, [key]: 'a\n## b' },
+      })),
     ];
     expect(refused.map((value) => schema.safeParse(value).success)).toEqual(
       refused.map(() => false),

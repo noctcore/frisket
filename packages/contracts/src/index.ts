@@ -248,6 +248,7 @@ export {
 } from './selection-request.ts';
 export {
   PROOF_CROP_MAX_CHARS,
+  PROOF_CROP_FAILURES,
   PROOF_CROP_MAX_EDGE,
   PROOF_MESSAGE_MAX_DETAIL_TEXT,
   PROOF_MESSAGE_MAX_FAILURE,
