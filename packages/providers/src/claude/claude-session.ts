@@ -11,6 +11,7 @@ import {
 import { killChildren, trackChild } from '../process/child-registry.ts';
 import { appendTail, describeStderr } from '../process/redact.ts';
 import { ProviderError } from '../errors.ts';
+import type { PermissionRequest } from '../permission-broker.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
 import type { Options, PermissionResult, query as sdkQuery } from './sdk.ts';
@@ -52,7 +53,13 @@ export function toolPreview(
   switch (toolName) {
     case 'Bash': {
       const command = text(input.command);
-      return command === undefined ? undefined : { kind: 'command', command, truncated: false };
+      if (command === undefined) return undefined;
+      return {
+        kind: 'command',
+        command,
+        truncated: false,
+        ...(input.run_in_background === true ? { background: true } : {}),
+      };
     }
     case 'Write': {
       const content = text(input.content);
@@ -65,7 +72,14 @@ export function toolPreview(
       const after = text(input.new_string);
       return before === undefined || after === undefined
         ? undefined
-        : { kind: 'file-write', path, before, after, truncated: false };
+        : {
+            kind: 'file-write',
+            path,
+            before,
+            after,
+            truncated: false,
+            ...(input.replace_all === true ? { replaceAll: true } : {}),
+          };
     }
     case 'MultiEdit': {
       const edits = Array.isArray(input.edits) ? (input.edits as unknown[]) : [];
@@ -74,7 +88,9 @@ export function toolPreview(
         const fields = edit as Record<string, unknown>;
         const before = text(fields.old_string);
         const after = text(fields.new_string);
-        return before === undefined || after === undefined ? [] : [{ before, after }];
+        return before === undefined || after === undefined
+          ? []
+          : [{ before, after, all: fields.replace_all === true }];
       });
       if (pairs.length === 0) return undefined;
       return {
@@ -83,11 +99,32 @@ export function toolPreview(
         before: pairs.map((pair) => pair.before).join('\n...\n'),
         after: pairs.map((pair) => pair.after).join('\n...\n'),
         truncated: false,
+        ...(pairs.some((pair) => pair.all) ? { replaceAll: true } : {}),
       };
     }
     default:
       return undefined;
   }
+}
+
+/** The CLI tools that write files; their session approvals cover files inside the project. */
+const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+
+/**
+ * What "allow for this session" covers for a CLI tool: Bash only its exact command string, the
+ * file tools their writes inside the project, any other tool every call.
+ */
+export function grantOf(
+  toolName: string,
+  input: Record<string, unknown>,
+): Pick<PermissionRequest, 'grantScope' | 'grantKey'> {
+  if (toolName === 'Bash') {
+    const command = text(input.command);
+    return command === undefined
+      ? { grantScope: 'exact-command' }
+      : { grantScope: 'exact-command', grantKey: command };
+  }
+  return { grantScope: FILE_TOOLS.has(toolName) ? 'project-files' : 'tool' };
 }
 
 export type ClaudeSessionInit = SessionInit & {
@@ -220,6 +257,7 @@ export class ClaudeSession extends ProviderSession {
       paths,
       signal,
       ...(preview === undefined ? {} : { preview }),
+      ...grantOf(toolName, input),
     });
     return answer.allow
       ? { behavior: 'allow', updatedInput: input }

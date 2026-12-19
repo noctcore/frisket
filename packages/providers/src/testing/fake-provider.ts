@@ -1,5 +1,6 @@
 import type {
   ModelDescriptor,
+  PermissionGrantScope,
   PermissionPreview,
   ProviderCapabilities,
   ProviderDetection,
@@ -28,6 +29,8 @@ export interface FakePermissionStep {
   readonly input: unknown;
   readonly paths?: readonly string[];
   readonly preview?: PermissionPreview;
+  readonly grantScope?: PermissionGrantScope;
+  readonly grantKey?: string;
 }
 
 /** One scripted step: an event to emit, an error to throw, or a permission to ask. */
@@ -168,6 +171,8 @@ class FakeSession extends ProviderSession {
       input: step.input,
       ...(step.paths === undefined ? {} : { paths: step.paths }),
       ...(step.preview === undefined ? {} : { preview: step.preview }),
+      ...(step.grantScope === undefined ? {} : { grantScope: step.grantScope }),
+      ...(step.grantKey === undefined ? {} : { grantKey: step.grantKey }),
     });
     if (!answer.allow) {
       throw new ProviderError('provider-failure', `permission denied: ${answer.reason}`, {

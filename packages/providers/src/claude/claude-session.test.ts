@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { isProcessAlive, waitForExit } from '../testing/processes.ts';
 import { ClaudeProvider, type ClaudeProviderDeps } from './claude-provider.ts';
-import { ClaudeSession, type QueryFn, toolPaths, toolPreview } from './claude-session.ts';
+import { ClaudeSession, grantOf, type QueryFn, toolPaths, toolPreview } from './claude-session.ts';
 import type { Options, PermissionResult, SDKMessage } from './sdk.ts';
 
 const SDK_SESSION = 'sdk-session-1';
@@ -235,6 +235,31 @@ describe('ClaudeSession', () => {
     expect(toolPreview('MultiEdit', { file_path: 'a', edits: [] })).toBeUndefined();
     expect(toolPreview('Bash', { command: 3 })).toBeUndefined();
     expect(toolPreview('Read', { file_path: 'a' })).toBeUndefined();
+  });
+
+  it('flags background commands and every-occurrence edits', () => {
+    expect(toolPreview('Bash', { command: 'pnpm dev', run_in_background: true })).toMatchObject({
+      background: true,
+    });
+    expect(
+      toolPreview('Edit', { file_path: 'a', old_string: 'x', new_string: 'y', replace_all: true }),
+    ).toMatchObject({ replaceAll: true });
+    expect(
+      toolPreview('MultiEdit', {
+        file_path: 'a',
+        edits: [{ old_string: 'x', new_string: 'y', replace_all: true }],
+      }),
+    ).toMatchObject({ replaceAll: true });
+  });
+
+  it('scopes session approvals per tool', () => {
+    expect(grantOf('Bash', { command: 'ls -la' })).toEqual({
+      grantScope: 'exact-command',
+      grantKey: 'ls -la',
+    });
+    expect(grantOf('Write', {})).toEqual({ grantScope: 'project-files' });
+    expect(grantOf('NotebookEdit', {})).toEqual({ grantScope: 'project-files' });
+    expect(grantOf('WebFetch', {})).toEqual({ grantScope: 'tool' });
   });
 
   it('kills the CLI child and ends with one interrupt-timeout error when it ignores the abort', async () => {

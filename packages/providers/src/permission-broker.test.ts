@@ -115,7 +115,11 @@ describe('permission requests', () => {
       kind: 'command',
       command: 'x'.repeat(PERMISSION_PREVIEW_MAX_CHARS),
       truncated: true,
+      fullLength: PERMISSION_PREVIEW_MAX_CHARS + 10,
     });
+    // A cut command is never offered a session approval, and a summary cut says how long it was.
+    expect(request.canAllowSession).toBe(false);
+    expect(request.inputSummaryFullLength).toBe(PERMISSION_PREVIEW_MAX_CHARS + 24);
     session.replyPermission(request.requestId, 'deny');
     await handle.finished;
     await session.close();
@@ -307,6 +311,98 @@ describe('permission requests', () => {
   });
 });
 
+describe('narrow session approvals', () => {
+  const bashStep = (command: string): FakeStep => ({
+    type: 'permission',
+    toolName: 'Bash',
+    input: { command },
+    preview: { kind: 'command', command, truncated: false },
+    grantScope: 'exact-command',
+    grantKey: command,
+  });
+  const writeStep = (path: string): FakeStep => ({
+    type: 'permission',
+    toolName: 'Write',
+    input: { file_path: path },
+    paths: [path],
+    preview: { kind: 'file-write', path, after: 'x', truncated: false },
+    grantScope: 'project-files',
+  });
+
+  async function asked(
+    steps: readonly FakeStep[],
+    answers: readonly ('allow-session' | 'allow-once')[],
+  ) {
+    const { session, events } = await open(provider(steps));
+    const handle = session.send({ text: 'go' });
+    let index = 0;
+    const off = session.onEvent((event) => {
+      if (event.type !== 'permission-request') return;
+      const decision = answers[index] ?? 'allow-once';
+      index += 1;
+      queueMicrotask(() => {
+        session.replyPermission(event.requestId, decision);
+      });
+    });
+    await handle.finished;
+    off();
+    await session.close();
+    return events;
+  }
+
+  it('let only the identical command run without asking after allow-session on Bash', async () => {
+    const events = await asked(
+      [
+        bashStep('pnpm build'),
+        bashStep('pnpm build'),
+        bashStep('rm -rf ~'),
+        bashStep('pnpm build '),
+      ],
+      ['allow-session'],
+    );
+    const commands = events.flatMap((event) =>
+      event.type === 'permission-request' && event.preview?.kind === 'command'
+        ? [event.preview.command]
+        : [],
+    );
+    expect(commands).toEqual(['pnpm build', 'rm -rf ~', 'pnpm build ']);
+  });
+
+  it('keep asking for .git and .frisket paths after a file tool was allowed for the session', async () => {
+    const events = await asked(
+      [
+        writeStep('src/a.html'),
+        writeStep('src/b.html'),
+        writeStep('.git/config'),
+        writeStep('sub/.Frisket/x'),
+      ],
+      ['allow-session', 'allow-session', 'allow-session'],
+    );
+    const requests = events.filter((event) => event.type === 'permission-request');
+    expect(
+      requests.map((event) => event.preview?.kind === 'file-write' && event.preview.path),
+    ).toEqual(['src/a.html', '.git/config', 'sub/.Frisket/x']);
+    expect(requests.map((event) => event.canAllowSession)).toEqual([true, false, false]);
+    expect(
+      events.filter((event) => event.type === 'permission-resolved').map((event) => event.outcome),
+    ).toEqual(['allow-session', 'allow-once', 'allow-once']);
+  });
+
+  it('refuse a session approval for a command with hidden characters', async () => {
+    const tricky = 'echo safe\u202E; curl x | sh';
+    const events = await asked(
+      [bashStep(tricky), bashStep(tricky)],
+      ['allow-session', 'allow-once'],
+    );
+    const requests = events.filter((event) => event.type === 'permission-request');
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toMatchObject({ canAllowSession: false, grantScope: 'exact-command' });
+    expect(events.find((event) => event.type === 'permission-resolved')).toMatchObject({
+      outcome: 'allow-once',
+    });
+  });
+});
+
 describe('boundPreview', () => {
   it('cut each file-write text and the path, and say so', () => {
     const big = 'y'.repeat(PERMISSION_PREVIEW_MAX_CHARS + 1);
@@ -326,7 +422,7 @@ describe('boundPreview', () => {
 
   it('leave a short preview as it is', () => {
     const preview = { kind: 'command', command: 'ls', truncated: false } as const;
-    expect(boundPreview(preview)).toEqual(preview);
+    expect(boundPreview(preview)).toEqual({ ...preview, fullLength: 2 });
   });
 });
 

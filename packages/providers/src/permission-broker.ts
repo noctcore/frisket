@@ -1,9 +1,11 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
+  hasHiddenCharacters,
   PERMISSION_PREVIEW_MAX_CHARS,
   PERMISSION_PREVIEW_MAX_PATH,
   type PermissionDecision,
+  type PermissionGrantScope,
   type PermissionOutcome,
   type PermissionPreview,
   type SessionEventOf,
@@ -28,6 +30,12 @@ export interface PermissionRequest {
    * text). Any length: the broker cuts it to the wire caps.
    */
   readonly preview?: PermissionPreview;
+  /**
+   * What `allow-session` covers for this call (default `tool`). For `exact-command`, `grantKey`
+   * is the exact command string: only an identical later call runs without asking.
+   */
+  readonly grantScope?: PermissionGrantScope;
+  readonly grantKey?: string;
 }
 
 export type PermissionAnswer =
@@ -55,6 +63,8 @@ export interface PermissionTurn {
 interface Pending {
   readonly turnId: number;
   readonly toolName: string;
+  /** The approval an `allow-session` reply adds; null when the call may not get one. */
+  readonly grant: string | null;
   readonly settle: (answer: PermissionAnswer, outcome: PermissionOutcome) => void;
 }
 
@@ -65,6 +75,11 @@ const toJson: (value: unknown) => string | undefined = JSON.stringify;
 
 /** A short rendering of a tool input for people to read, never longer than 500 characters. */
 export function summarizeInput(input: unknown): string {
+  return summarize(input).text;
+}
+
+/** The summary, with the full length when it was cut. */
+function summarize(input: unknown): { text: string; fullLength?: number } {
   let text = String(input);
   if (typeof input === 'string') {
     text = input;
@@ -76,7 +91,9 @@ export function summarizeInput(input: unknown): string {
       // A cyclic or otherwise unserializable input keeps its String() rendering.
     }
   }
-  return text.length <= MAX_SUMMARY_CHARS ? text : `${text.slice(0, MAX_SUMMARY_CHARS - 3)}...`;
+  return text.length <= MAX_SUMMARY_CHARS
+    ? { text }
+    : { text: `${text.slice(0, MAX_SUMMARY_CHARS - 3)}...`, fullLength: text.length };
 }
 
 function clip(text: string, max: number): { text: string; cut: boolean } {
@@ -87,7 +104,12 @@ function clip(text: string, max: number): { text: string; cut: boolean } {
 export function boundPreview(preview: PermissionPreview): PermissionPreview {
   if (preview.kind === 'command') {
     const command = clip(preview.command, PERMISSION_PREVIEW_MAX_CHARS);
-    return { kind: 'command', command: command.text, truncated: preview.truncated || command.cut };
+    return {
+      ...preview,
+      command: command.text,
+      truncated: preview.truncated || command.cut,
+      fullLength: preview.fullLength ?? preview.command.length,
+    };
   }
   const path = clip(preview.path, PERMISSION_PREVIEW_MAX_PATH);
   const after = clip(preview.after, PERMISSION_PREVIEW_MAX_CHARS);
@@ -99,7 +121,23 @@ export function boundPreview(preview: PermissionPreview): PermissionPreview {
     ...(before === undefined ? {} : { before: before.text }),
     after: after.text,
     truncated: preview.truncated || path.cut || after.cut || (before?.cut ?? false),
+    fullLength: preview.fullLength ?? preview.after.length + (preview.before?.length ?? 0),
+    ...(preview.replaceAll === undefined ? {} : { replaceAll: preview.replaceAll }),
   };
+}
+
+/** Folders whose files run as code through git or hold Frisket's own state: never pre-approved. */
+const PROTECTED_FOLDERS = new Set(['.git', '.frisket']);
+
+/** True when `path` has a `.git` or `.frisket` folder anywhere in it. */
+export function isProtectedPath(path: string): boolean {
+  return path.split(/[\\/]/).some((segment) => PROTECTED_FOLDERS.has(segment.toLowerCase()));
+}
+
+/** The text a person must read before approving: the command, or the path a file tool writes. */
+function previewTexts(preview: PermissionPreview | undefined): string[] {
+  if (preview === undefined) return [];
+  return preview.kind === 'command' ? [preview.command] : [preview.path];
 }
 
 /**
@@ -117,8 +155,10 @@ export function isInsideFolder(root: string, path: string): boolean {
 /**
  * Holds a session's open permission requests and its session-wide approvals. Every request ends
  * exactly once: answered, timed out, cancelled by the provider, or denied because the turn ended
- * or the session closed. Approvals for the session are keyed by tool and project folder and are
- * forgotten on `clear`.
+ * or the session closed. Approvals for the session are narrow: a shell approval covers only the
+ * identical command; any call touching a `.git` or `.frisket` folder always asks; a call whose
+ * preview is cut or has hidden characters gets no session approval. They are forgotten on
+ * `clear`.
  */
 export class PermissionBroker {
   private readonly pending = new Map<string, Pending>();
@@ -140,9 +180,19 @@ export class PermissionBroker {
     if (outside !== undefined) {
       return Promise.resolve(deny(`${outside} is outside the project folder`));
     }
-    if (this.allowed.has(this.grantKey(request.toolName))) {
+    const scope = request.grantScope ?? 'tool';
+    const preview = request.preview === undefined ? undefined : boundPreview(request.preview);
+    const touchesProtected = request.paths?.some(isProtectedPath) ?? false;
+    const grant = touchesProtected ? null : this.grantKey(request, scope);
+    if (grant !== null && this.allowed.has(grant)) {
       return Promise.resolve({ allow: true });
     }
+    // A session approval needs the whole, plainly readable call in front of the person.
+    const canAllowSession =
+      grant !== null &&
+      preview?.truncated !== true &&
+      !previewTexts(preview).some(hasHiddenCharacters) &&
+      !(scope === 'exact-command' && hasHiddenCharacters(request.grantKey ?? ''));
     this.counter += 1;
     const requestId = `perm-${String(this.counter)}`;
     return new Promise<PermissionAnswer>((done) => {
@@ -153,7 +203,12 @@ export class PermissionBroker {
         turn.resolved({ type: 'permission-resolved', requestId, outcome });
         done(answer);
       };
-      this.pending.set(requestId, { turnId: turn.turnId, toolName: request.toolName, settle });
+      this.pending.set(requestId, {
+        turnId: turn.turnId,
+        toolName: request.toolName,
+        grant: canAllowSession ? grant : null,
+        settle,
+      });
 
       const timer = setTimeout(() => {
         settle(deny('the permission request timed out'), 'timed-out');
@@ -180,14 +235,18 @@ export class PermissionBroker {
         });
       }
 
+      const summary = summarize(request.input);
       turn.emit({
         type: 'permission-request',
         requestId,
         toolName: request.toolName,
-        inputSummary: summarizeInput(request.input),
+        inputSummary: summary.text,
+        ...(summary.fullLength === undefined ? {} : { inputSummaryFullLength: summary.fullLength }),
         projectPath: this.projectPath,
         timeoutMs: this.timeoutMs,
-        ...(request.preview === undefined ? {} : { preview: boundPreview(request.preview) }),
+        ...(preview === undefined ? {} : { preview }),
+        grantScope: scope,
+        canAllowSession,
       });
     });
   }
@@ -202,8 +261,13 @@ export class PermissionBroker {
       pending.settle(deny(reason ?? 'denied'), 'deny');
       return;
     }
-    if (decision === 'allow-session') this.allowed.add(this.grantKey(pending.toolName));
-    pending.settle({ allow: true }, decision);
+    // A call that may not get a session approval is allowed once, whatever the reply asked for.
+    if (decision === 'allow-session' && pending.grant !== null) {
+      this.allowed.add(pending.grant);
+      pending.settle({ allow: true }, 'allow-session');
+      return;
+    }
+    pending.settle({ allow: true }, 'allow-once');
   }
 
   /** Forget the session-wide approvals, so every later call asks again. */
@@ -224,8 +288,11 @@ export class PermissionBroker {
     this.forgetApprovals();
   }
 
-  private grantKey(toolName: string): string {
-    return `${toolName}\u0000${this.projectPath}`;
+  /** Bash approvals are per exact command string; file and other tools per tool and folder. */
+  private grantKey(request: PermissionRequest, scope: PermissionGrantScope): string | null {
+    const base = `${request.toolName}\u0000${this.projectPath}\u0000${scope}`;
+    if (scope !== 'exact-command') return base;
+    return request.grantKey === undefined ? null : `${base}\u0000${request.grantKey}`;
   }
 }
 
