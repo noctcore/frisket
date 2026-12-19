@@ -6,6 +6,7 @@ import { type SidecarSignal, SidecarRequestError, type SidecarTransport } from '
 interface CommandError {
   code: string;
   message: string;
+  projectCode?: unknown;
 }
 
 function isCommandError(value: unknown): value is CommandError {
@@ -30,7 +31,10 @@ export const tauriTransport: SidecarTransport = {
     try {
       return await invoke<unknown>('sidecar_request', { method, params });
     } catch (error) {
-      if (isCommandError(error)) throw new SidecarRequestError(error.code, error.message);
+      if (isCommandError(error)) {
+        const projectCode = typeof error.projectCode === 'string' ? error.projectCode : null;
+        throw new SidecarRequestError(error.code, error.message, projectCode);
+      }
       throw new SidecarRequestError('internal-error', String(error));
     }
   },

@@ -5,6 +5,14 @@ import type { SidecarSignal } from './transport.ts';
 const handlers = new Map<string, (event: { payload: unknown }) => void>();
 const stopped: string[] = [];
 
+const rejections: unknown[] = [];
+
+vi.mock('@tauri-apps/api/core', () => ({
+  // The shell rejects with a plain object, as Tauri commands do.
+  // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+  invoke: () => Promise.reject(rejections.shift() ?? new Error('no answer')),
+}));
+
 vi.mock('@tauri-apps/api/event', () => ({
   listen: (name: string, handler: (event: { payload: unknown }) => void) => {
     handlers.set(name, handler);
@@ -36,5 +44,23 @@ describe('tauriTransport.subscribe', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(stopped.sort()).toEqual(['sidecar://event', 'sidecar://status']);
+  });
+});
+
+describe('tauriTransport.request', () => {
+  it('keeps the project code of a refused request, so the UI can tell a conflict apart', async () => {
+    rejections.push(
+      { code: 'project-error', message: 'files changed: a.tsx', projectCode: 'proposal-conflict' },
+      { code: 'internal-error', message: 'boom' },
+    );
+    await expect(tauriTransport.request('proposals.list', {})).rejects.toMatchObject({
+      code: 'project-error',
+      message: 'files changed: a.tsx',
+      projectCode: 'proposal-conflict',
+    });
+    await expect(tauriTransport.request('proposals.list', {})).rejects.toMatchObject({
+      code: 'internal-error',
+      projectCode: null,
+    });
   });
 });
