@@ -2,6 +2,7 @@ import type { ProofRectMessage, ProofSelectMessage } from '@frisket/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { SelectionStore } from './selection-store.ts';
+import { elementKind } from './selection-text.ts';
 
 const STAMP = 'src/sections/Hero.tsx:42:7';
 const select: ProofSelectMessage = {
@@ -93,10 +94,47 @@ describe('SelectionStore', () => {
   it('forgets a proof that left the canvas', () => {
     const store = new SelectionStore();
     store.select('desktop', select);
-    store.reportRect('mobile', rect({ rect: null }));
+    store.reportRect('mobile', rect());
     store.forget('desktop');
     expect([...store.getSnapshot().rects.keys()]).toEqual(['mobile']);
     store.clear();
     expect(store.getSnapshot()).toEqual({ selection: null, rects: new Map() });
+  });
+
+  it('drops a hidden proof, so the selection clears when the shown proofs lose the stamp', () => {
+    const store = new SelectionStore();
+    store.select('desktop', select);
+    store.reportRect('tablet', rect());
+    store.reportRect('mobile', rect());
+    // Mobile is hidden: its last answer no longer counts.
+    store.keepShown(['desktop', 'tablet']);
+    expect([...store.getSnapshot().rects.keys()]).toEqual(['desktop', 'tablet']);
+    store.reportRect('desktop', rect({ rect: null }));
+    store.reportRect('tablet', rect({ rect: null }));
+    expect(store.getSnapshot().selection).toBeNull();
+  });
+
+  it('does not notify for an answer that changes nothing', () => {
+    const store = new SelectionStore();
+    store.select('desktop', select);
+    store.reportRect('mobile', rect());
+    let changes = 0;
+    store.subscribe(() => {
+      changes += 1;
+    });
+    store.reportRect('mobile', rect());
+    store.reportRect('desktop', rect({ rect: { ...select.rect } }));
+    store.keepShown(['desktop', 'mobile']);
+    expect(changes).toBe(0);
+    store.reportRect('mobile', rect({ rect: { x: 4, y: 9, width: 90, height: 40 } }));
+    expect(changes).toBe(1);
+  });
+});
+
+describe('elementKind', () => {
+  it('names known tags in words and leaves any other tag as it is', () => {
+    expect(
+      ['a', 'h2', 'div', 'constructor', 'toString', '__proto__', 'my-card'].map(elementKind),
+    ).toEqual(['Link', 'Heading', 'Box', 'constructor', 'toString', '__proto__', 'my-card']);
   });
 });

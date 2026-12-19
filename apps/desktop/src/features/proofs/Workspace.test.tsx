@@ -259,6 +259,63 @@ describe('Workspace', () => {
     expect(targets.filter((target) => target !== ORIGIN)).toEqual([]);
   });
 
+  it('leaves Escape to a focused field, a picker or an open dialog', async () => {
+    mount(RUNNING);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const mobile = frameWindows()[2];
+    act(() => {
+      post(SELECT, mobile);
+    });
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    const field = document.createElement('textarea');
+    const picker = screen.getByLabelText('Desktop zoom');
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    const inDialog = document.createElement('button');
+    dialog.append(inDialog);
+    document.body.append(field, dialog);
+    const escape = (target: Element) => {
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+    };
+    try {
+      for (const target of [field, picker, inDialog, document.body]) escape(target);
+      expect(inspector.textContent).toContain('Hero');
+      dialog.remove();
+      escape(document.body);
+      expect(inspector.textContent).toContain('Click an element in any proof');
+    } finally {
+      field.remove();
+      dialog.remove();
+    }
+  });
+
+  it('clears the selection when the shown proofs lose it, whatever a hidden proof last said', async () => {
+    mount(RUNNING);
+    await waitFor(() => {
+      expect(frames()).toHaveLength(3);
+    });
+    const [desktop, tablet, mobile] = frameWindows();
+    const rect = { frisket: 1, type: 'rect', stamp: SELECT.stamp, index: 0 };
+    act(() => {
+      post(SELECT, desktop);
+      post({ ...rect, rect: SELECT.rect, text: SELECT.text }, tablet);
+      post({ ...rect, rect: SELECT.rect, text: SELECT.text }, mobile);
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Hide Mobile' }));
+    act(() => {
+      post({ ...rect, rect: null, text: '' }, desktop);
+      post({ ...rect, rect: null, text: '' }, tablet);
+    });
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+    expect(inspector.textContent).toContain('Click an element in any proof');
+  });
+
   it('ignores selection messages from another origin or window', async () => {
     mount(RUNNING);
     await waitFor(() => {

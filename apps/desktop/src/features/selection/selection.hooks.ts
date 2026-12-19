@@ -41,6 +41,18 @@ export interface CanvasSelection extends ProofSelection {
   readonly rects: SelectionState['rects'];
 }
 
+/** Where Escape means something else: typing, a picker, or an open dialog or menu. */
+const OWN_ESCAPE =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="menubar"], [role="listbox"], [role="combobox"]';
+const OPEN_LAYER = 'dialog[open], [aria-modal="true"], [role="menu"]';
+
+/** True when Escape belongs to the focused control or an open dialog or menu, not the selection. */
+function escapeBelongsElsewhere(event: KeyboardEvent): boolean {
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest(OWN_ESCAPE) != null) return true;
+  return document.querySelector(OPEN_LAYER) !== null;
+}
+
 const viewMessage = (scale: number): ProofShellMessage => ({
   frisket: PROOF_MESSAGE_VERSION,
   type: 'view',
@@ -56,6 +68,7 @@ const viewMessage = (scale: number): ProofShellMessage => ({
 export function useProofSelection(
   src: string | null,
   projectId: string,
+  shown: readonly string[] | null,
   store: SelectionStore = selectionStore,
 ): ProofSelection {
   const frames = useRef(new Map<string, HTMLIFrameElement>());
@@ -90,9 +103,15 @@ export function useProofSelection(
     });
   }, [src, store]);
 
+  // A hidden proof's last answer no longer counts (the Code view keeps them: nothing is hidden).
+  const shownKey = shown?.join('\n') ?? null;
+  useEffect(() => {
+    if (shownKey !== null) store.keepShown(shownKey === '' ? [] : shownKey.split('\n'));
+  }, [shownKey, store]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || escapeBelongsElsewhere(event)) return;
       if (store.getSnapshot().selection === null) return;
       store.clear();
     };
@@ -114,8 +133,8 @@ export function useProofSelection(
       let ref = refs.current.get(device);
       if (ref === undefined) {
         ref = (frame) => {
-          // A frame that leaves (the Code view, a hidden device) keeps its last answer, so the
-          // inspector still shows its size; a reload forgets it in `frameLoaded`.
+          // A frame that leaves for the Code view keeps its last answer, so the inspector still
+          // shows its size; a hidden device is dropped by `keepShown`, a reload in `frameLoaded`.
           if (frame === null) {
             frames.current.delete(device);
           } else {

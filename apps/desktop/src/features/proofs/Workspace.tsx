@@ -43,13 +43,14 @@ export function Workspace({ client, projectId, devices }: WorkspaceProps) {
     useWorkspace(client, projectId, devices);
   const devicesLabel = useId();
   const selectionState = useSelection();
-  const proofSelection = useProofSelection(src, projectId);
+  const shown = placed?.filter((item) => !item.hidden).map((item) => item.device) ?? [];
+  const shownIds = placed === null ? null : shown.map((device) => device.id);
+  const proofSelection = useProofSelection(src, projectId, shownIds);
   const { selection } = selectionState;
   const codeTarget: CodeTarget =
     selection === null
       ? DEFAULT_CODE_TARGET
       : { path: selection.path, line: selection.source.line };
-  const shown = placed?.filter((item) => !item.hidden).map((item) => item.device) ?? [];
 
   const toggles =
     placed?.map(({ device, hidden }) => (
