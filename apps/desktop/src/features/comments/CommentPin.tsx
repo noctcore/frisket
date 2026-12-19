@@ -4,6 +4,8 @@ import { cx } from '../../components/cx.ts';
 
 /** The pin's size on screen, in pixels; it is drawn at screen size whatever the proof's zoom. */
 const PIN = 24;
+/** How far the pin reaches over the element's corner, in pixels. */
+const OVERLAP = 6;
 
 /** One pin a proof draws: the comment's number at its element. */
 export interface FramePin {
@@ -26,14 +28,16 @@ export interface CommentPinProps {
 }
 
 /**
- * A comment's pin on a proof: its number in a round ink marker on the element's top left corner,
+ * A comment's pin on a proof: its number in a round ink marker just outside the element's top left corner,
  * drawn by the shell above the scaled frame like the selection ring, and kept inside the frame.
  * Pressing it opens the comment's card under the proof; the inspector's list reaches every
  * comment by keyboard too. In forced colors it uses the system button colours.
  */
 export function CommentPin({ pin, scale, frameWidth, frameHeight, onOpen }: CommentPinProps) {
-  const left = Math.min(Math.max(pin.rect.x * scale - PIN / 2, 2), frameWidth - PIN - 2);
-  const top = Math.min(Math.max(pin.rect.y * scale - PIN / 2, 2), frameHeight - PIN - 2);
+  // Just outside the element's top left corner, overlapping it by a few pixels, so the pin points
+  // at the element without covering what it is about.
+  const left = Math.min(Math.max(pin.rect.x * scale - PIN + OVERLAP, 2), frameWidth - PIN - 2);
+  const top = Math.min(Math.max(pin.rect.y * scale - PIN + OVERLAP, 2), frameHeight - PIN - 2);
   return (
     <button
       type="button"

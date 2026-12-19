@@ -9,7 +9,7 @@ import {
 import { useId } from 'react';
 
 import { Button, IconButton, Panel } from '../../components/index.ts';
-import { commentName, commentWhere } from './comment-request.ts';
+import { commentFileLine, commentName, commentWhere } from './comment-request.ts';
 import { CommentNumber } from './CommentCard.tsx';
 import type { CommentsView, ShownComment } from './Comments.hooks.ts';
 
@@ -22,20 +22,19 @@ function sentText(at: string): string {
 /** What the list says about where a comment's element is and whether it went to the agent. */
 function CommentState({ shown }: { readonly shown: ShownComment }) {
   const { comment, place } = shown;
-  const parts: string[] = [];
-  if (comment.sentAt !== null) parts.push(sentText(comment.sentAt));
-  if (place === 'orphaned' && comment.resolvedAt === null) {
-    return (
-      <p className="flex items-start gap-1.5 text-sm text-warn">
-        <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-        <span>
-          Element not found in any proof.{parts.length > 0 ? ` ${parts.join(', ')}.` : ''}
-        </span>
-      </p>
-    );
-  }
-  if (parts.length === 0) return null;
-  return <p className="text-sm text-ink-2">{parts.join(', ')}</p>;
+  const orphaned = place === 'orphaned' && comment.resolvedAt === null;
+  const sent = comment.sentAt === null ? null : sentText(comment.sentAt);
+  return (
+    <>
+      {orphaned ? (
+        <p className="flex items-start gap-1.5 text-sm text-warn">
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+          Element not found in any proof.
+        </p>
+      ) : null}
+      {sent === null ? null : <p className="text-sm text-ink-2">{sent}</p>}
+    </>
+  );
 }
 
 /** One comment in the list: its number, element, source line, text and actions. */
@@ -80,8 +79,40 @@ function CommentRow({
             {name}
           </button>
           <span className="mono ml-auto shrink-0 text-ink-2" title={where}>
-            {`line ${where.split(':').at(-1) ?? ''}`}
+            {commentFileLine(comment)}
           </span>
+          <div className="-my-1 -mr-1 flex shrink-0 items-center">
+            {isOpen ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  view.resolve(comment.id, true);
+                }}
+              >
+                Resolve
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<RotateCcw />}
+                onClick={() => {
+                  view.resolve(comment.id, false);
+                }}
+              >
+                Reopen
+              </Button>
+            )}
+            <IconButton
+              size="sm"
+              label={`Remove ${spoken.toLowerCase()}`}
+              icon={<Trash2 />}
+              onClick={() => {
+                view.remove(comment.id);
+              }}
+            />
+          </div>
         </div>
         <p
           className={
@@ -94,38 +125,6 @@ function CommentRow({
           {comment.text}
         </p>
         <CommentState shown={shown} />
-        <div className="-ml-2 flex items-center gap-1">
-          {isOpen ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                view.resolve(comment.id, true);
-              }}
-            >
-              Resolve
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<RotateCcw />}
-              onClick={() => {
-                view.resolve(comment.id, false);
-              }}
-            >
-              Reopen
-            </Button>
-          )}
-          <IconButton
-            size="sm"
-            label={`Remove ${spoken.toLowerCase()}`}
-            icon={<Trash2 />}
-            onClick={() => {
-              view.remove(comment.id);
-            }}
-          />
-        </div>
       </div>
     </li>
   );

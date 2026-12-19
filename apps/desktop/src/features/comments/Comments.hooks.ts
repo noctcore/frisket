@@ -12,7 +12,11 @@ import { COMMAND_BLOCKED } from '../inspector/CommandField.hooks.ts';
 import { useProposals } from '../proposals/Proposals.hooks.ts';
 import { proposalStoreFor } from '../proposals/proposal-store.ts';
 import { pinKey, type PinRects, pinPlace } from '../selection/pin-rects.ts';
-import type { CaptureOutcome, CaptureTarget } from '../selection/selection.hooks.ts';
+import {
+  type CaptureOutcome,
+  type CaptureTarget,
+  escapeBelongsElsewhere,
+} from '../selection/selection.hooks.ts';
 import {
   type Selection,
   type SelectionStore,
@@ -178,6 +182,20 @@ function useCommentComposer(
       onOpened();
     });
   }, [mode, selections, onOpened]);
+
+  // Escape with no composer open and nothing selected leaves comment mode, like the toggle.
+  useEffect(() => {
+    if (!mode || draft !== null) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || escapeBelongsElsewhere(event)) return;
+      if (selections.getSnapshot().selection !== null) return;
+      setModeState(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mode, draft, selections]);
 
   const cancel = useCallback(() => {
     setDraft(null);
