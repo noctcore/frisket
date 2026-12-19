@@ -27,7 +27,7 @@ const parent = {
 
 function frame(): void {
   Object.defineProperty(window, 'parent', { value: parent, configurable: true });
-  uninstall = installOverlay(window);
+  uninstall = installOverlay(window, [STUDIO]);
 }
 
 function fromParent(data: unknown, origin = STUDIO, source: unknown = parent): void {
@@ -74,7 +74,7 @@ afterEach(() => {
 
 describe('selection overlay', () => {
   it('does nothing outside a frame', () => {
-    uninstall = installOverlay(window);
+    uninstall = installOverlay(window, [STUDIO]);
     expect(document.querySelector('frisket-overlay')).toBeNull();
   });
 
@@ -89,6 +89,39 @@ describe('selection overlay', () => {
     fromParent({ frisket: 1, type: 'hello' }, STUDIO, window);
     expect(click(link)).toBe(true);
     expect(posted).toEqual([]);
+  });
+
+  it('ignores a hello from the parent when its origin is not a studio origin', async () => {
+    frame();
+    const body = page();
+    // Any site can frame the dev server and say hello: it gets no reply, not even for a stamp
+    // that does not exist, and its clicks are left alone.
+    fromParent({ frisket: 1, type: 'hello' }, 'https://elsewhere.test');
+    fromParent(
+      { frisket: 1, type: 'show', stamp: 'src/sections/Hero.tsx:42:7', index: 0 },
+      'https://elsewhere.test',
+    );
+    fromParent(
+      { frisket: 1, type: 'show', stamp: 'src/Missing.tsx:1:1', index: 0 },
+      'https://elsewhere.test',
+    );
+    await flush();
+    const link = body.querySelector('a');
+    if (link === null) throw new Error('fixture');
+    expect(click(link)).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(posted).toEqual([]);
+  });
+
+  it('sends an SVG element tag in lower case so the studio can read it', () => {
+    frame();
+    document.body.innerHTML = `<svg data-src="src/A.tsx:1:1"><foreignObject data-src="src/A.tsx:2:3"><p>Hi</p></foreignObject></svg>`;
+    fromParent({ frisket: 1, type: 'hello' });
+    const inner = document.querySelector('p');
+    if (inner === null) throw new Error('fixture');
+    expect(click(inner)).toBe(false);
+    const message = ProofFrameMessageSchema.parse(posted[0]?.message);
+    expect(message).toMatchObject({ type: 'select', tag: 'foreignobject' });
   });
 
   it('selects the nearest stamped element on click and posts it to the studio origin only', () => {

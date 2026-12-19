@@ -5,8 +5,12 @@
  * studio which element that is by its source stamp (`data-src`), so the studio can show the
  * same element in the other proofs, its source file and its size.
  *
- * It talks to the studio with `postMessage`, only after the studio said hello from the parent
- * window, and only to the origin that said it. Outside a frame it does nothing.
+ * It talks to the studio with `postMessage`, and only after the parent window said hello from one
+ * of the studio origins the plugin passes in (the desktop app's own origins, plus the browser dev
+ * shell when the sidecar names it). The first such hello pins that origin: the overlay answers
+ * only to it and takes `show` and `view` only from it. A hello from any other origin, or from a
+ * window that is not the parent, is ignored, so a page that frames the dev server gets no reply at
+ * all, for a stamp that exists or one that does not. Outside a frame it does nothing.
  */
 
 const VERSION = 1;
@@ -118,9 +122,9 @@ const HOVER_STYLE = `
 
 /**
  * Installs the overlay in a page and returns a function that removes it again. It does nothing
- * when the page is not inside a frame.
+ * when the page is not inside a frame. `studios` are the exact origins whose hello it accepts.
  */
-export function installOverlay(window: Window): () => void {
+export function installOverlay(window: Window, studios: readonly string[]): () => void {
   const parent = window.parent;
   if (parent === window) return () => {};
   const document = window.document;
@@ -170,8 +174,8 @@ export function installOverlay(window: Window): () => void {
     };
     if (message.frisket !== VERSION) return;
     if (message.type === 'hello') {
-      // The first hello names the studio; a hello from another origin later is ignored.
-      studio ??= event.origin;
+      // The first hello from a studio origin pins it; any other hello is ignored.
+      if (studio === null && studios.includes(event.origin)) studio = event.origin;
       return;
     }
     if (event.origin !== studio) return;
@@ -240,7 +244,8 @@ export function installOverlay(window: Window): () => void {
       type: 'select',
       stamp,
       index,
-      tag: element.localName.slice(0, 40),
+      // SVG keeps camelCase names (`foreignObject`); the studio reads tags in lower case.
+      tag: element.localName.toLowerCase().slice(0, 40),
       component: componentOf(element),
       rect,
       text,
