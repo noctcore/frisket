@@ -42,6 +42,18 @@ While working, run the targeted command for what you touched, for example
 `pnpm --filter @frisket/providers test` or `pnpm --filter @frisket/desktop typecheck`, and the full
 gate before you push.
 
+## Screenshots
+
+The README images are generated, not taken by hand: `pnpm showcase` starts the studio UI in its
+dev-only fixture mode (`?showcase=light` or `?showcase=dark`, answered by
+`apps/desktop/src/lib/showcase`, never part of a production build) next to a scratch copy of the
+landing template named Ledgerly, captures each view with `@noctcore/showcase-kit` in Google Chrome at
+a frozen clock, and writes them to `docs/screenshots`. The configs and the views are in
+`scripts/showcase`. The first run installs the sample site's packages (network needed once); no
+browser is downloaded. `pnpm showcase --hash` prints a SHA-256 per image, so two runs can be
+compared: on one machine and Chrome they match byte for byte. Commit the images only when a screen
+changed on purpose, and look at every one first: no real path, user name or project may show.
+
 ## Packaging
 
 ```sh
