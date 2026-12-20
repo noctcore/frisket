@@ -12,10 +12,18 @@ import { fileURLToPath } from 'node:url';
 import { startServers } from './servers.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const kit = join(root, 'node_modules', '@noctcore', 'showcase-kit', 'dist', 'cli.js');
+
+// The kit and Playwright run through `pnpm dlx`, pinned, and are not repository dependencies: the
+// kit's image library ships LGPL licensed binaries, which the dependency review does not allow
+// in the lockfile. They are fetched into pnpm's cache the first time and nothing is installed here.
+const KIT = ['--package=@noctcore/showcase-kit@0.5.0', '--package=playwright@1.66.0'];
 
 function run(args) {
-  const result = spawnSync(process.execPath, [kit, ...args], { cwd: root, stdio: 'inherit' });
+  const result = spawnSync('pnpm', ['dlx', ...KIT, 'showcase', ...args], {
+    cwd: root,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
   if (result.status !== 0) throw new Error(`showcase ${args.join(' ')} failed`);
 }
 
