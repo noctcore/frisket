@@ -1,12 +1,11 @@
 // The two servers a showcase capture needs, started and stopped together:
 //   the studio UI   http://127.0.0.1:5407  (apps/desktop's Vite dev server, answering from fixtures)
 //   the sample site http://127.0.0.1:5408  (a scratch copy of templates/landing, named Ledgerly)
-// The sample site is copied to the OS temp folder and its packages are installed there once
-// (needs the network the first time), so the repo never holds a second node_modules.
+// The sample site is copied to showcase-out/site (ignored by git) and its packages are installed
+// there once (needs the network the first time), so the repo's workspaces are left alone.
 import { spawn, spawnSync } from 'node:child_process';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,7 +15,7 @@ export const STUDIO_URL = `http://127.0.0.1:${String(STUDIO_PORT)}`;
 const SITE_URL = `http://127.0.0.1:${String(SITE_PORT)}/`;
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const siteDir = join(tmpdir(), 'frisket-showcase', 'ledgerly');
+const siteDir = join(root, 'showcase-out', 'site');
 const NAME_PLACEHOLDER = '__PROJECT_NAME__';
 const SITE_NAME = 'Ledgerly';
 
