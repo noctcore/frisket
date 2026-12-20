@@ -6,6 +6,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,12 +41,26 @@ async function prepareSite() {
     const path = join(siteDir, file);
     await writeFile(path, (await readFile(path, 'utf8')).replaceAll(NAME_PLACEHOLDER, SITE_NAME));
   }
-  const install = spawnSync(
-    'pnpm',
+  const install = runPnpm(
     ['install', '--frozen-lockfile', '--ignore-workspace', '--prefer-offline'],
-    { cwd: siteDir, stdio: 'inherit', shell: process.platform === 'win32' },
+    {
+      cwd: siteDir,
+    },
   );
   if (install.status !== 0) throw new Error('installing the sample site failed');
+}
+
+/**
+ * Runs pnpm without a shell: pnpm's own entry file with the current Node when the script was
+ * started by pnpm (a `.cmd` shim cannot be started without a shell on Windows), else plain `pnpm`.
+ */
+export function runPnpm(args, options) {
+  const entry = process.env.npm_execpath;
+  const command =
+    typeof entry === 'string' && entry.length > 0
+      ? [process.execPath, [entry, ...args]]
+      : ['pnpm', args];
+  return spawnSync(command[0], command[1], { stdio: 'inherit', ...options });
 }
 
 function viteBin(from) {
@@ -53,12 +68,34 @@ function viteBin(from) {
   return join(dirname(manifest), 'bin', 'vite.js');
 }
 
+/** Whether something already accepts connections on the loopback port (connect only, never listen). */
+function inUse(port) {
+  return new Promise((resolve) => {
+    const socket = connect({ port, host: '127.0.0.1' });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => {
+      resolve(false);
+    });
+  });
+}
+
 async function waitFor(url, children) {
   for (let attempt = 0; attempt < 120; attempt += 1) {
     if (children.some((child) => child.exitCode !== null)) throw new Error('a server exited');
     try {
-      if ((await fetch(url)).ok) return;
-    } catch {
+      if ((await fetch(url)).ok) {
+        if (children.some((child) => child.exitCode !== null)) {
+          throw new Error(
+            `${url} answered, but a server of ours exited: another process holds the port`,
+          );
+        }
+        return;
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('answered')) throw error;
       // not up yet
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -68,25 +105,33 @@ async function waitFor(url, children) {
 
 /** Start both servers and resolve with a `stop` function once they answer. */
 export async function startServers() {
+  for (const port of [STUDIO_PORT, SITE_PORT]) {
+    if (await inUse(port)) {
+      throw new Error(`port ${String(port)} is already in use; stop what holds it and run again`);
+    }
+  }
   await prepareSite();
-  const quiet = { stdio: 'ignore' };
-  const site = spawn(
-    process.execPath,
-    [viteBin(siteDir), '--host', '127.0.0.1', '--port', String(SITE_PORT), '--strictPort'],
-    { cwd: siteDir, env: { ...process.env, FRISKET_STUDIO_ORIGIN: STUDIO_URL }, ...quiet },
-  );
   const desktop = join(root, 'apps/desktop');
-  const studio = spawn(
-    process.execPath,
-    [viteBin(desktop), '--port', String(STUDIO_PORT), '--strictPort'],
-    { cwd: desktop, ...quiet },
-  );
-  const children = [site, studio];
+  const bins = { site: viteBin(siteDir), studio: viteBin(desktop) };
+  const children = [];
   const stop = () => {
     for (const child of children) child.kill();
   };
+  // Registered before the first spawn, so a throw after it cannot leave the site server running.
   process.once('exit', stop);
+  const quiet = { stdio: 'ignore' };
   try {
+    children.push(
+      spawn(
+        process.execPath,
+        [bins.site, '--host', '127.0.0.1', '--port', String(SITE_PORT), '--strictPort'],
+        { cwd: siteDir, env: { ...process.env, FRISKET_STUDIO_ORIGIN: STUDIO_URL }, ...quiet },
+      ),
+      spawn(process.execPath, [bins.studio, '--port', String(STUDIO_PORT), '--strictPort'], {
+        cwd: desktop,
+        ...quiet,
+      }),
+    );
     await Promise.all([waitFor(SITE_URL, children), waitFor(`${STUDIO_URL}/`, children)]);
   } catch (error) {
     stop();
