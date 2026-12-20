@@ -2,8 +2,6 @@
 // The kit captures the studio UI in system Chrome (no browser download) at 1440 x 900, with the
 // browser clock frozen and the time zone and locale fixed, so the same fixture data gives the
 // same pixels. The studio answers from the dev-only fixture (apps/desktop/src/lib/showcase).
-import { defineConfig } from '@noctcore/showcase-kit';
-
 import { STUDIO_URL } from './servers.mjs';
 
 /** The frozen clock of every capture; apps/desktop/src/lib/showcase/fixture-data.ts holds the same. */
@@ -20,7 +18,7 @@ const visit = (path, theme) => async (page, extra) => {
 };
 
 export function showcaseConfig(theme, steps, extra = {}) {
-  return defineConfig({
+  return {
     name: 'Frisket',
     slug: `frisket-${theme}`,
     root: '../..',
@@ -61,5 +59,5 @@ export function showcaseConfig(theme, steps, extra = {}) {
       readme: `docs/screenshots/${theme}/{id}.webp`,
     },
     ...extra,
-  });
+  };
 }
