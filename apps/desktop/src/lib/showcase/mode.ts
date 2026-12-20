@@ -20,7 +20,7 @@ const isTheme = (value: unknown): value is ShowcaseTheme => value === 'light' ||
  */
 export function showcaseMode(
   search: string,
-  storage: Pick<Storage, 'getItem' | 'setItem'>,
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
 ): ShowcaseMode | null {
   const query = new URLSearchParams(search);
   const asked = query.get(SHOWCASE_PARAM);
@@ -28,6 +28,11 @@ export function showcaseMode(
     const mode = { theme: asked, proposalWaiting: query.get(PROPOSAL_PARAM) !== 'none' };
     storage.setItem(STORAGE_KEY, JSON.stringify(mode));
     return mode;
+  }
+  if (asked !== null) {
+    // A showcase value that is no theme turns the mode off and forgets the kept one.
+    storage.removeItem(STORAGE_KEY);
+    return null;
   }
   try {
     const kept: unknown = JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null');

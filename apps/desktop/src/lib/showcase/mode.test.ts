@@ -7,6 +7,7 @@ const memory = () => {
   return {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
   };
 };
 
@@ -35,6 +36,13 @@ describe('showcaseMode', () => {
       theme: 'light',
       proposalWaiting: true,
     });
+  });
+
+  it('forgets the kept mode when the query names no theme', () => {
+    const storage = memory();
+    showcaseMode('?showcase=dark', storage);
+    expect(showcaseMode('?showcase=sepia', storage)).toBeNull();
+    expect(showcaseMode('', storage)).toBeNull();
   });
 
   it('ignores a kept value that is not a mode', () => {
