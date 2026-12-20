@@ -3,13 +3,12 @@
 // Images land in docs/screenshots. Needs Google Chrome (the kit drives it; nothing is downloaded)
 // and, the first time, the network to install the sample site's packages.
 // `pnpm showcase --hash` also prints a SHA-256 per image, to compare two runs.
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { startServers } from './servers.mjs';
+import { runPnpm, startServers } from './servers.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -19,11 +18,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const KIT = ['--package=@noctcore/showcase-kit@0.5.0', '--package=playwright@1.66.0'];
 
 function run(args) {
-  const result = spawnSync('pnpm', ['dlx', ...KIT, 'showcase', ...args], {
-    cwd: root,
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-  });
+  const result = runPnpm(['dlx', ...KIT, 'showcase', ...args], { cwd: root });
   if (result.status !== 0) throw new Error(`showcase ${args.join(' ')} failed`);
 }
 
