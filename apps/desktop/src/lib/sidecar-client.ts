@@ -9,6 +9,7 @@ import {
 import { isTauri } from '@tauri-apps/api/core';
 
 import { devBridgeTransport } from './dev-bridge-transport.ts';
+import { type ShowcaseMode, showcaseMode } from './showcase/mode.ts';
 import { parseSidecarStatus, type SidecarStatus } from './sidecar-status.ts';
 import { tauriTransport } from './tauri-transport.ts';
 import type { SidecarSignal, SidecarTransport } from './transport.ts';
@@ -63,5 +64,23 @@ export class SidecarClient {
 }
 
 export function defaultTransport(): SidecarTransport {
-  return isTauri() ? tauriTransport : devBridgeTransport;
+  if (isTauri()) return tauriTransport;
+  // The showcase fixture exists in the dev build only: `import.meta.env.DEV` is false in a
+  // production build, so the branch and the fixture chunk are removed (a test checks the bundle).
+  if (import.meta.env.DEV) {
+    const mode = showcaseMode(window.location.search, window.sessionStorage);
+    if (mode !== null) return lazyShowcaseTransport(mode);
+  }
+  return devBridgeTransport;
+}
+
+/** The showcase fixture, loaded on the first request so no fixture code is in the main chunk. */
+function lazyShowcaseTransport(mode: ShowcaseMode): SidecarTransport {
+  const loaded = import('./showcase/fixture-transport.ts').then((fixture) =>
+    fixture.createFixtureTransport(mode),
+  );
+  return {
+    name: 'showcase-fixture',
+    request: async (method, params, signal) => (await loaded).request(method, params, signal),
+  };
 }
