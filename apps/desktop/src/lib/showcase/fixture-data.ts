@@ -11,7 +11,7 @@ import { DEFAULT_PROOF_DEVICES } from '@frisket/core';
 /** The frozen "now" of every showcase capture; the capture config freezes the browser clock to it. */
 export const SHOWCASE_NOW = '2026-12-15T10:00:00.000Z';
 
-/** Where the sample site's dev server listens; `scripts/showcase-serve.mjs` starts it there. */
+/** Where the sample site's dev server listens; `scripts/showcase/servers.mjs` starts it there. */
 export const SHOWCASE_PROOF_PORT = 5408;
 
 export const SHOWCASE_PROJECT_ID = 'ledgerly';
