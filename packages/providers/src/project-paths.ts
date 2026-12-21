@@ -50,3 +50,28 @@ export function isInsideFolder(root: string, path: string): boolean {
   const rel = relative(resolve(root), resolve(root, path));
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
+
+/**
+ * File names the dev server or the package tooling reads and runs: editing one runs code at the
+ * next restart or install, so it asks in every mode but `dont-ask`. Compared in lower case.
+ */
+const TOOLING_FILE =
+  /^(vite\.config\..+|package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lock.*|tsconfig.*\.json|\.npmrc|postcss\.config\..+|tailwind\.config\..+)$/;
+
+/**
+ * True when `path` (absolute, or relative to `root`) inside the project names a tooling file at
+ * any depth, or anything under `app/frisket/`. Segments are read the way Windows reads them (no
+ * case, no trailing dots or spaces, no stream suffix), and an 8.3 short name counts, because it
+ * could be any of them.
+ */
+export function isToolingPath(path: string, root: string): boolean {
+  if (!isInsideFolder(root, path)) return false;
+  const segments = relative(resolve(root), resolve(root, path))
+    .split(/[\\/]/)
+    .filter((segment) => segment !== '')
+    .map(windowsName);
+  const last = segments.at(-1);
+  if (last === undefined) return false;
+  if (segments[0] === 'app' && segments[1] === 'frisket' && segments.length > 2) return true;
+  return TOOLING_FILE.test(last) || segments.some((segment) => SHORT_NAME.test(segment));
+}

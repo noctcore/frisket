@@ -1,11 +1,36 @@
-import { resolve } from 'node:path';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { PermissionMode, SessionEvent } from '@frisket/contracts';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { PermissionBroker, type PermissionTurn, type RealPath } from './permission-broker.ts';
 import { FakeProvider, type FakePermissionStep } from './testing/fake-provider.ts';
 
-const ROOT = resolve('/work/site');
+let BASE = '';
+let ROOT = '';
+const onWindows = process.platform === 'win32';
+
+beforeAll(async () => {
+  BASE = await realpath(await mkdtemp(join(tmpdir(), 'frisket-modes-')));
+  ROOT = join(BASE, 'site');
+  await mkdir(join(ROOT, 'src'), { recursive: true });
+  await mkdir(join(BASE, 'outside'), { recursive: true });
+  await writeFile(join(ROOT, 'src', 'a.tsx'), 'a');
+  await writeFile(join(ROOT, 'package.json'), '{}');
+  await writeFile(join(BASE, 'outside', 'secret'), 's');
+  // A folder link out of the project; a junction needs no extra rights on Windows.
+  await symlink(join(BASE, 'outside'), join(ROOT, 'src', 'out'), 'junction');
+  // File links need extra rights on Windows: the test using them is skipped there.
+  if (onWindows) return;
+  await symlink(join(BASE, 'outside', 'missing'), join(ROOT, 'src', 'dangling'));
+  await symlink(join(ROOT, 'package.json'), join(ROOT, 'src', 'pkg.json'));
+});
+
+afterAll(async () => {
+  await rm(BASE, { recursive: true, force: true });
+});
 
 const edit = (path: string): FakePermissionStep => ({
   type: 'permission',
@@ -36,14 +61,43 @@ const fetchPage: FakePermissionStep = {
 
 const outside: FakePermissionStep = { ...edit('../other/a.txt') };
 
-/** The calls of one turn: the edit, the in-project command, the far command, the fetch, the outside edit, the .git edit. */
+const tool = (
+  toolName: string,
+  path: string,
+  action: 'read-file' | 'other',
+): FakePermissionStep => ({
+  type: 'permission',
+  toolName,
+  input: { path },
+  paths: [path],
+  action,
+});
+
+/** One call of each kind the modes tell apart. */
 const CALLS: readonly FakePermissionStep[] = [
   edit('src/a.tsx'),
-  shell('ls src && cat src/a.tsx | wc -l'),
+  shell('cat src/a.tsx'),
   shell('pnpm install'),
   fetchPage,
   outside,
   edit('.git/config'),
+  tool('Read', 'src/a.tsx', 'read-file'),
+  tool('mcp__files__open', 'src/a.tsx', 'other'),
+  edit('package.json'),
+  edit('vite.config.ts'),
+  edit('app/frisket/runtime.ts'),
+  edit('Web/TSCONFIG.app.json'),
+  shell('touch package.json'),
+  shell('cat src/out/secret'),
+];
+
+/** The calls that touch a file the tooling runs: they ask in every mode but dont-ask. */
+const TOOLING = [
+  'Edit package.json',
+  'Edit vite.config.ts',
+  'Edit app/frisket/runtime.ts',
+  'Edit Web/TSCONFIG.app.json',
+  'touch package.json',
 ];
 
 /**
@@ -85,10 +139,14 @@ describe('the permission modes', () => {
     expect(await run('always-ask')).toEqual({
       asked: [
         'Edit src/a.tsx',
-        'ls src && cat src/a.tsx | wc -l',
+        'cat src/a.tsx',
         'pnpm install',
         'WebFetch',
         'Edit .git/config',
+        'Read src/a.tsx',
+        'mcp__files__open src/a.tsx',
+        ...TOOLING,
+        'cat src/out/secret',
       ],
       refused: ['Edit ../other/a.txt'],
     });
@@ -96,14 +154,30 @@ describe('the permission modes', () => {
 
   it('ask-before-shell runs file edits and asks before commands', async () => {
     expect(await run('ask-before-shell')).toEqual({
-      asked: ['ls src && cat src/a.tsx | wc -l', 'pnpm install', 'WebFetch', 'Edit .git/config'],
+      asked: [
+        'cat src/a.tsx',
+        'pnpm install',
+        'WebFetch',
+        'Edit .git/config',
+        'Read src/a.tsx',
+        'mcp__files__open src/a.tsx',
+        ...TOOLING,
+        'cat src/out/secret',
+      ],
       refused: ['Edit ../other/a.txt'],
     });
   });
 
   it('trust-project runs what stays inside the project and asks for the rest', async () => {
     expect(await run('trust-project')).toEqual({
-      asked: ['pnpm install', 'WebFetch', 'Edit .git/config'],
+      asked: [
+        'pnpm install',
+        'WebFetch',
+        'Edit .git/config',
+        'mcp__files__open src/a.tsx',
+        ...TOOLING,
+        'cat src/out/secret',
+      ],
       refused: ['Edit ../other/a.txt'],
     });
   });
@@ -157,5 +231,103 @@ describe('the permission modes', () => {
     expect(() => {
       session.setPermissionMode('dont-ask');
     }).toThrow(/closed/);
+  });
+
+  it.skipIf(onWindows)(
+    'asks when a link turns a plain path into an outside or tooling one',
+    async () => {
+      expect(
+        await run('trust-project', [shell('touch src/dangling'), shell('rm src/pkg.json')]),
+      ).toEqual({ asked: ['touch src/dangling', 'rm src/pkg.json'], refused: [] });
+      expect(await run('ask-before-shell', [edit('src/pkg.json')])).toEqual({
+        asked: ['Edit src/pkg.json'],
+        refused: [],
+      });
+    },
+  );
+});
+
+/** A turn that records what the broker asks. */
+function fakeTurn(): { turn: PermissionTurn; asked: string[] } {
+  const asked: string[] = [];
+  const turn: PermissionTurn = {
+    turnId: 1,
+    signal: new AbortController().signal,
+    emit: (draft) => {
+      asked.push(draft.requestId);
+    },
+    resolved: () => undefined,
+    fail: () => undefined,
+  };
+  return { turn, asked };
+}
+
+/** A realpath held until the test lets it go. */
+function heldRealPath(): { realPath: RealPath; release: () => void } {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  return {
+    realPath: async (path) => {
+      await gate;
+      return realpath(path);
+    },
+    release,
+  };
+}
+
+describe('tooling files', () => {
+  it('ask every time: a session approval does not cover them', async () => {
+    const fake = new FakeProvider({
+      script: () => [edit('package.json'), edit('package.json')],
+      timeouts: { permissionMs: 2_000, interruptMs: 100, disposeMs: 100 },
+    });
+    const session = await fake.startSession({ cwd: ROOT, permissionMode: 'trust-project' });
+    let asked = 0;
+    session.onEvent((event) => {
+      if (event.type !== 'permission-request') return;
+      asked += 1;
+      queueMicrotask(() => {
+        session.replyPermission(event.requestId, 'allow-session');
+      });
+    });
+    await session.send({ text: 'go' }).finished;
+    await session.close();
+    expect(asked).toBe(2);
+  });
+});
+
+describe('a mode switch during the link check', () => {
+  it('refuses an outside edit started in dont-ask once the chat leaves dont-ask', async () => {
+    const { realPath, release } = heldRealPath();
+    const broker = new PermissionBroker(ROOT, 60_000, realPath, 'dont-ask');
+    const { turn } = fakeTurn();
+    const answer = broker.request(turn, {
+      toolName: 'Edit',
+      input: {},
+      paths: [join(BASE, 'outside', 'secret')],
+      action: 'edit-file',
+    });
+    broker.setMode('trust-project');
+    release();
+    expect(await answer).toMatchObject({ allow: false });
+  });
+
+  it('asks for an edit started in trust-project once the chat always asks', async () => {
+    const { realPath, release } = heldRealPath();
+    const broker = new PermissionBroker(ROOT, 60_000, realPath, 'trust-project');
+    const { turn, asked } = fakeTurn();
+    void broker.request(turn, {
+      toolName: 'Edit',
+      input: {},
+      paths: ['src/a.tsx'],
+      action: 'edit-file',
+    });
+    broker.setMode('always-ask');
+    release();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(asked).toHaveLength(1);
+    broker.clear('done');
   });
 });

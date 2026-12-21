@@ -1,5 +1,5 @@
-import { realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { lstat, realpath } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
   hasHiddenCharacters,
@@ -15,7 +15,13 @@ import {
 
 import { ProviderError } from './errors.ts';
 import { type PermissionAction, runsWithoutAsking } from './permission-policy.ts';
-import { isInsideFolder, isProtectedPath, PROTECTED_FOLDERS } from './project-paths.ts';
+import {
+  isInsideFolder,
+  isProtectedPath,
+  isToolingPath,
+  PROTECTED_FOLDERS,
+} from './project-paths.ts';
+import { shellPaths } from './shell-scope.ts';
 
 export { isInsideFolder, isProtectedPath } from './project-paths.ts';
 
@@ -44,8 +50,7 @@ export interface PermissionRequest {
   readonly grantKey?: string;
   /**
    * What the call does, so the session's permission mode can let it run without asking. Left
-   * out, the call counts as `other`: it runs unasked only in `trust-project` (when it names
-   * paths, all inside the project) and in `dont-ask`.
+   * out, the call counts as `other`: it runs unasked only in `dont-ask`.
    */
   readonly action?: PermissionAction;
 }
@@ -200,34 +205,127 @@ async function linksIntoProtected(
   return false;
 }
 
+/** `check`, or `fallback` when it fails or gives no answer within `limitMs`. */
+async function withinLimit(
+  check: () => Promise<boolean>,
+  fallback: boolean,
+  limitMs: number,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<boolean>((done) => {
+    timer = setTimeout(() => {
+      done(fallback);
+    }, limitMs);
+    if (typeof timer === 'object') timer.unref();
+  });
+  try {
+    return await Promise.race([check().catch(() => fallback), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const isLink = (path: string): Promise<boolean> =>
+  lstat(path).then(
+    (stats) => stats.isSymbolicLink(),
+    () => false,
+  );
+
+/**
+ * Where `path` really leads: links and junctions resolved through its nearest existing
+ * ancestor. Null when nothing on the path exists or a missing part is a dangling link, whose
+ * target a write would create wherever it points.
+ */
+async function realTarget(path: string, realPath: RealPath): Promise<string | null> {
+  let current = path;
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return resolve(await realPath(current), ...rest);
+    } catch (error) {
+      if (!MISSING.has(errorCode(error))) throw error;
+      if (await isLink(current)) return null;
+      const parent = dirname(current);
+      if (parent === current) return null;
+      rest.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function allResolveInside(
+  projectPath: string,
+  paths: readonly string[],
+  realPath: RealPath,
+): Promise<boolean> {
+  const root = await realTarget(resolve(projectPath), realPath);
+  if (root === null) return false;
+  for (const path of paths) {
+    const real = await realTarget(resolve(projectPath, path), realPath);
+    if (real === null || !isWithin(root, real) || isProtectedPath(real, root)) return false;
+  }
+  return true;
+}
+
+async function anyRealTooling(
+  projectPath: string,
+  paths: readonly string[],
+  realPath: RealPath,
+): Promise<boolean> {
+  const root = await realTarget(resolve(projectPath), realPath);
+  if (root === null) return true;
+  for (const path of paths) {
+    const real = await realTarget(resolve(projectPath, path), realPath);
+    if (real === null || isToolingPath(real, root)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when a path names a file the dev server or the package tooling runs (see
+ * `isToolingPath`), by its text or, followed through links, by where it really leads. True as
+ * well when the check cannot answer within `limitMs`, so the call asks.
+ */
+export function reachesToolingFile(
+  projectPath: string,
+  paths: readonly string[],
+  realPath: RealPath = realpath,
+  limitMs = LINK_CHECK_MS,
+): Promise<boolean> {
+  if (paths.length === 0) return Promise.resolve(false);
+  if (paths.some((path) => isToolingPath(path, projectPath))) return Promise.resolve(true);
+  return withinLimit(() => anyRealTooling(projectPath, paths, realPath), true, limitMs);
+}
+
+/**
+ * True when every path, followed through links and junctions, really lies inside the project's
+ * real folder and outside its `.git` and `.frisket`. False when one leads outside or into them, is a dangling link, or the check cannot answer (an
+ * error other than a missing part, or no answer within `limitMs`), so the call asks.
+ */
+export function resolvesInsideProject(
+  projectPath: string,
+  paths: readonly string[],
+  realPath: RealPath = realpath,
+  limitMs = LINK_CHECK_MS,
+): Promise<boolean> {
+  if (paths.length === 0) return Promise.resolve(true);
+  return withinLimit(() => allResolveInside(projectPath, paths, realPath), false, limitMs);
+}
+
 /**
  * True when a path reaches into the project's `.git` or `.frisket` folder through a link or
  * junction: its nearest existing ancestor, with links resolved, lies in one of their real paths.
  * When the check cannot answer (an error other than a missing part, or no answer within
  * `limitMs`, say a link to a hung mount) it returns true, so the call asks.
  */
-export async function reachesProtectedFolder(
+export function reachesProtectedFolder(
   projectPath: string,
   paths: readonly string[],
   realPath: RealPath = realpath,
   limitMs = LINK_CHECK_MS,
 ): Promise<boolean> {
-  if (paths.length === 0) return false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<boolean>((done) => {
-    timer = setTimeout(() => {
-      done(true);
-    }, limitMs);
-    if (typeof timer === 'object') timer.unref();
-  });
-  try {
-    return await Promise.race([
-      linksIntoProtected(projectPath, paths, realPath).catch(() => true),
-      timeout,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  if (paths.length === 0) return Promise.resolve(false);
+  return withinLimit(() => linksIntoProtected(projectPath, paths, realPath), true, limitMs);
 }
 
 /** The text a person must read before approving: the command, or the path a file tool writes. */
@@ -285,30 +383,67 @@ export class PermissionBroker {
     if (turn.signal.aborted || request.signal?.aborted === true) {
       return Promise.resolve(deny('the turn was interrupted'));
     }
+    // Read once: a switch while the link check runs must not judge the call by a mode that
+    // never saw its paths.
+    const mode = this.currentMode;
     // Only the mode that never asks lets a call reach outside the project folder.
     const outside = request.paths?.find((path) => !isInsideFolder(this.projectPath, path));
-    if (outside !== undefined && this.currentMode !== 'dont-ask') {
+    if (outside !== undefined && mode !== 'dont-ask') {
       return Promise.resolve(deny(`${outside} is outside the project folder`));
     }
-    return this.decide(turn, request);
+    return this.decide(turn, request, mode);
+  }
+
+  /** The paths a shell command names, for `trust-project` to follow before it runs unasked. */
+  private commandPaths(request: PermissionRequest): string[] {
+    const preview = request.preview;
+    if (request.action !== 'run-command' || preview?.kind !== 'command') return [];
+    return shellPaths(preview.command, this.projectPath) ?? [];
+  }
+
+  /**
+   * True when `mode` lets the call run without asking. Outside `dont-ask` a file the tooling runs
+   * always asks, and in `trust-project` a command's paths must also stay inside once followed.
+   */
+  private runsUnasked(
+    mode: PermissionMode,
+    request: PermissionRequest,
+    paths: readonly string[],
+    found: { readonly tooling: boolean; readonly commandInside: boolean },
+  ): boolean {
+    if (mode === 'dont-ask') return true;
+    if (found.tooling) return false;
+    if (mode === 'trust-project' && request.action === 'run-command' && !found.commandInside) {
+      return false;
+    }
+    return runsWithoutAsking(mode, { ...request, paths }, this.projectPath);
   }
 
   private async decide(
     turn: PermissionTurn,
     request: PermissionRequest,
+    mode: PermissionMode,
   ): Promise<PermissionAnswer> {
     const paths = request.paths ?? [];
+    const commandPaths = this.commandPaths(request);
     const check = { turnId: turn.turnId, cancelled: null as string | null };
     this.checking.add(check);
     let touchesProtected: boolean;
+    let found: { tooling: boolean; commandInside: boolean };
     try {
+      const inside = paths.filter((path) => isInsideFolder(this.projectPath, path));
+      // The three checks run side by side, so the whole wait stays within one link check cap.
+      const [linksProtected, tooling, commandInside] = await Promise.all([
+        reachesProtectedFolder(this.projectPath, paths, this.realPath),
+        reachesToolingFile(this.projectPath, [...inside, ...commandPaths], this.realPath),
+        // A command's paths are read as words; followed through links they must stay inside too.
+        resolvesInsideProject(this.projectPath, commandPaths, this.realPath),
+      ]);
       // Judged by text only inside the project: outside it (dont-ask) a folder named `.git` or a
-      // short name belongs to someone else, and links into this project are caught below.
+      // short name belongs to someone else, and links into this project are caught above.
       touchesProtected =
-        paths.some(
-          (path) =>
-            isInsideFolder(this.projectPath, path) && isProtectedPath(path, this.projectPath),
-        ) || (await reachesProtectedFolder(this.projectPath, paths, this.realPath));
+        linksProtected || inside.some((path) => isProtectedPath(path, this.projectPath));
+      found = { tooling, commandInside };
     } finally {
       this.checking.delete(check);
     }
@@ -317,11 +452,18 @@ export class PermissionBroker {
     if (turn.signal.aborted || request.signal?.aborted === true) {
       return deny('the turn was interrupted');
     }
+    // The mode may have changed during the check: the call is judged by both, the stricter wins.
+    const now = this.currentMode;
+    const outside = paths.find((path) => !isInsideFolder(this.projectPath, path));
+    if (outside !== undefined && now !== 'dont-ask') {
+      return deny(`${outside} is outside the project folder`);
+    }
     // The session's mode may let the call run without asking; never one that touches .git or
     // .frisket, which asks in every mode.
     if (
       !touchesProtected &&
-      runsWithoutAsking(this.currentMode, { ...request, paths }, this.projectPath)
+      this.runsUnasked(mode, request, paths, found) &&
+      this.runsUnasked(now, request, paths, found)
     ) {
       return { allow: true };
     }
@@ -329,7 +471,9 @@ export class PermissionBroker {
     const preview = request.preview === undefined ? undefined : boundPreview(request.preview);
     // A path that does not read as what it is never rides on an earlier approval.
     const unreadablePath = paths.some(hasHiddenCharacters);
-    const grant = touchesProtected || unreadablePath ? null : this.grantKey(request, scope);
+    // A tooling file asks every time outside dont-ask: no session approval covers it.
+    const grant =
+      touchesProtected || unreadablePath || found.tooling ? null : this.grantKey(request, scope);
     if (grant !== null && this.allowed.has(grant)) {
       return { allow: true };
     }
