@@ -61,6 +61,7 @@ import {
   ProposalsListResultSchema,
 } from './proposals.ts';
 import {
+  PermissionModeSchema,
   SettingsGetParamsSchema,
   SettingsGetResultSchema,
   SettingsUpdateParamsSchema,
@@ -104,6 +105,8 @@ export const SessionStartParamsSchema = z.object({
   projectId: ProjectIdSchema.optional(),
   /** With a project: start a new conversation instead of continuing the saved one. */
   fresh: z.boolean().optional(),
+  /** Which tool calls ask first in this session; the settings' default when left out. */
+  permissionMode: PermissionModeSchema.optional(),
 });
 export const SessionStartResultSchema = z.object({
   sessionId: z.string(),
@@ -161,6 +164,16 @@ export const SessionPermissionReplyParamsSchema = z.object({
 });
 
 export const SessionRefParamsSchema = z.object({ sessionId: z.string() });
+
+/**
+ * Changes which tool calls ask first in one open session (the composer's mode menu). It applies
+ * from the session's next tool call, also in a running turn; a request already waiting keeps
+ * waiting for its answer. Switching to `always-ask` forgets the session's earlier approvals.
+ */
+export const SessionSetPermissionModeParamsSchema = z.object({
+  sessionId: z.string(),
+  mode: PermissionModeSchema,
+});
 export const AckResultSchema = EmptySchema;
 
 /**
@@ -175,6 +188,10 @@ export const METHODS = {
   'session.send': { params: SessionSendParamsSchema, result: SessionSendResultSchema },
   'session.interrupt': { params: SessionRefParamsSchema, result: AckResultSchema },
   'session.close': { params: SessionRefParamsSchema, result: AckResultSchema },
+  'session.setPermissionMode': {
+    params: SessionSetPermissionModeParamsSchema,
+    result: AckResultSchema,
+  },
   'toolchain.detect': {
     params: ToolchainDetectParamsSchema,
     result: ToolchainDetectResultSchema,

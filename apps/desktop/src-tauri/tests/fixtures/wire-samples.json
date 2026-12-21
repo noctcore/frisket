@@ -193,6 +193,16 @@
     {
       "v": 1,
       "kind": "request",
+      "id": "r11",
+      "method": "session.setPermissionMode",
+      "params": {
+        "sessionId": "s1",
+        "mode": "dont-ask"
+      }
+    },
+    {
+      "v": 1,
+      "kind": "request",
       "id": "r7",
       "method": "projects.create",
       "params": {
