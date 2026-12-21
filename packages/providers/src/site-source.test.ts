@@ -2,7 +2,13 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { applyEdits, importIsPlain, isSiteSourcePath, styledTextIsPlain } from './site-source.ts';
+import {
+  applyEdits,
+  isSiteSourcePath,
+  localStylesheet,
+  styledFileLoads,
+  styledTextIsPlain,
+} from './site-source.ts';
 import {
   ASKING_PAGES,
   ASKING_STYLESHEETS,
@@ -80,11 +86,23 @@ describe('styledTextIsPlain', () => {
     expect(ASKING_PAGES.filter((text) => styledTextIsPlain(PAGE, text, ROOT))).toEqual([]);
   });
 
-  it('lets an import load only Tailwind or a CSS file in the source', () => {
-    expect(importIsPlain('./tokens.css', SHEET, ROOT)).toBe(true);
-    expect(importIsPlain('../x.css', SHEET, ROOT)).toBe(true);
-    expect(importIsPlain('../../frisket/x.css', SHEET, ROOT)).toBe(false);
-    expect(importIsPlain('./notes.txt', SHEET, ROOT)).toBe(false);
+  it('lets an import or a link load only Tailwind or a CSS file in the source', () => {
+    expect(localStylesheet('./tokens.css', SHEET, ROOT)).toBe(
+      resolve(ROOT, 'app/src/styles/tokens.css'),
+    );
+    expect(localStylesheet('../x.css', SHEET, ROOT)).toBe(resolve(ROOT, 'app/src/x.css'));
+    expect(localStylesheet('../../frisket/x.css', SHEET, ROOT)).toBeNull();
+    expect(localStylesheet('./notes.txt', SHEET, ROOT)).toBeNull();
+  });
+
+  it('names the local stylesheets a file loads, for the broker to follow through links', () => {
+    expect(styledFileLoads(SHEET, "@import 'tailwindcss';\n@import './a.css';", ROOT)).toEqual([
+      resolve(ROOT, 'app/src/styles/a.css'),
+    ]);
+    expect(
+      styledFileLoads(PAGE, '<link rel="stylesheet" href="./src/styles/a.css">', ROOT),
+    ).toEqual([resolve(ROOT, 'app/src/styles/a.css')]);
+    expect(styledFileLoads(PAGE, '<link rel="icon" href="/favicon.svg">', ROOT)).toEqual([]);
   });
 });
 
