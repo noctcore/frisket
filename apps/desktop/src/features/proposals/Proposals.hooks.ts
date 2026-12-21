@@ -2,6 +2,7 @@ import type { ProposalView } from '@frisket/contracts';
 import { type RefObject, useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
+import { isTypingTarget } from '../../lib/typing-target.ts';
 import { detectOs } from '../first-boot/install-commands.ts';
 import { platformString } from '../first-boot/FirstBoot.hooks.ts';
 import {
@@ -56,13 +57,6 @@ export function useProposals(client: SidecarClient, projectId: string | null): P
       }),
     };
   }, [state, store, projectId]);
-}
-
-/** True for a key press that lands where the person is typing. */
-export function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
 }
 
 /** The Apply shortcut as the platform writes it. */

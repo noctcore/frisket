@@ -2,6 +2,7 @@ import type { ProofDevice } from '@frisket/core';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
+import { isTypingTarget } from '../../lib/typing-target.ts';
 import { type DevServerView, useDevServer } from './DevServer.hooks.ts';
 import {
   moveDevice,
@@ -97,6 +98,10 @@ function useSelectShortcut(active: boolean, toggle: () => void): void {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.code !== SELECT_SHORTCUT.code || !event.altKey || event.defaultPrevented) return;
       if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      // Where the person is typing (or composing, or holding AltGr for a character) the key is
+      // theirs: Option+S types a letter on a Mac and AltGr+S one on Windows.
+      if (event.isComposing || isTypingTarget(event.target)) return;
+      if (event.getModifierState('AltGraph')) return;
       event.preventDefault();
       toggle();
     };
