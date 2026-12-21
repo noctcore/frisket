@@ -107,7 +107,13 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel border border-line bg-surface px-3 py-2 shadow-panel">
         <SegmentedControl label="View" size="sm" options={VIEWS} value={view} onChange={setView} />
         {view === 'preview' ? (
-          <Tooltip content={`Pick elements in the proofs (${SELECT_SHORTCUT.label})`}>
+          <Tooltip
+            content={
+              held
+                ? 'Comment keeps Select on while it runs'
+                : `Pick elements in the proofs (${SELECT_SHORTCUT.label})`
+            }
+          >
             {(trigger) => (
               <Button
                 size="sm"
@@ -125,7 +131,9 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
                 {...trigger}
               >
                 Select
-                <span className="text-ink-2">{selecting ? 'On' : 'Off'}</span>
+                <span className="inline-block min-w-[3ch] text-left text-ink-2">
+                  {selecting ? 'On' : 'Off'}
+                </span>
               </Button>
             )}
           </Tooltip>
