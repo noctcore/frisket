@@ -16,7 +16,7 @@ export function ProposalNoteLine({ note }: { readonly note: ProposalNote }) {
       }
     >
       <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-      <span className="min-w-0">{note.text}</span>
+      <span className="wrap-anywhere min-w-0">{note.text}</span>
     </p>
   );
 }

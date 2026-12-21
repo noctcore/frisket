@@ -66,7 +66,7 @@ function Ending({
       return (
         <div className="flex flex-col items-start gap-2 rounded-node border border-line bg-surface-2 p-3">
           <StatusPill tone="fail">Failed</StatusPill>
-          <p className="text-sm text-ink-2">{failureText(turn)}</p>
+          <p className="wrap-anywhere text-sm text-ink-2">{failureText(turn)}</p>
           {latest && prompt !== null ? (
             <Button
               size="sm"
@@ -136,7 +136,7 @@ export function TurnView({
     }
     const text = part.last ? splitReply(part.text).body : part.text;
     return text.trim().length === 0 ? null : (
-      <p key={key} className="max-w-[72ch] whitespace-pre-wrap text-md text-ink">
+      <p key={key} className="max-w-[72ch] wrap-anywhere whitespace-pre-wrap text-md text-ink">
         {text.trim()}
       </p>
     );
@@ -161,7 +161,7 @@ export function TurnView({
           className={
             // A command about an element takes the full width, so its chip never pushes it out.
             turn.request === null
-              ? 'ml-6 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5'
+              ? 'ml-6 min-w-0 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5'
               : 'ml-6 min-w-0 self-stretch rounded-node bg-surface-3 px-3.5 py-2.5'
           }
         >
@@ -171,7 +171,9 @@ export function TurnView({
           ) : (
             <SelectionChip context={turn.request.selection} />
           )}
-          <p className="max-w-[72ch] whitespace-pre-wrap text-md text-ink">{turn.prompt}</p>
+          <p className="max-w-[72ch] wrap-anywhere whitespace-pre-wrap text-md text-ink">
+            {turn.prompt}
+          </p>
         </div>
       )}
       <h3 className="sr-only">Agent</h3>

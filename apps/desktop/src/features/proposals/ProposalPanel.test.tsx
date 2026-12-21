@@ -116,6 +116,13 @@ const panel = () => screen.getByRole('region', { name: 'Proposal' });
 const announced = () => panel().querySelector('[aria-live="polite"]')?.textContent ?? '';
 
 describe('ProposalPanel', () => {
+  it('wraps a quoted request of long unbroken URLs inside the column', async () => {
+    const url = `https://cdn.discordapp.com/attachments/1234567890/987654321/${'a'.repeat(120)}.png?ex=1`;
+    mount({}, { ...PROPOSAL, prompt: `Match ${url} and ${url}` });
+    const quoted = await screen.findByText(`Match ${url} and ${url}`);
+    expect(quoted.closest('p')?.classList.contains('wrap-anywhere')).toBe(true);
+  });
+
   it('renders added, deleted, changed and renamed files with +/- gutters and spoken words', async () => {
     mount();
     const list = await screen.findByRole('list', { name: 'Changed files' });
