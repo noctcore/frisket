@@ -116,6 +116,29 @@ const panel = () => screen.getByRole('region', { name: 'Proposal' });
 const announced = () => panel().querySelector('[aria-live="polite"]')?.textContent ?? '';
 
 describe('ProposalPanel', () => {
+  it('wraps a long sidecar error inside the column', async () => {
+    const long = `refused at ${'x'.repeat(160)}`;
+    const { user } = mount({
+      'proposals.apply': () => {
+        throw new SidecarRequestError('project-error', long);
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: /^Apply/ }));
+    const shown = await screen.findAllByText(long, { exact: false });
+    const notice = shown.find((element) => element.closest('[aria-live]') === null);
+    expect(notice?.classList.contains('wrap-anywhere')).toBe(true);
+  });
+
+  it('wraps a load error inside the column', async () => {
+    mount({
+      'proposals.list': () => {
+        throw new Error(`no read ${'y'.repeat(160)}`);
+      },
+    });
+    const text = await screen.findByText(/The proposals could not be read/);
+    expect(text.classList.contains('wrap-anywhere')).toBe(true);
+  });
+
   it('wraps a quoted request of long unbroken URLs inside the column', async () => {
     const url = `https://cdn.discordapp.com/attachments/1234567890/987654321/${'a'.repeat(120)}.png?ex=1`;
     mount({}, { ...PROPOSAL, prompt: `Match ${url} and ${url}` });
@@ -232,6 +255,9 @@ describe('ProposalPanel', () => {
       name: /You edited files after this change/,
     });
     expect(document.activeElement).toBe(question);
+    expect(within(question).getByText('app/src/Hero.tsx').classList.contains('wrap-anywhere')).toBe(
+      true,
+    );
     // While the question is open only its own two answers act on the proposal.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: /^Compare/ }).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Discard' }).disabled).toBe(true);

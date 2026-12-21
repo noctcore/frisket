@@ -353,6 +353,15 @@ describe('AgentPanel', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
   });
 
+  it('lets the starter prompts wrap inside the column', () => {
+    setup();
+    const nav = screen.getByRole('navigation', { name: 'Ways to start' });
+    const labels = within(nav)
+      .getAllByRole('button')
+      .map((button) => button.querySelector('span'));
+    expect(labels.filter((label) => !label?.classList.contains('wrap-anywhere'))).toEqual([]);
+  });
+
   it('says why the project folder could not be opened', () => {
     setup(null, 'The project folder is gone.');
     expect(
@@ -506,7 +515,10 @@ describe('AgentPanel', () => {
   it('shows why a prompt was refused and gives it back to the composer', async () => {
     const { ask, field } = setup(CWD, null, 'The agent is busy.');
     await ask('Make the header calmer');
-    expect(await screen.findByText('The agent is busy.')).toBeTruthy();
+    // A long unbroken error wraps inside the column instead of pushing it wider.
+    expect(
+      (await screen.findByText('The agent is busy.')).classList.contains('wrap-anywhere'),
+    ).toBe(true);
     expect(field().value).toBe('Make the header calmer');
     expect(field().getAttribute('aria-describedby')).toContain('agent-error');
   });
