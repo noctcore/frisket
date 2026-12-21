@@ -1,4 +1,4 @@
-import type { ModelDescriptor, PermissionDecision } from '@frisket/contracts';
+import type { ModelDescriptor, PermissionDecision, PermissionMode } from '@frisket/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -33,6 +33,18 @@ export interface ChatSegment {
   readonly divider?: string | null;
 }
 
+export interface ChatPermissions {
+  /**
+   * Which tool calls ask first in this chat: the composer's choice, else the mode the session
+   * started in, else the settings' default. Null while settings still load.
+   */
+  readonly mode: PermissionMode | null;
+  /** Change the chat's mode; an open session switches from its next tool call. */
+  readonly onChange: (mode: PermissionMode) => void;
+  /** False in the mode that always asks, where no approval outlives its call. */
+  readonly allowSession: boolean;
+}
+
 export interface AgentChat {
   readonly sidecar: SidecarStatus | null;
   readonly segments: readonly ChatSegment[];
@@ -55,8 +67,8 @@ export interface AgentChat {
   setModel: (model: string) => void;
   /** The open request that is denied first, if any. */
   readonly openPermission: PermissionBlock | null;
-  /** False in the mode that always asks, where no approval outlives its call. */
-  readonly allowSession: boolean;
+  /** The chat's permission mode and what it allows. */
+  readonly permissions: ChatPermissions;
   /** Answer a permission request of the current session; rejects when the sidecar refused. */
   replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>;
   /**
@@ -191,6 +203,10 @@ export function useAgentChat(
     models,
   );
   const model = current?.startParams.model ?? chosenModel ?? defaultModel;
+  const permissionMode =
+    (cwd === null ? undefined : state.modeChoices[cwd]) ??
+    current?.startParams.permissionMode ??
+    (settings.status === 'ready' ? settings.settings.permissionMode : null);
 
   const send = useCallback(
     async (text: string, request?: CommandRequest, startModel?: string): Promise<boolean> => {
@@ -217,6 +233,7 @@ export function useAgentChat(
                     ...(projectId === null ? {} : { projectId }),
                     ...(projectId !== null && startedOver ? { fresh: true } : {}),
                     ...(useModel === null ? {} : { model: useModel }),
+                    ...(permissionMode === null ? {} : { permissionMode }),
                   }),
             // A command keeps its own draft; only the composer's prompt is handed back.
             request === undefined ? text : undefined,
@@ -235,7 +252,17 @@ export function useAgentChat(
         return false;
       }
     },
-    [cwd, current, model, projectId, startedOver, store],
+    [cwd, current, model, permissionMode, projectId, startedOver, store],
+  );
+
+  const setPermissionMode = useCallback(
+    (mode: PermissionMode) => {
+      if (cwd === null) return;
+      store.chooseMode(cwd, mode).catch((error: unknown) => {
+        setStartError(messageOf(error));
+      });
+    },
+    [cwd, store],
   );
 
   // The request that times out first, for the panel's one reminder before the deadline.
@@ -250,6 +277,16 @@ export function useAgentChat(
       await store.replyPermission(current.sessionId, requestId, decision);
     },
     [current, store],
+  );
+
+  const permissions = useMemo(
+    () => ({
+      mode: permissionMode,
+      onChange: setPermissionMode,
+      // Offered only once the chat's mode keeps approvals: never while settings still load.
+      allowSession: permissionMode !== null && permissionMode !== 'always-ask',
+    }),
+    [permissionMode, setPermissionMode],
   );
 
   const takeStartPrompt = useCallback(
@@ -286,6 +323,8 @@ export function useAgentChat(
     }
     if (cwd !== null) {
       store.setConversation(cwd, null);
+      // A new chat starts in the settings' default mode again.
+      void store.chooseMode(cwd, null);
       store.clearStartFailure(cwd);
       store.startOver(cwd);
     }
@@ -307,8 +346,7 @@ export function useAgentChat(
     modelLocked: current !== null,
     setModel: setChosenModel,
     openPermission,
-    // Offered only once settings say the mode keeps approvals: never while they still load.
-    allowSession: settings.status === 'ready' && settings.settings.permissionMode !== 'always-ask',
+    permissions,
     replyPermission,
     send,
     interrupt,

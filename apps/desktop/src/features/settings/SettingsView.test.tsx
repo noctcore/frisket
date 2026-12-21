@@ -164,7 +164,7 @@ describe('the agent section', () => {
       within(modes)
         .getAllByRole('radio')
         .map((radio) => radio.getAttribute('value')),
-    ).toEqual(['always-ask', 'ask-before-shell', 'trust-project']);
+    ).toEqual(['always-ask', 'ask-before-shell', 'trust-project', 'dont-ask']);
     expect(
       screen
         .getByRole('switch', { name: 'Allow an API key from the environment' })
@@ -217,6 +217,27 @@ describe('the agent section', () => {
       'checked',
       true,
     );
+  });
+
+  it("saves Don't ask only after its warning is confirmed", async () => {
+    const { user, updates } = await setup();
+    await user.click(screen.getByRole('radio', { name: /Don't ask/ }));
+    const dialog = await screen.findByRole('dialog', { name: "Turn on Don't ask?" });
+    expect(dialog.textContent).toContain('outside the project folder');
+    // Cancel is focused first, so Enter never turns it on by accident.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(updates()).toEqual([]);
+    expect(screen.getByRole('radio', { name: /Ask before commands/ })).toHaveProperty(
+      'checked',
+      true,
+    );
+    await user.click(screen.getByRole('radio', { name: /Don't ask/ }));
+    await user.click(await screen.findByRole('button', { name: "Turn on Don't ask" }));
+    await waitFor(() => {
+      expect(updates()).toEqual([{ permissionMode: 'dont-ask' }]);
+    });
   });
 
   it('defaults to propose first, explains both proposal modes inline and saves Apply directly', async () => {

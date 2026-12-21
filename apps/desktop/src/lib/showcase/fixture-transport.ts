@@ -118,6 +118,8 @@ export function createFixtureTransport({ theme, proposalWaiting }: ShowcaseMode)
         return { lines: [], skippedLines: 0 };
       case 'session.start':
         return { sessionId: 'showcase-session' };
+      case 'session.setPermissionMode':
+        return {};
       case 'proposals.list':
         return { proposals };
       case 'proposals.compare':

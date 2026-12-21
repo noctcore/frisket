@@ -183,6 +183,36 @@ describe('SessionStore', () => {
     });
   });
 
+  it("switches an open chat's mode, keeps it through a restart and forgets it on New chat", async () => {
+    const { store, push, calls } = fakeSidecar({ 'session.setPermissionMode': () => ({}) });
+    const id = await store.start({ ...START, permissionMode: 'ask-before-shell' });
+    store.setConversation(START.cwd, id);
+    await store.chooseMode(START.cwd, 'dont-ask');
+    expect(calls.filter(([method]) => method === 'session.setPermissionMode')).toEqual([
+      ['session.setPermissionMode', { sessionId: id, mode: 'dont-ask' }],
+    ]);
+    push('status', { state: 'restarting', attempt: 1 });
+    await store.resume(id);
+    expect(calls.filter(([method]) => method === 'session.start').at(-1)?.[1]).toEqual({
+      ...START,
+      permissionMode: 'dont-ask',
+    });
+    await store.chooseMode(START.cwd, null);
+    expect(store.getSnapshot().modeChoices).toEqual({});
+  });
+
+  it('keeps no mode choice when the open session refused the switch', async () => {
+    const { store } = fakeSidecar({
+      'session.setPermissionMode': () => {
+        throw new Error('no open session');
+      },
+    });
+    const id = await store.start(START);
+    store.setConversation(START.cwd, id);
+    await expect(store.chooseMode(START.cwd, 'dont-ask')).rejects.toThrow(/no open session/);
+    expect(store.getSnapshot().modeChoices).toEqual({});
+  });
+
   it('starts one session when resume is called twice in a row', async () => {
     const { store, push, calls } = fakeSidecar();
     const id = await store.start(START);

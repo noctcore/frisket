@@ -6,7 +6,8 @@ import type { DesktopOs } from '../first-boot/install-commands.ts';
 export const PERMISSION_COPY: Record<PermissionMode, { label: string; description: string }> = {
   'always-ask': {
     label: 'Ask before every change',
-    description: 'Every file edit and every command waits for your yes.',
+    description:
+      'Every file edit and every command waits for your yes, and each yes covers one step.',
   },
   'ask-before-shell': {
     label: 'Ask before commands',
@@ -16,14 +17,28 @@ export const PERMISSION_COPY: Record<PermissionMode, { label: string; descriptio
   'trust-project': {
     label: 'Trust this project',
     description:
-      'Edits and commands inside the project folder run without asking. Anything outside it still asks.',
+      'Edits, and commands that plainly stay in the project folder, run without asking. Installs, builds, web requests and anything outside the folder still ask.',
   },
+  'dont-ask': {
+    label: "Don't ask",
+    description:
+      "Every edit and command runs without asking, also outside the project folder. Only a write into the project's .git or .frisket folder still asks.",
+  },
+};
+
+/** The short name of each mode, for the composer's mode menu. */
+export const PERMISSION_SHORT: Record<PermissionMode, string> = {
+  'always-ask': 'Ask every change',
+  'ask-before-shell': 'Ask for commands',
+  'trust-project': 'Trust project',
+  'dont-ask': "Don't ask",
 };
 
 export const PERMISSION_ORDER: readonly PermissionMode[] = [
   'always-ask',
   'ask-before-shell',
   'trust-project',
+  'dont-ask',
 ];
 
 /** Each proposal mode in plain words: whether a change waits for review before it is committed. */

@@ -1,6 +1,7 @@
 import type {
   FileEditOperation,
   PermissionGrantScope,
+  PermissionMode,
   PermissionOutcome,
   PermissionPreview,
   ProviderErrorCode,
@@ -179,6 +180,11 @@ export interface SessionsState {
    * command field start it the same way.
    */
   readonly modelChoices: Readonly<Record<string, string>>;
+  /**
+   * The permission mode chosen in the composer for each place's chat. It holds for the chat's
+   * sessions (a restart resumes with it) until New chat, which goes back to the settings' default.
+   */
+  readonly modeChoices: Readonly<Record<string, PermissionMode>>;
 }
 
 export interface StartFailure {
@@ -231,7 +237,9 @@ export type SessionAction =
   /** New chat was pressed for a place. */
   | { readonly type: 'started-over'; readonly key: string }
   /** The model chosen for a place's next conversation. */
-  | { readonly type: 'model-chosen'; readonly key: string; readonly model: string };
+  | { readonly type: 'model-chosen'; readonly key: string; readonly model: string }
+  /** The permission mode chosen for a place's chat; null forgets it (New chat). */
+  | { readonly type: 'mode-chosen'; readonly key: string; readonly mode: PermissionMode | null };
 
 export const INITIAL_SESSIONS_STATE: SessionsState = {
   sidecar: null,
@@ -242,6 +250,7 @@ export const INITIAL_SESSIONS_STATE: SessionsState = {
   startFailures: {},
   startedOver: {},
   modelChoices: {},
+  modeChoices: {},
 };
 
 /** True when a closed session can be started again with the same settings. */
@@ -561,7 +570,20 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       return state.modelChoices[action.key] === action.model
         ? state
         : { ...state, modelChoices: { ...state.modelChoices, [action.key]: action.model } };
+    case 'mode-chosen':
+      return setModeChoice(state, action.key, action.mode);
   }
+}
+
+function setModeChoice(
+  state: SessionsState,
+  key: string,
+  mode: PermissionMode | null,
+): SessionsState {
+  if ((state.modeChoices[key] ?? null) === mode) return state;
+  const others = Object.entries(state.modeChoices).filter(([place]) => place !== key);
+  const kept = mode === null ? others : [...others, [key, mode] as const];
+  return { ...state, modeChoices: Object.fromEntries(kept) };
 }
 
 function setStartFailure(

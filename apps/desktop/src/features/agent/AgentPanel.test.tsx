@@ -72,6 +72,7 @@ function setup(
     'session.interrupt': () => ({}),
     'session.close': () => ({}),
     'session.permission-reply': () => ({}),
+    'session.setPermissionMode': () => ({}),
   };
   const transport: SidecarTransport = {
     name: 'test',
@@ -170,7 +171,13 @@ describe('AgentPanel', () => {
     expect(sent('session.start')).toEqual([
       [
         'session.start',
-        { providerId: 'claude', cwd: CWD, systemPrompt: AGENT_SYSTEM_PROMPT, model: 'sonnet' },
+        {
+          providerId: 'claude',
+          cwd: CWD,
+          systemPrompt: AGENT_SYSTEM_PROMPT,
+          model: 'sonnet',
+          permissionMode: 'ask-before-shell',
+        },
       ],
     ]);
     expect(sent('session.send')).toEqual([
@@ -454,6 +461,76 @@ describe('AgentPanel', () => {
     await user.click(screen.getByRole('button', { name: 'New chat' }));
     expect(model.disabled).toBe(false);
     expect(screen.getByText('Ask for a change to this site.')).toBeTruthy();
+  });
+
+  it('starts the chat in the mode its menu shows, the settings default until changed', async () => {
+    const { ask, user, sent } = setup();
+    const mode = await screen.findByRole<HTMLSelectElement>('combobox', {
+      name: 'When to ask you in this chat',
+    });
+    await waitFor(() => {
+      expect(mode.value).toBe('ask-before-shell');
+    });
+    await user.selectOptions(mode, 'trust-project');
+    expect(mode.value).toBe('trust-project');
+    await ask('Hello');
+    expect(sent('session.start')[0]?.[1]).toMatchObject({ permissionMode: 'trust-project' });
+    // Before the session existed the choice went with the start, not as a switch.
+    expect(sent('session.setPermissionMode')).toEqual([]);
+  });
+
+  it("turns on Don't ask for the open chat only after the warning, and marks it", async () => {
+    const { ask, user, sent } = setup();
+    await ask('Hello');
+    const mode = screen.getByRole<HTMLSelectElement>('combobox', {
+      name: 'When to ask you in this chat',
+    });
+    await user.selectOptions(mode, 'dont-ask');
+    const dialog = await screen.findByRole('dialog', { name: "Turn on Don't ask?" });
+    expect(dialog.textContent).toContain('Only this chat changes.');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(mode.value).toBe('ask-before-shell');
+    expect(sent('session.setPermissionMode')).toEqual([]);
+
+    await user.selectOptions(mode, 'dont-ask');
+    await user.click(await screen.findByRole('button', { name: "Turn on Don't ask" }));
+    await waitFor(() => {
+      expect(sent('session.setPermissionMode')).toEqual([
+        ['session.setPermissionMode', { sessionId: RECORDED_SESSION, mode: 'dont-ask' }],
+      ]);
+    });
+    // The marker: the chip reads Don't ask and says what that means to a screen reader.
+    expect(mode.value).toBe('dont-ask');
+    expect(mode.selectedOptions[0]?.textContent).toBe("Don't ask");
+    expect(mode.getAttribute('aria-describedby')).not.toBeNull();
+    const note = document.getElementById(mode.getAttribute('aria-describedby') ?? '');
+    expect(note?.textContent).toContain('runs without asking');
+
+    // Leaving it needs no warning; a new chat goes back to the settings default.
+    await user.selectOptions(mode, 'always-ask');
+    await waitFor(() => {
+      expect(sent('session.setPermissionMode')).toHaveLength(2);
+    });
+    await user.selectOptions(mode, 'dont-ask');
+    await user.click(await screen.findByRole('button', { name: "Turn on Don't ask" }));
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    await waitFor(() => {
+      expect(mode.value).toBe('ask-before-shell');
+    });
+  });
+
+  it('offers a session approval only while the chat keeps approvals', async () => {
+    const { ask, user, push } = setup();
+    await ask('Build the site');
+    const mode = screen.getByRole<HTMLSelectElement>('combobox', {
+      name: 'When to ask you in this chat',
+    });
+    await user.selectOptions(mode, 'always-ask');
+    push([bashRequest()]);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: SESSION_BUTTON })).toBeNull();
   });
 
   it('keeps each project folder to its own conversation', async () => {
