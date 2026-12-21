@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { type FileHandle, lstat, open, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
@@ -21,7 +21,7 @@ import {
   applyEdits,
   isSiteSourcePath,
   STYLED_FILE,
-  stylesRunCode,
+  styledTextIsPlain,
   type TextEdit,
 } from './site-source.ts';
 
@@ -330,13 +330,30 @@ export function resolvesInsideProject(
 /** The most stylesheet text the check reads to work out an edit's result. */
 const MAX_STYLE_BYTES = 1_048_576;
 
+/**
+ * A small file's text, read through one handle so what is checked is what was measured. Null
+ * when it is not a file, is larger than the cap, or cannot be read.
+ */
 async function readSmallText(path: string): Promise<string | null> {
+  let handle: FileHandle | undefined;
   try {
-    const stats = await stat(path);
+    handle = await open(path, 'r');
+    const stats = await handle.stat();
     if (!stats.isFile() || stats.size > MAX_STYLE_BYTES) return null;
-    return await readFile(path, 'utf8');
+    // One byte over the cap shows a file that grew since the stat.
+    const buffer = Buffer.alloc(MAX_STYLE_BYTES + 1);
+    let length = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+      if (length > MAX_STYLE_BYTES) return null;
+    }
+    return buffer.subarray(0, length).toString('utf8');
   } catch {
     return null;
+  } finally {
+    await handle?.close();
   }
 }
 
@@ -347,18 +364,18 @@ interface EditText {
 }
 
 /** True when the stylesheet an edit leaves behind loads no code on the host. */
-async function styleStaysPlain(real: string, edit: EditText): Promise<boolean> {
+async function styleStaysPlain(real: string, edit: EditText, root: string): Promise<boolean> {
   const preview = edit.preview;
   if (preview?.kind !== 'file-write') return false;
   // A whole new text (Write) is judged as it is; replacements are applied to the file first,
   // so text split across them is caught too.
   if (edit.edits === undefined) {
-    return preview.before === undefined && !stylesRunCode(preview.after);
+    return preview.before === undefined && styledTextIsPlain(real, preview.after, root);
   }
   const current = await readSmallText(real);
   if (current === null) return false;
   const result = applyEdits(current, edit.edits);
-  return result !== null && !stylesRunCode(result);
+  return result !== null && styledTextIsPlain(real, result, root);
 }
 
 async function editsInSource(
@@ -371,7 +388,7 @@ async function editsInSource(
   if (placed === null) return false;
   for (const real of placed.reals) {
     if (!isSiteSourcePath(real, placed.root) || (await isFolder(real))) return false;
-    if (STYLED_FILE.test(real) && !(await styleStaysPlain(real, edit))) return false;
+    if (STYLED_FILE.test(real) && !(await styleStaysPlain(real, edit, placed.root))) return false;
   }
   return true;
 }
@@ -379,7 +396,7 @@ async function editsInSource(
 /**
  * True when an edit may run without asking in the modes that run edits: every path, followed
  * through links, is a file in the site's own source (see `isSiteSourcePath`), not a folder, and
- * a stylesheet it leaves behind loads no code on the host (see `stylesRunCode`). False when the
+ * a stylesheet it leaves behind loads no code on the host (see `styledTextIsPlain`). False when the
  * check cannot answer within `limitMs`, so the call asks.
  */
 export function editStaysInSource(
