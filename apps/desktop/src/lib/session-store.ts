@@ -1,4 +1,4 @@
-import type { PermissionDecision } from '@frisket/contracts';
+import type { PermissionDecision, PermissionMode } from '@frisket/contracts';
 
 import { nowMs } from './clock.ts';
 import { SessionClient, type SessionStartParams } from './session-client.ts';
@@ -108,6 +108,20 @@ export class SessionStore {
     this.dispatch({ type: 'model-chosen', key, model });
   }
 
+  /**
+   * Choose the permission mode of the chat at `key`. An open session switches first (from its
+   * next tool call); the choice is kept only once it did, so a refused switch shows nothing new.
+   * Null forgets the choice, so the next chat starts in the settings' default.
+   */
+  async chooseMode(key: string, mode: PermissionMode | null): Promise<void> {
+    const sessionId = this.state.conversations[key];
+    const session = sessionId === undefined ? undefined : this.state.sessions[sessionId];
+    if (mode !== null && session !== undefined && session.status !== 'closed') {
+      await this.client.setPermissionMode(session.sessionId, mode);
+    }
+    this.dispatch({ type: 'mode-chosen', key, mode });
+  }
+
   /** New chat for the conversation at `key`: hide what was stored and start a new one next. */
   startOver(key: string): void {
     this.dispatch({ type: 'started-over', key });
@@ -174,6 +188,9 @@ export class SessionStore {
     // A restart continues the conversation: a "new chat" asked for the first start is not repeated.
     const params = { ...session.startParams };
     delete params.fresh;
+    // The chat keeps the mode its composer chose after the first start.
+    const mode = this.state.modeChoices[params.cwd];
+    if (mode !== undefined) params.permissionMode = mode;
     const resumed = this.open(params, sessionId).finally(() => {
       this.resuming.delete(sessionId);
     });

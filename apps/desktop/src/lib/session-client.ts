@@ -1,4 +1,9 @@
-import type { MethodParams, PermissionDecision, SessionEvent } from '@frisket/contracts';
+import type {
+  MethodParams,
+  PermissionDecision,
+  PermissionMode,
+  SessionEvent,
+} from '@frisket/contracts';
 
 import { type CommandRequest, isCommentsRequest } from './session-state.ts';
 import type { SidecarClient } from './sidecar-client.ts';
@@ -74,6 +79,11 @@ export class SessionClient {
     decision: PermissionDecision,
   ): Promise<void> {
     await this.sidecar.request('session.permission-reply', { sessionId, requestId, decision });
+  }
+
+  /** Change which tool calls ask first in an open session, from its next tool call on. */
+  async setPermissionMode(sessionId: string, mode: PermissionMode): Promise<void> {
+    await this.sidecar.request('session.setPermissionMode', { sessionId, mode });
   }
 
   async close(sessionId: string): Promise<void> {

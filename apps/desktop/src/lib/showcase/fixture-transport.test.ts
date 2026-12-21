@@ -26,6 +26,7 @@ const SAMPLES: readonly { [M in MethodName]: readonly [M, MethodParams<M>] }[Met
   ['devserver.stop', { projectId }],
   ['transcripts.read', { projectId }],
   ['session.start', { providerId: 'claude', cwd: '/home/demo/Frisket/ledgerly' }],
+  ['session.setPermissionMode', { sessionId: 'showcase-session', mode: 'dont-ask' }],
   ['proposals.list', { projectId }],
   ['proposals.compare', { projectId, proposalId: 'showcase-proposal-1', show: 'pre-turn' }],
   ['proposals.apply', { projectId, proposalId: 'showcase-proposal-1' }],

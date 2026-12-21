@@ -3,6 +3,7 @@ import type { KeyboardEvent, RefObject } from 'react';
 
 import { IconButton } from '../../components/index.ts';
 import { type ModelPickerProps, ModelPicker } from './ModelPicker.tsx';
+import { ModeMenu, type ModeChoice } from './ModeMenu.tsx';
 
 export interface ComposerProps {
   readonly draft: string;
@@ -18,6 +19,7 @@ export interface ComposerProps {
   readonly sending: boolean;
   readonly placeholder: string;
   readonly modelChoice: ModelPickerProps;
+  readonly modeChoice: ModeChoice;
   readonly describedBy?: string;
 }
 
@@ -42,6 +44,7 @@ export function Composer({
   sending,
   placeholder,
   modelChoice,
+  modeChoice,
   describedBy,
 }: ComposerProps) {
   const canSend = !running && !blocked && draft.trim().length > 0;
@@ -71,8 +74,9 @@ export function Composer({
         onKeyDown={onKeyDown}
         className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 text-md text-ink outline-none placeholder:text-ink-3"
       />
-      <div className="flex items-center gap-2 px-2.5 pb-2.5">
+      <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2.5">
         <ModelPicker {...modelChoice} />
+        <ModeMenu choice={modeChoice} />
         <span className="ml-auto" />
         {running ? (
           <IconButton

@@ -172,7 +172,7 @@ export function AgentPanel({
         onRetry: retry,
         retryDisabled: chat.running || chat.sending,
         permission: {
-          allowSession: chat.allowSession,
+          allowSession: chat.permissions.allowSession,
           onReply: chat.replyPermission,
         },
       }}
@@ -305,6 +305,7 @@ export function AgentPanel({
             locked: chat.modelLocked,
             onChange: chat.setModel,
           }}
+          modeChoice={chat.permissions}
           {...describedBy}
         />
       </div>
