@@ -28,7 +28,7 @@ export {
   summarizeInput,
 } from './permission-broker.ts';
 export { type PermissionAction, runsWithoutAsking } from './permission-policy.ts';
-export { shellStaysInside } from './shell-scope.ts';
+export { shellPaths, shellStaysInside } from './shell-scope.ts';
 export {
   DEFAULT_SESSION_TIMEOUTS,
   ProviderSession,
