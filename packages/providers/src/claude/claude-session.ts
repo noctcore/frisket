@@ -12,6 +12,7 @@ import { killChildren, trackChild } from '../process/child-registry.ts';
 import { appendTail, describeStderr } from '../process/redact.ts';
 import { ProviderError } from '../errors.ts';
 import type { PermissionRequest } from '../permission-broker.ts';
+import type { PermissionAction } from '../permission-policy.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
 import type { Options, PermissionResult, query as sdkQuery, SDKUserMessage } from './sdk.ts';
@@ -147,6 +148,12 @@ export function grantOf(
     return { grantScope: 'exact-command', grantKey: `${command}${background}` };
   }
   return { grantScope: FILE_TOOLS.has(toolName) ? 'project-files' : 'tool' };
+}
+
+/** What a CLI tool call does, for the session's permission mode. */
+export function actionOf(toolName: string): PermissionAction {
+  if (toolName === 'Bash') return 'run-command';
+  return FILE_TOOLS.has(toolName) ? 'edit-file' : 'other';
 }
 
 export type ClaudeSessionInit = SessionInit & {
@@ -290,6 +297,7 @@ export class ClaudeSession extends ProviderSession {
       signal,
       ...(preview === undefined ? {} : { preview }),
       ...grantOf(toolName, input),
+      action: actionOf(toolName),
     });
     return answer.allow
       ? { behavior: 'allow', updatedInput: input }
@@ -381,7 +389,10 @@ export class ClaudeSession extends ProviderSession {
       cwd,
       abortController,
       // The project folder is the only directory the CLI may touch without asking; every
-      // request it raises goes to the shell through the session's permission broker.
+      // request it raises goes to the session's permission broker, which applies Frisket's
+      // permission mode. The CLI always runs in its `default` mode: its `bypassPermissions` would
+      // skip `canUseTool` (so no .git or .frisket guard, and no mode change mid turn without a
+      // restart), and its `dontAsk` denies what is not pre-approved, the opposite of ours.
       additionalDirectories: [],
       canUseTool: (toolName, input, { signal, blockedPath }) =>
         this.canUseTool(context, toolName, input, signal, blockedPath),

@@ -6,7 +6,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { isProcessAlive, waitForExit } from '../testing/processes.ts';
 import { ClaudeProvider, type ClaudeProviderDeps } from './claude-provider.ts';
-import { ClaudeSession, grantOf, type QueryFn, toolPaths, toolPreview } from './claude-session.ts';
+import {
+  actionOf,
+  ClaudeSession,
+  grantOf,
+  type QueryFn,
+  toolPaths,
+  toolPreview,
+} from './claude-session.ts';
 import type { Options, PermissionResult, SDKMessage } from './sdk.ts';
 
 const SDK_SESSION = 'sdk-session-1';
@@ -178,7 +185,7 @@ describe('ClaudeSession', () => {
     const session = new ClaudeSession({
       id: 'perm-claude',
       providerId: 'claude',
-      options: { cwd: '/work' },
+      options: { cwd: '/work', permissionMode: 'always-ask' },
       launch: { path: '/bin/claude', runtime: null },
       query,
       env: {},
@@ -200,6 +207,55 @@ describe('ClaudeSession', () => {
     const requests = events.filter((event) => event.type === 'permission-request');
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ toolName: 'Write', projectPath: '/work' });
+  });
+
+  it('applies a mode change to the next tool call of a running turn', async () => {
+    const answers: (PermissionResult | null)[] = [];
+    const holder: { session: ClaudeSession | null } = { session: null };
+    const query = ((params: { options?: Options }) => {
+      const options = params.options ?? {};
+      return (async function* () {
+        yield sdk.init();
+        const ask = options.canUseTool;
+        const running = holder.session;
+        if (ask === undefined || running === null) throw new Error('canUseTool is not set');
+        const call = { signal: new AbortController().signal, toolUseID: 't', requestId: 'q' };
+        // ask-before-shell: the edit runs unasked, the command asks (and is allowed below).
+        answers.push(await ask('Edit', { file_path: 'a.txt' }, call));
+        answers.push(await ask('Bash', { command: 'pnpm build' }, call));
+        running.setPermissionMode('dont-ask');
+        // dont-ask: a command and a path outside the project run unasked.
+        answers.push(await ask('Bash', { command: 'pnpm build' }, call));
+        answers.push(await ask('Read', { file_path: '/elsewhere/b.txt' }, call));
+        yield sdk.success('done');
+      })();
+    }) as unknown as QueryFn;
+    const session = new ClaudeSession({
+      id: 'mode-claude',
+      providerId: 'claude',
+      options: { cwd: '/work' },
+      launch: { path: '/bin/claude', runtime: null },
+      query,
+      env: {},
+    });
+    holder.session = session;
+    const asked: string[] = [];
+    session.onEvent((event) => {
+      if (event.type !== 'permission-request') return;
+      asked.push(event.toolName);
+      session.replyPermission(event.requestId, 'allow-once');
+    });
+    expect(session.permissionMode).toBe('ask-before-shell');
+    expect(await session.send({ text: 'go' }).finished).toMatchObject({ type: 'done' });
+    await session.close();
+    expect(asked).toEqual(['Bash']);
+    expect(answers.map((answer) => answer?.behavior)).toEqual(['allow', 'allow', 'allow', 'allow']);
+  });
+
+  it('tells the broker what each tool does', () => {
+    expect(
+      ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch'].map(actionOf),
+    ).toEqual(['run-command', 'edit-file', 'edit-file', 'edit-file', 'edit-file', 'other']);
   });
 
   it('reads the paths a file tool names', () => {

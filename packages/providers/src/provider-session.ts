@@ -1,5 +1,6 @@
 import type {
   PermissionDecision,
+  PermissionMode,
   ProviderId,
   SessionEvent,
   SessionEventOf,
@@ -74,6 +75,11 @@ export interface SessionOptions {
    * says so in the conversation.
    */
   readonly resumeSessionId?: string;
+  /**
+   * Which tool calls run without asking at the start (default `ask-before-shell`, the settings'
+   * default). {@link ProviderSession.setPermissionMode} changes it later.
+   */
+  readonly permissionMode?: PermissionMode;
 }
 
 /** Upper bounds on waiting for a provider, so a stuck provider cannot hang shutdown. */
@@ -159,7 +165,12 @@ export abstract class ProviderSession {
     this.options = init.options;
     this.now = init.now ?? (() => performance.now());
     this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...init.timeouts };
-    this.permissions = new PermissionBroker(init.options.cwd, this.timeouts.permissionMs);
+    this.permissions = new PermissionBroker(
+      init.options.cwd,
+      this.timeouts.permissionMs,
+      undefined,
+      init.options.permissionMode,
+    );
     this.channel = new EventChannel<SessionEvent>(
       init.onListenerError === undefined ? {} : { onListenerError: init.onListenerError },
     );
@@ -258,9 +269,26 @@ export abstract class ProviderSession {
     this.permissions.reply(requestId, decision, reason);
   }
 
+  /** The permission mode the session's next tool call is judged by. */
+  get permissionMode(): PermissionMode {
+    return this.permissions.mode;
+  }
+
   /**
-   * Forget every "allow for this session" answer, so each later tool call asks again. The shell
-   * calls it when the person switches to the mode that always asks.
+   * Change which tool calls run without asking, from the next tool call on, also in a running
+   * turn. A request already waiting keeps waiting for its answer. Switching to `always-ask`
+   * forgets the session's approvals. Throws `session-closed` after close.
+   */
+  setPermissionMode(mode: PermissionMode): void {
+    if (this.closed) {
+      throw new ProviderError('session-closed', `session ${this.id} is closed`, this.errorMeta());
+    }
+    this.permissions.setMode(mode);
+  }
+
+  /**
+   * Forget every "allow for this session" answer, so each later tool call asks again.
+   * {@link setPermissionMode} does it on a switch to the mode that always asks.
    */
   forgetApprovals(): void {
     this.permissions.forgetApprovals();

@@ -7,12 +7,17 @@ import {
   PERMISSION_PREVIEW_MAX_PATH,
   type PermissionDecision,
   type PermissionGrantScope,
+  type PermissionMode,
   type PermissionOutcome,
   type PermissionPreview,
   type SessionEventOf,
 } from '@frisket/contracts';
 
 import { ProviderError } from './errors.ts';
+import { type PermissionAction, runsWithoutAsking } from './permission-policy.ts';
+import { isInsideFolder, isProtectedPath, PROTECTED_FOLDERS } from './project-paths.ts';
+
+export { isInsideFolder, isProtectedPath } from './project-paths.ts';
 
 /** What a provider asks before a tool call that needs approval. */
 export interface PermissionRequest {
@@ -37,6 +42,12 @@ export interface PermissionRequest {
    */
   readonly grantScope?: PermissionGrantScope;
   readonly grantKey?: string;
+  /**
+   * What the call does, so the session's permission mode can let it run without asking. Left
+   * out, the call counts as `other`: it runs unasked only in `trust-project` (when it names
+   * paths, all inside the project) and in `dont-ask`.
+   */
+  readonly action?: PermissionAction;
 }
 
 export type PermissionAnswer =
@@ -125,42 +136,6 @@ export function boundPreview(preview: PermissionPreview): PermissionPreview {
     fullLength: preview.fullLength ?? preview.after.length + (preview.before?.length ?? 0),
     ...(preview.replaceAll === undefined ? {} : { replaceAll: preview.replaceAll }),
   };
-}
-
-/** Folders whose files run as code through git or hold Frisket's own state: never pre-approved. */
-const PROTECTED_FOLDERS = new Set(['.git', '.frisket']);
-
-/**
- * A path segment as Windows resolves it: no `:stream` suffix, no trailing dots or spaces, lower
- * case. `.git::$INDEX_ALLOCATION`, `.git.` and `.GIT ` all name `.git` there.
- */
-function windowsName(segment: string): string {
-  const colon = segment.indexOf(':');
-  const base = colon === -1 ? segment : segment.slice(0, colon);
-  return base.replace(/[. ]+$/, '').toLowerCase();
-}
-
-/** An 8.3 short name such as `GIT~1` or `FRISKE~1`: it could name any folder, so it asks. */
-const SHORT_NAME = /~\d+$/;
-
-/**
- * True when `path` may name a `.git` or `.frisket` folder or something inside one, judged by its
- * text the way git judges `.git` on NTFS: per segment, a stream suffix and trailing dots and
- * spaces are dropped before comparing without case, and any 8.3 short name counts. A drive
- * letter (`C:`) is not a segment that can match.
- */
-export function isProtectedPath(path: string, root?: string): boolean {
-  // Inside the project only the part below its root is judged: a project kept under a folder
-  // such as `old~2` must not make every call ask.
-  const judged =
-    root !== undefined && isInsideFolder(root, path)
-      ? relative(resolve(root), resolve(root, path))
-      : path;
-  return judged.split(/[\\/]/).some((segment) => {
-    if (/^[a-z]:$/i.test(segment)) return false;
-    const name = windowsName(segment);
-    return PROTECTED_FOLDERS.has(name) || SHORT_NAME.test(name);
-  });
 }
 
 /** Resolves links and junctions; injectable so tests can stall or fail it. */
@@ -262,18 +237,6 @@ function previewTexts(preview: PermissionPreview | undefined): string[] {
 }
 
 /**
- * True when `path` (absolute, or relative to `root`) is `root` itself or inside it. The check is
- * lexical: a symlink inside `root` that points outside it is not detected. Any path that starts
- * with `~` (`~`, `~/x`, `~\x`, `~user/x`) counts as outside, because the CLI expands it to a home
- * folder while a plain resolve would put it under `root`.
- */
-export function isInsideFolder(root: string, path: string): boolean {
-  if (path.startsWith('~')) return false;
-  const rel = relative(resolve(root), resolve(root, path));
-  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-}
-
-/**
  * Holds a session's open permission requests and its session-wide approvals. Every request ends
  * exactly once: answered, timed out, cancelled by the provider, or denied because the turn ended
  * or the session closed. Approvals for the session are narrow: a shell approval covers only the
@@ -290,19 +253,41 @@ export class PermissionBroker {
   private readonly realPath: RealPath;
   /** Requests still running the link check, before they are pending: a close or a finished turn cancels them. */
   private readonly checking = new Set<{ readonly turnId: number; cancelled: string | null }>();
+  private currentMode: PermissionMode;
 
-  constructor(projectPath: string, timeoutMs: number, realPath: RealPath = realpath) {
+  constructor(
+    projectPath: string,
+    timeoutMs: number,
+    realPath: RealPath = realpath,
+    mode: PermissionMode = 'ask-before-shell',
+  ) {
     this.projectPath = projectPath;
     this.timeoutMs = timeoutMs;
     this.realPath = realPath;
+    this.currentMode = mode;
+  }
+
+  /** The permission mode the next request is judged by. */
+  get mode(): PermissionMode {
+    return this.currentMode;
+  }
+
+  /**
+   * Change the mode from the next request on. A request already waiting keeps waiting for its
+   * answer. Switching to `always-ask` forgets the session's approvals.
+   */
+  setMode(mode: PermissionMode): void {
+    this.currentMode = mode;
+    if (mode === 'always-ask') this.forgetApprovals();
   }
 
   request(turn: PermissionTurn, request: PermissionRequest): Promise<PermissionAnswer> {
     if (turn.signal.aborted || request.signal?.aborted === true) {
       return Promise.resolve(deny('the turn was interrupted'));
     }
+    // Only the mode that never asks lets a call reach outside the project folder.
     const outside = request.paths?.find((path) => !isInsideFolder(this.projectPath, path));
-    if (outside !== undefined) {
+    if (outside !== undefined && this.currentMode !== 'dont-ask') {
       return Promise.resolve(deny(`${outside} is outside the project folder`));
     }
     return this.decide(turn, request);
@@ -317,9 +302,13 @@ export class PermissionBroker {
     this.checking.add(check);
     let touchesProtected: boolean;
     try {
+      // Judged by text only inside the project: outside it (dont-ask) a folder named `.git` or a
+      // short name belongs to someone else, and links into this project are caught below.
       touchesProtected =
-        paths.some((path) => isProtectedPath(path, this.projectPath)) ||
-        (await reachesProtectedFolder(this.projectPath, paths, this.realPath));
+        paths.some(
+          (path) =>
+            isInsideFolder(this.projectPath, path) && isProtectedPath(path, this.projectPath),
+        ) || (await reachesProtectedFolder(this.projectPath, paths, this.realPath));
     } finally {
       this.checking.delete(check);
     }
@@ -327,6 +316,14 @@ export class PermissionBroker {
     if (check.cancelled !== null) return deny(check.cancelled);
     if (turn.signal.aborted || request.signal?.aborted === true) {
       return deny('the turn was interrupted');
+    }
+    // The session's mode may let the call run without asking; never one that touches .git or
+    // .frisket, which asks in every mode.
+    if (
+      !touchesProtected &&
+      runsWithoutAsking(this.currentMode, { ...request, paths }, this.projectPath)
+    ) {
+      return { allow: true };
     }
     const scope = request.grantScope ?? 'tool';
     const preview = request.preview === undefined ? undefined : boundPreview(request.preview);
@@ -411,8 +408,13 @@ export class PermissionBroker {
       pending.settle(deny(reason ?? 'denied'), 'deny');
       return;
     }
-    // A call that may not get a session approval is allowed once, whatever the reply asked for.
-    if (decision === 'allow-session' && pending.grant !== null) {
+    // A call that may not get a session approval is allowed once, whatever the reply asked for,
+    // and so is every call while the session is in the mode that always asks.
+    if (
+      decision === 'allow-session' &&
+      pending.grant !== null &&
+      this.currentMode !== 'always-ask'
+    ) {
       this.allowed.add(pending.grant);
       pending.settle({ allow: true }, 'allow-session');
       return;
