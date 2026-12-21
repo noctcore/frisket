@@ -21,7 +21,8 @@ import {
   applyEdits,
   isSiteSourcePath,
   STYLED_FILE,
-  styledTextIsPlain,
+  styledFileLoads,
+  STYLESHEET_FILE,
   type TextEdit,
 } from './site-source.ts';
 
@@ -363,19 +364,39 @@ interface EditText {
   readonly edits?: readonly TextEdit[];
 }
 
-/** True when the stylesheet an edit leaves behind loads no code on the host. */
-async function styleStaysPlain(real: string, edit: EditText, root: string): Promise<boolean> {
+/** The text a styled file holds after the edit; null when it cannot be known. */
+async function textAfter(real: string, edit: EditText): Promise<string | null> {
   const preview = edit.preview;
-  if (preview?.kind !== 'file-write') return false;
+  if (preview?.kind !== 'file-write') return null;
   // A whole new text (Write) is judged as it is; replacements are applied to the file first,
   // so text split across them is caught too.
-  if (edit.edits === undefined) {
-    return preview.before === undefined && styledTextIsPlain(real, preview.after, root);
-  }
+  if (edit.edits === undefined) return preview.before === undefined ? preview.after : null;
   const current = await readSmallText(real);
-  if (current === null) return false;
-  const result = applyEdits(current, edit.edits);
-  return result !== null && styledTextIsPlain(real, result, root);
+  return current === null ? null : applyEdits(current, edit.edits);
+}
+
+/**
+ * True when the styled file an edit leaves behind loads no code on the host: its text passes
+ * `styledFileLoads`, and every local stylesheet it imports or links is, once followed through
+ * links, still a stylesheet in the site's source (a link to a text file would hand Tailwind that
+ * text as CSS).
+ */
+async function styleStaysPlain(
+  real: string,
+  edit: EditText,
+  root: string,
+  realPath: RealPath,
+): Promise<boolean> {
+  const text = await textAfter(real, edit);
+  const loads = text === null ? null : styledFileLoads(real, text, root);
+  if (loads === null) return false;
+  for (const path of loads) {
+    const target = await realTarget(path, realPath);
+    if (target === null || !isSiteSourcePath(target, root) || !STYLESHEET_FILE.test(target)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function editsInSource(
@@ -388,7 +409,8 @@ async function editsInSource(
   if (placed === null) return false;
   for (const real of placed.reals) {
     if (!isSiteSourcePath(real, placed.root) || (await isFolder(real))) return false;
-    if (STYLED_FILE.test(real) && !(await styleStaysPlain(real, edit, placed.root))) return false;
+    if (STYLED_FILE.test(real) && !(await styleStaysPlain(real, edit, placed.root, realPath)))
+      return false;
   }
   return true;
 }
@@ -396,7 +418,7 @@ async function editsInSource(
 /**
  * True when an edit may run without asking in the modes that run edits: every path, followed
  * through links, is a file in the site's own source (see `isSiteSourcePath`), not a folder, and
- * a stylesheet it leaves behind loads no code on the host (see `styledTextIsPlain`). False when the
+ * a stylesheet it leaves behind loads no code on the host (see `styledFileLoads`). False when the
  * check cannot answer within `limitMs`, so the call asks.
  */
 export function editStaysInSource(

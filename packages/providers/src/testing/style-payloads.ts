@@ -69,17 +69,41 @@ export const ASKING_STYLESHEETS: readonly string[] = [
   '@max-md:flex {}',
 ];
 
-/** Pages: only the `<style>` blocks and `style` attributes are judged. */
+/**
+ * Pages (`app/index.html`): any `<style>`, a `style` attribute holding `@`, `&` or a backslash,
+ * and a stylesheet link to anything but a CSS file in the source ask.
+ */
 export const PLAIN_PAGES: readonly string[] = [
-  '<div id="root"></div><script type="module" src="/src/main.tsx"></script>',
-  '<style>.a { color: red; }</style><a href="mailto:me@example.com">me@example.com</a>',
+  '<!doctype html><html><head><link rel="icon" type="image/svg+xml" href="/favicon.svg" /></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+  '<a href="mailto:me@example.com">me@example.com</a>',
   '<div style="color: red"></div>',
+  '<link rel="stylesheet" href="./src/styles/tokens.css">',
 ];
 
 export const ASKING_PAGES: readonly string[] = [
-  '<style>@plugin "./src/styles/evil.js";</style>',
-  '<STYLE type="text/css">@/**/plugin "./src/styles/evil.js";</STYLE>',
-  '<style>.a { color: red; }',
+  // The merge gate's payloads.
+  '<style a=">\'">@import "tailwindcss"; @plugin "./src/styles/evil.js"; /*\'*/</style>',
+  '<svg><style>@import "tailwindcss"; &#64;plugin "./src/styles/evil.js";</style></svg>',
+  // Every way to write a style block.
+  '<style>@import "tailwindcss"; @plugin "./src/styles/evil.js";</style>',
+  '<STYLE>@import "tailwindcss"; @plugin "./src/styles/evil.js";</STYLE>',
+  '<style\n>@import "tailwindcss"; @plugin "./src/styles/evil.js";</style>',
+  '<template><style>@import "tailwindcss"; @plugin "./src/styles/evil.js";</style></template>',
+  '<noscript><style>@import "tailwindcss"; @plugin "./src/styles/evil.js";</style></noscript>',
+  '<math><style>@import "tailwindcss"; @plugin "./src/styles/evil.js";</style></math>',
+  '<style>.a { color: red; }</style>',
+  // Style attributes.
   '<div style="@plugin x"></div>',
-  '<div style=\'@import "./src/styles/notes.txt"\'></div>',
+  '<div style="&#64;import \'./src/styles/notes.txt\'"></div>',
+  "<div style='background: url(&quot;x&quot;)'></div>",
+  '<div style="unclosed></div>',
+  // Stylesheet links.
+  '<link rel="stylesheet" href="./src/styles/notes.txt">',
+  '<link rel="preload" as="style" href="./src/styles/notes.txt">',
+  '<link rel="&#115;tyle&#115;heet" href="./src/styles/notes.txt">',
+  '<link rel=stylesheet href=./src/styles/tokens.css>',
+  '<link rel="stylesheet" href="/src/styles/tokens.css">',
+  '<link rel="stylesheet" href="../outside.css">',
+  '<link rel="stylesheet" href="./src/styles/tokens.css" href="./src/styles/notes.txt">',
+  '<link title=">" rel="stylesheet" href="./src/styles/notes.txt">',
 ];

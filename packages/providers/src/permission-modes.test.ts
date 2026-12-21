@@ -35,6 +35,9 @@ beforeAll(async () => {
   if (onWindows) return;
   await symlink(join(BASE, 'outside', 'missing'), join(app, 'src', 'dangling'));
   await symlink(join(app, 'package.json'), join(app, 'src', 'pkg.json'));
+  // A stylesheet name that leads to a text file Tailwind would read as CSS.
+  await writeFile(join(app, 'src', 'notes.txt'), '@plugin "./styles/evil.js";');
+  await symlink(join(app, 'src', 'notes.txt'), join(app, 'src', 'styles', 'linked.css'));
 });
 
 afterAll(async () => {
@@ -289,18 +292,30 @@ describe('the permission modes', () => {
     }).toThrow(/closed/);
   });
 
-  it.skipIf(onWindows)('asks when a file link leads out of the source or dangles', async () => {
-    expect(
-      await run('trust-project', [
-        write('app/src/dangling', 'x'),
-        edit('app/src/pkg.json'),
-        shell('cat app/src/dangling'),
-      ]),
-    ).toEqual({
-      asked: ['Write app/src/dangling', 'Edit app/src/pkg.json', 'cat app/src/dangling'],
-      refused: [],
-    });
-  });
+  it.skipIf(onWindows)(
+    'asks when a file link leads out of the source, dangles or hides a text file',
+    async () => {
+      expect(
+        await run('trust-project', [
+          write('app/src/dangling', 'x'),
+          edit('app/src/pkg.json'),
+          shell('cat app/src/dangling'),
+          write('app/src/styles/via-link.css', "@import './linked.css';"),
+          write('app/index.html', '<link rel="stylesheet" href="./src/styles/linked.css">'),
+          write('app/src/styles/direct.css', "@import './tokens.css';"),
+        ]),
+      ).toEqual({
+        asked: [
+          'Write app/src/dangling',
+          'Edit app/src/pkg.json',
+          'cat app/src/dangling',
+          'Write app/src/styles/via-link.css',
+          'Write app/index.html',
+        ],
+        refused: [],
+      });
+    },
+  );
 });
 
 /** A turn that records what the broker asks. */

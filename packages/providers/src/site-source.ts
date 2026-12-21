@@ -35,8 +35,11 @@ export function isSiteSourcePath(path: string, root: string): boolean {
   return names.length > 2 && (names[1] === 'src' || names[1] === 'public');
 }
 
-/** Files the dev server reads as CSS: a stylesheet, or a page with `<style>` blocks. */
+/** Files the dev server reads as CSS: a stylesheet, or a page that may hold or link styles. */
 export const STYLED_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|html?)$/i;
+
+/** Stylesheets: the only files an import or a stylesheet link may lead to, once links are followed. */
+export const STYLESHEET_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/i;
 
 /**
  * The at-rules a stylesheet in the site's source may hold without asking. None of them makes the
@@ -69,15 +72,15 @@ const PLAIN_AT_RULES: ReadonlySet<string> = new Set([
 const TAILWIND_STYLES = /^tailwindcss(?:\/[a-z0-9-]+\.css)?$/;
 
 /**
- * True when an `@import` or `@reference` in the stylesheet at `from` may load `target`: Tailwind's
- * own stylesheets, or a relative path ending in `.css` that stays in the site's source. Anything
- * else asks: another package, an absolute path or URL, a query or hash, a file of another kind
- * (Tailwind reads any file it imports as CSS, so a text file could hold a plugin).
+ * The file a relative `.css` path names from the styled file at `from`, when it stays in the site's
+ * source; null otherwise (an absolute path or URL, a query or hash, a file of another kind:
+ * Tailwind reads any file it imports as CSS, so a text file could hold a plugin). The caller still
+ * follows the file through links.
  */
-export function importIsPlain(target: string, from: string, root: string): boolean {
-  if (TAILWIND_STYLES.test(target)) return true;
-  if (!/^\.\.?\//.test(target) || !target.endsWith('.css') || /[?#\\]/.test(target)) return false;
-  return isSiteSourcePath(resolve(dirname(from), target), root);
+export function localStylesheet(target: string, from: string, root: string): string | null {
+  if (!/^\.\.?\//.test(target) || !target.endsWith('.css') || /[?#\\&]/.test(target)) return null;
+  const path = resolve(dirname(from), target);
+  return isSiteSourcePath(path, root) ? path : null;
 }
 
 /** Where the string opened at `start` closes; -1 when it does not close on its line. */
@@ -154,45 +157,88 @@ export function stylesheetIsPlain(
   return true;
 }
 
-/** A `style` attribute's opening: the quote its value starts with is the last character. */
-const STYLE_ATTRIBUTE = /\bstyle\s*=\s*["']/gi;
+/** A `style` attribute's name and `=`; its value follows. */
+const STYLE_ATTRIBUTE = /\bstyle\s*=\s*/gi;
+
+/** A `<link>` tag written plainly: names, and quoted values without `<` or `>`. */
+const PLAIN_LINK = /^<link(?:\s+[a-z][a-z0-9-]*(?:\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))?)*\s*\/?>/i;
+const LINK_ATTRIBUTE = /([a-z][a-z0-9-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/gi;
+
+/** The value of the attribute that starts at `start`: quoted, or up to a space or `>`. */
+function attributeValue(html: string, start: number): string | null {
+  const quote = html.charAt(start);
+  if (quote === '"' || quote === "'") {
+    const end = html.indexOf(quote, start + 1);
+    return end === -1 ? null : html.slice(start + 1, end);
+  }
+  const rest = html.slice(start);
+  return rest.slice(0, rest.search(/[\s>]|$/));
+}
+
+/** True when a plain `<link>` tag loads a stylesheet only from a file `hrefAllowed` accepts. */
+function linkIsPlain(tag: string, hrefAllowed: (href: string) => boolean): boolean {
+  const attributes = [...tag.slice('<link'.length).matchAll(LINK_ATTRIBUTE)].map((match) => ({
+    name: (match[1] ?? '').toLowerCase(),
+    value: match[2] ?? match[3] ?? '',
+  }));
+  // The parser decodes character references in values: one could spell `stylesheet`.
+  if (attributes.some(({ value }) => value.includes('&'))) return false;
+  const styles = attributes.some(
+    ({ name, value }) => (name === 'rel' || name === 'as') && value.toLowerCase().includes('style'),
+  );
+  if (!styles) return true;
+  const hrefs = attributes.filter(({ name }) => name === 'href');
+  return hrefs.length === 1 && hrefAllowed(hrefs[0]?.value ?? '');
+}
 
 /**
- * True when a page's styles load no code on the host: the text of every `<style>` block, and of
- * every `style` attribute holding an `@`, passes {@link stylesheetIsPlain}. A block or attribute
- * that does not close asks.
+ * True when a page loads no code through its styles, judged on the text without parsing it. Site
+ * styles belong in stylesheets, so the page asks when it has any `<style>` (inside `<svg>`,
+ * `<math>`, `<template>` or anywhere else), a `style` attribute whose value holds `@`, `&` or a
+ * backslash, or a `<link>` that is not written plainly. A plain link that loads a stylesheet
+ * (`rel` or `as` naming a style) must have one `href` that `hrefAllowed` accepts.
  */
-export function pageStylesArePlain(
-  html: string,
-  importAllowed: (target: string) => boolean,
-): boolean {
+export function pageIsPlain(html: string, hrefAllowed: (href: string) => boolean): boolean {
   const lower = html.toLowerCase();
-  for (let open = lower.indexOf('<style'); open !== -1; open = lower.indexOf('<style', open + 1)) {
-    const body = lower.indexOf('>', open);
-    const close = body === -1 ? -1 : lower.indexOf('</style', body);
-    if (close === -1) return false;
-    if (!stylesheetIsPlain(html.slice(body + 1, close), importAllowed)) return false;
-    open = close;
-  }
+  if (lower.includes('<style')) return false;
   for (const match of html.matchAll(STYLE_ATTRIBUTE)) {
-    const start = match.index + match[0].length;
-    const end = html.indexOf(match[0].charAt(match[0].length - 1), start);
-    if (end === -1) return false;
-    const value = html.slice(start, end);
-    if (value.includes('@') && !stylesheetIsPlain(value, importAllowed)) return false;
+    const value = attributeValue(html, match.index + match[0].length);
+    if (value === null || /[@&\\]/.test(value)) return false;
+  }
+  for (let at = lower.indexOf('<link'); at !== -1; at = lower.indexOf('<link', at + 1)) {
+    const tag = PLAIN_LINK.exec(html.slice(at))?.[0];
+    if (tag === undefined || !linkIsPlain(tag, hrefAllowed)) return false;
   }
   return true;
 }
 
 /**
- * True when the text a styled file in the site's source would hold (see {@link STYLED_FILE})
- * loads no code on the host. `file` is its real path, `root` the project's real folder.
+ * What a styled file in the site's source (see {@link STYLED_FILE}) would load once it holds
+ * `text`: the local stylesheets it imports or links, which the caller must follow through links
+ * (each real file must be a stylesheet in the site's source). Null when the text could load code
+ * or cannot be read plainly, so the edit asks. `file` is its real path, `root` the project's real
+ * folder.
  */
+export function styledFileLoads(
+  file: string,
+  text: string,
+  root: string,
+): readonly string[] | null {
+  const files: string[] = [];
+  const local = (target: string): boolean => {
+    const path = localStylesheet(target, file, root);
+    if (path !== null) files.push(path);
+    return path !== null;
+  };
+  const plain = /\.html?$/i.test(file)
+    ? pageIsPlain(text, local)
+    : stylesheetIsPlain(text, (target) => TAILWIND_STYLES.test(target) || local(target));
+  return plain ? files : null;
+}
+
+/** True when the text a styled file would hold loads no code, its imports taken as written. */
 export function styledTextIsPlain(file: string, text: string, root: string): boolean {
-  const importAllowed = (target: string): boolean => importIsPlain(target, file, root);
-  return /\.html?$/i.test(file)
-    ? pageStylesArePlain(text, importAllowed)
-    : stylesheetIsPlain(text, importAllowed);
+  return styledFileLoads(file, text, root) !== null;
 }
 
 /**
