@@ -39,6 +39,7 @@ export interface UserSkillsInput {
   /** Frisket's own folder to build the plugin in. Never the person's Claude folder. */
   readonly cacheDir: string;
   readonly platform?: NodeJS.Platform;
+  /** The person's home folder; a linked skill must resolve inside it. */
   readonly home?: string;
   readonly now?: () => number;
 }
@@ -51,12 +52,16 @@ const nonEmpty = (value: string | undefined): value is string =>
  * that is set to an absolute path, else under `~/.claude` (`%USERPROFILE%\.claude` on Windows).
  */
 export function userSkillsDir(input: Pick<UserSkillsInput, 'env' | 'platform' | 'home'>): string {
-  const { env } = input;
-  const configured = env.CLAUDE_CONFIG_DIR;
+  const configured = input.env.CLAUDE_CONFIG_DIR;
   if (nonEmpty(configured) && isAbsolute(configured)) return join(configured, 'skills');
-  const profile = (input.platform ?? process.platform) === 'win32' ? env.USERPROFILE : undefined;
-  const home = nonEmpty(profile) ? profile : (input.home ?? homedir());
-  return join(home, '.claude', 'skills');
+  return join(homeOf(input), '.claude', 'skills');
+}
+
+/** The person's home folder: `USERPROFILE` on Windows, else the given or the OS home. */
+function homeOf(input: Pick<UserSkillsInput, 'env' | 'platform' | 'home'>): string {
+  const profile =
+    (input.platform ?? process.platform) === 'win32' ? input.env.USERPROFILE : undefined;
+  return nonEmpty(profile) ? profile : (input.home ?? homedir());
 }
 
 function realOrNull(path: string): string | null {
@@ -87,7 +92,7 @@ interface Budget {
 
 /**
  * The files of one skill folder, bounded. Every entry is resolved with the native realpath and
- * must land inside the skills folder itself, so a link that leaves it (to a secret, to another
+ * must land inside the skill's own folder, so a link that leaves it (to a secret, to another
  * drive, to a network share) is skipped. Hidden entries are skipped too.
  */
 function planFolder(
@@ -128,10 +133,10 @@ function planFolder(
   }
 }
 
-/** True when `folder` holds a regular `SKILL.md` that stays inside the skills folder. */
-function hasSkillFile(root: string, folder: string): boolean {
+/** True when `folder` holds a regular `SKILL.md` that stays inside that folder. */
+function hasSkillFile(folder: string): boolean {
   const real = realOrNull(join(folder, 'SKILL.md'));
-  if (real === null || isNetworkShape(real) || !inside(root, real)) return false;
+  if (real === null || isNetworkShape(real) || !inside(folder, real)) return false;
   try {
     return statSync(real).isFile();
   } catch {
@@ -139,7 +144,7 @@ function hasSkillFile(root: string, folder: string): boolean {
   }
 }
 
-function plan(root: string): Planned[] {
+function plan(root: string, homeReal: string | null): Planned[] {
   let names: string[];
   try {
     names = readdirSync(root).sort();
@@ -148,20 +153,26 @@ function plan(root: string): Planned[] {
   }
   const out: Planned[] = [];
   const budget: Budget = { files: 0, bytes: 0 };
+  const seen = new Set<string>();
   let skills = 0;
   for (const name of names) {
     if (skills >= SKILL_LIMITS.skills) break;
     if (!SKILL_NAME.test(name)) continue;
     const real = realOrNull(join(root, name));
-    if (real === null || isNetworkShape(real) || !inside(root, real)) continue;
+    if (real === null || isNetworkShape(real) || seen.has(real)) continue;
+    // A top-level entry may be a link (the skills installer makes them) to a local folder inside
+    // the person's home; one that resolves anywhere else is skipped.
+    if (!inside(root, real) && !(homeReal !== null && inside(homeReal, real))) continue;
     try {
       if (!statSync(real).isDirectory()) continue;
     } catch {
       continue;
     }
-    if (!hasSkillFile(root, real)) continue;
+    if (!hasSkillFile(real)) continue;
+    seen.add(real);
     skills += 1;
-    planFolder(root, real, join('skills', name), 1, budget, out);
+    // Inside the skill folder no entry may reach out of the skill's own real folder.
+    planFolder(real, real, join('skills', name), 1, budget, out);
   }
   return out;
 }
@@ -180,7 +191,7 @@ function removeStale(cacheDir: string, keep: string, now: number): void {
 
 /**
  * Builds the plugin that gives a session the person's installed skills, and nothing else of their
- * Claude setup. Returns its folder, or null when there is no skills folder, it is on a network
+ * Claude setup. A top-level entry may be a link to a local folder inside the home folder. Returns its folder, or null when there is no skills folder, it is on a network
  * or mapped drive, it holds no skill, or the copy cannot be made (a session then starts without
  * skills; this never throws).
  *
@@ -201,7 +212,8 @@ export function prepareUserSkills(input: UserSkillsInput): string | null {
     } catch {
       return null;
     }
-    const files = plan(root);
+    const homeReal = realOrNull(homeOf(input));
+    const files = plan(root, homeReal === null || isNetworkShape(homeReal) ? null : homeReal);
     if (files.length === 0) return null;
     const key = createHash('sha256')
       .update(files.map((f) => `${f.to}\0${String(f.size)}\0${String(f.mtimeMs)}`).join('\n'))
