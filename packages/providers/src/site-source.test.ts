@@ -2,7 +2,13 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { applyEdits, isSiteSourcePath, stylesRunCode } from './site-source.ts';
+import { applyEdits, importIsPlain, isSiteSourcePath, styledTextIsPlain } from './site-source.ts';
+import {
+  ASKING_PAGES,
+  ASKING_STYLESHEETS,
+  PLAIN_PAGES,
+  PLAIN_STYLESHEETS,
+} from './testing/style-payloads.ts';
 
 const ROOT = resolve('/work/site');
 
@@ -57,36 +63,28 @@ describe('isSiteSourcePath', () => {
   });
 });
 
-const PLAIN_STYLES = [
-  "@import 'tailwindcss';\n@import './tokens.css';\n@theme inline { --color-a: red; }",
-  '.a { color: red; }',
-  '@import url("https://fonts.example/x.css");',
-  '<div id="root"></div><style>.a { color: red; }</style>',
-  '@source "../sections";',
-];
+const SHEET = resolve(ROOT, 'app/src/styles/index.css');
+const PAGE = resolve(ROOT, 'app/index.html');
 
-const CODE_STYLES = [
-  '@plugin "./evil.js";',
-  '@PLUGIN "./evil.js";',
-  '@config "../../tailwind.config.js";',
-  "@import './x.ts';",
-  "@import './x.mjs' layer(base);",
-  "@import url('./x.cjs');",
-  '@import "./x.tsx"',
-  '@source "./x.jsx";',
-  '@reference "./x.mts";',
-  '@\\70lugin "./evil.js";',
-  '.a { color: red; }\n@plugin "@tailwindcss/typography";',
-  '<style>@plugin "./evil.js";</style>',
-];
-
-describe('stylesRunCode', () => {
-  it('passes plain stylesheets', () => {
-    expect(PLAIN_STYLES.filter(stylesRunCode)).toEqual([]);
+describe('styledTextIsPlain', () => {
+  it('passes stylesheets that load no code', () => {
+    expect(PLAIN_STYLESHEETS.filter((text) => !styledTextIsPlain(SHEET, text, ROOT))).toEqual([]);
   });
 
-  it('flags every rule that makes the CSS toolchain load a module', () => {
-    expect(CODE_STYLES.filter((text) => !stylesRunCode(text))).toEqual([]);
+  it('asks for every stylesheet that could load code, the merge gate payloads included', () => {
+    expect(ASKING_STYLESHEETS.filter((text) => styledTextIsPlain(SHEET, text, ROOT))).toEqual([]);
+  });
+
+  it('judges a page by its style blocks and attributes', () => {
+    expect(PLAIN_PAGES.filter((text) => !styledTextIsPlain(PAGE, text, ROOT))).toEqual([]);
+    expect(ASKING_PAGES.filter((text) => styledTextIsPlain(PAGE, text, ROOT))).toEqual([]);
+  });
+
+  it('lets an import load only Tailwind or a CSS file in the source', () => {
+    expect(importIsPlain('./tokens.css', SHEET, ROOT)).toBe(true);
+    expect(importIsPlain('../x.css', SHEET, ROOT)).toBe(true);
+    expect(importIsPlain('../../frisket/x.css', SHEET, ROOT)).toBe(false);
+    expect(importIsPlain('./notes.txt', SHEET, ROOT)).toBe(false);
   });
 });
 

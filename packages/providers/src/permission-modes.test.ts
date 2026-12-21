@@ -105,12 +105,32 @@ const splitPlugin: FakePermissionStep = {
   edits: [{ before: 'X', after: '', all: false }],
 };
 
+/** The second step of a chain: a plain text file, then an import that makes Tailwind read it. */
+const importNotes: FakePermissionStep = {
+  ...edit('app/src/styles/index.css'),
+  preview: {
+    kind: 'file-write',
+    path: 'app/src/styles/index.css',
+    before: "@import 'tailwindcss';",
+    after: "@import 'tailwindcss';\n@import '../notes.txt';",
+    truncated: false,
+  },
+  edits: [
+    {
+      before: "@import 'tailwindcss';",
+      after: "@import 'tailwindcss';\n@import '../notes.txt';",
+      all: false,
+    },
+  ],
+};
+
 /** One call of each kind the modes tell apart. */
 const CALLS: readonly FakePermissionStep[] = [
   edit('app/src/a.tsx'),
   write('app/index.html', '<div id="root"></div>'),
   edit('app/public/logo.svg'),
   write('app/src/styles/plain.css', '@import "./tokens.css";\n.a { color: red; }'),
+  write('app/src/notes.txt', '@plugin "./styles/evil.js";'),
   shell('cat app/src/a.tsx'),
   tool('Read', 'app/src/a.tsx', 'read-file'),
   shell('pnpm install'),
@@ -130,6 +150,9 @@ const CALLS: readonly FakePermissionStep[] = [
   write('app/src/styles/cfg.css', '@config "../../tailwind.config.js";'),
   write('app/src/styles/imp.css', "@import './x.ts';"),
   splitPlugin,
+  write('app/src/styles/hidden.css', '@/**/plugin "./evil.js";'),
+  importNotes,
+  write('app/src/page.html', '<style>@import "./notes.txt";</style>'),
   // Links: out of the project, and onto the dev server's plugins.
   edit('app/src/out/x.ts'),
   edit('app/src/fr/plugins.ts'),
@@ -147,6 +170,7 @@ const EDITS_RUN = [
   'Write app/index.html',
   'Edit app/public/logo.svg',
   'Write app/src/styles/plain.css',
+  'Write app/src/notes.txt',
 ];
 
 /** The read-only calls that run without asking in trust-project. */
@@ -280,18 +304,21 @@ describe('the permission modes', () => {
 });
 
 /** A turn that records what the broker asks. */
-function fakeTurn(): { turn: PermissionTurn; asked: string[] } {
-  const asked: string[] = [];
+function fakeTurn(): { turn: PermissionTurn; firstAsk: Promise<'asked'> } {
+  let asked: (value: 'asked') => void = () => undefined;
+  const firstAsk = new Promise<'asked'>((done) => {
+    asked = done;
+  });
   const turn: PermissionTurn = {
     turnId: 1,
     signal: new AbortController().signal,
-    emit: (draft) => {
-      asked.push(draft.requestId);
+    emit: () => {
+      asked('asked');
     },
     resolved: () => undefined,
     fail: () => undefined,
   };
-  return { turn, asked };
+  return { turn, firstAsk };
 }
 
 /** A realpath held until the test lets it go. */
@@ -349,8 +376,8 @@ describe('a mode switch during the link check', () => {
   it('asks for an edit started in trust-project once the chat always asks', async () => {
     const { realPath, release } = heldRealPath();
     const broker = new PermissionBroker(ROOT, 60_000, realPath, 'trust-project');
-    const { turn, asked } = fakeTurn();
-    void broker.request(turn, {
+    const { turn, firstAsk } = fakeTurn();
+    const answer = broker.request(turn, {
       toolName: 'Edit',
       input: {},
       paths: ['app/src/a.tsx'],
@@ -358,8 +385,9 @@ describe('a mode switch during the link check', () => {
     });
     broker.setMode('always-ask');
     release();
-    await new Promise((done) => setTimeout(done, 20));
-    expect(asked).toHaveLength(1);
+    // Whichever comes first: the request asks, or it is answered without asking.
+    const first = await Promise.race([firstAsk, answer.then(() => 'ran unasked' as const)]);
+    expect(first).toBe('asked');
     broker.clear('done');
   });
 });
