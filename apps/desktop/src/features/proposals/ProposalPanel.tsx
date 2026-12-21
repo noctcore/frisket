@@ -48,7 +48,7 @@ function Notice({
         aria-hidden="true"
         className={cx('mt-0.5 size-4 shrink-0', tone === 'warn' ? 'text-warn' : undefined)}
       />
-      <span className="min-w-0">{children}</span>
+      <span className="wrap-anywhere min-w-0">{children}</span>
     </p>
   );
 }
@@ -94,7 +94,7 @@ export function ProposalPanel({ client, projectId, className }: ProposalPanelPro
         <p className="text-sm font-medium text-ink">
           {proposals.loaded ? 'Nothing waiting for review' : 'Checking for a proposal…'}
         </p>
-        <p className="text-sm text-ink-2">
+        <p className="wrap-anywhere text-sm text-ink-2">
           {proposals.loadError === null
             ? 'When the agent changes files, the change waits here as a diff. Apply keeps it, Discard puts the files back.'
             : `The proposals could not be read: ${proposals.loadError}`}
@@ -196,13 +196,15 @@ export function ProposalPanel({ client, projectId, className }: ProposalPanelPro
           >
             <p id={`${headingId}-overwrite`} className="flex items-start gap-2 text-sm text-ink">
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
-              <span>
+              <span className="wrap-anywhere min-w-0">
                 <span className="font-medium">You edited files after this change.</span> Discarding
                 now writes the files from before the request over those edits, and they are lost.
                 Apply waits until you choose.{' '}
                 <span className="mt-1 block text-ink-2">
                   Edited since:{' '}
-                  <span className="mono text-mono">{editedFiles(overwrite.message)}</span>
+                  <span className="mono wrap-anywhere text-mono">
+                    {editedFiles(overwrite.message)}
+                  </span>
                 </span>
               </span>
             </p>

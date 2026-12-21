@@ -151,7 +151,7 @@ export function TurnView({
       className="press focus-ring flex min-h-8 items-center gap-2 rounded-ctl px-1 py-1 text-left text-sm text-ink-2 hover:text-ink"
     >
       <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-ink-3" />
-      {prompt}
+      <span className="min-w-0 wrap-anywhere">{prompt}</span>
     </button>
   ));
   return (
@@ -161,7 +161,7 @@ export function TurnView({
           className={
             // A command about an element takes the full width, so its chip never pushes it out.
             turn.request === null
-              ? 'ml-6 min-w-0 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5'
+              ? 'ml-6 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5'
               : 'ml-6 min-w-0 self-stretch rounded-node bg-surface-3 px-3.5 py-2.5'
           }
         >

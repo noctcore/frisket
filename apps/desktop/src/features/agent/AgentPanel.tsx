@@ -189,7 +189,7 @@ export function AgentPanel({
       className="press focus-ring flex min-h-8 items-center gap-2 rounded-ctl px-1 py-1 text-left text-sm text-ink-2 hover:text-ink"
     >
       <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-ink-3" />
-      {prompt}
+      <span className="min-w-0 wrap-anywhere">{prompt}</span>
     </button>
   ));
 
@@ -278,7 +278,7 @@ export function AgentPanel({
         {chat.error === null ? null : (
           <p id={ERROR_ID} className="flex items-start gap-1.5 text-sm text-fail">
             <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-            {chat.error}
+            <span className="min-w-0 wrap-anywhere">{chat.error}</span>
           </p>
         )}
         <Composer

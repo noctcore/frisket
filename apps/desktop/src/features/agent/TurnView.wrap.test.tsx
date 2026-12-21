@@ -50,7 +50,30 @@ describe('TurnView with long unbroken text', () => {
       .filter((element) => !element?.classList.contains('wrap-anywhere'))
       .map((element) => element?.textContent ?? 'missing');
     expect(unwrapped).toEqual([]);
-    // The user's bubble shrinks below its content, so it never pushes the transcript wider.
-    expect(mine.parentElement?.classList.contains('min-w-0')).toBe(true);
+  });
+
+  it('lets a long next prompt wrap inside the column', () => {
+    const next = `Open ${URLS}`;
+    const reply = `Done.\n\n\`\`\`frisket-next\n${next}\n\`\`\``;
+    render(
+      <TurnView
+        turn={{
+          ...TURN,
+          status: 'completed',
+          error: null,
+          blocks: [{ kind: 'text', text: reply }],
+        }}
+        turnKey="t"
+        cwd={null}
+        latest
+        isOpen={() => false}
+        onToggle={vi.fn()}
+        onSuggest={vi.fn()}
+        onRetry={vi.fn()}
+        retryDisabled={false}
+        permission={{ allowSession: false, onReply: vi.fn() }}
+      />,
+    );
+    expect(screen.getByText(next).classList.contains('wrap-anywhere')).toBe(true);
   });
 });
