@@ -11,6 +11,7 @@ import {
   ClaudeSession,
   grantOf,
   type QueryFn,
+  toolEdits,
   toolPaths,
   toolPreview,
 } from './claude-session.ts';
@@ -221,7 +222,9 @@ describe('ClaudeSession', () => {
         if (ask === undefined || running === null) throw new Error('canUseTool is not set');
         const call = { signal: new AbortController().signal, toolUseID: 't', requestId: 'q' };
         // ask-before-shell: the edit runs unasked, the command asks (and is allowed below).
-        answers.push(await ask('Edit', { file_path: 'a.txt' }, call));
+        answers.push(
+          await ask('Edit', { file_path: 'app/src/a.tsx', old_string: 'a', new_string: 'b' }, call),
+        );
         answers.push(await ask('Bash', { command: 'pnpm build' }, call));
         running.setPermissionMode('dont-ask');
         // dont-ask: a command and a path outside the project run unasked.
@@ -250,6 +253,22 @@ describe('ClaudeSession', () => {
     await session.close();
     expect(asked).toEqual(['Bash']);
     expect(answers.map((answer) => answer?.behavior)).toEqual(['allow', 'allow', 'allow', 'allow']);
+  });
+
+  it('hands the broker the replacements of Edit and MultiEdit in order', () => {
+    expect(toolEdits('Edit', { old_string: 'a', new_string: 'b', replace_all: true })).toEqual([
+      { before: 'a', after: 'b', all: true },
+    ]);
+    expect(
+      toolEdits('MultiEdit', {
+        edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c' }, 'x'],
+      }),
+    ).toEqual([
+      { before: 'a', after: 'b', all: false },
+      { before: '', after: '', all: false },
+      { before: '', after: '', all: false },
+    ]);
+    expect(toolEdits('Write', { content: 'x' })).toBeUndefined();
   });
 
   it('tells the broker what each tool does', () => {
