@@ -194,6 +194,11 @@ export type ClaudeSessionInit = SessionInit & {
   readonly query: QueryFn;
   /** The curated environment for the CLI, already filtered by the provider. */
   readonly env: Readonly<Record<string, string>>;
+  /**
+   * A plugin folder that holds only the person's installed skills (see `prepareUserSkills`), or
+   * null for none. Read at each turn, so skills installed meanwhile reach the next one.
+   */
+  readonly userSkills?: () => string | null;
 };
 
 /** True for the CLI's answer to a resume of a session it does not have. */
@@ -208,12 +213,14 @@ export const RESUME_FAILED_NOTICE =
 /**
  * One Claude conversation. Each turn is one Agent SDK `query`, resumed from the previous turn's
  * SDK session id, against the user's own logged-in `claude` CLI. Filesystem settings are not
- * loaded (`settingSources: []`), so the user's global Claude setup does not leak into designs.
+ * loaded (`settingSources: []`), so the user's global Claude setup does not leak into designs;
+ * only their installed skills reach a session, through a skills-only plugin.
  */
 export class ClaudeSession extends ProviderSession {
   private readonly launch: Launch;
   private readonly queryFn: QueryFn;
   private readonly env: Readonly<Record<string, string>>;
+  private readonly userSkills: () => string | null;
   private sdkSessionId: string | null;
   /** True until a turn that resumed `resumeSessionId` got an answer, so a stale id is caught. */
   private resumeUnconfirmed: boolean;
@@ -233,6 +240,7 @@ export class ClaudeSession extends ProviderSession {
     this.launch = init.launch;
     this.queryFn = init.query;
     this.env = init.env;
+    this.userSkills = init.userSkills ?? (() => null);
     this.sdkSessionId = init.options.resumeSessionId ?? null;
     this.resumeUnconfirmed = this.sdkSessionId !== null;
   }
@@ -420,6 +428,7 @@ export class ClaudeSession extends ProviderSession {
 
   private buildOptions(abortController: AbortController, context: TurnContext): Options {
     const { cwd, model, systemPrompt } = this.options;
+    const skills = this.userSkills();
     return {
       cwd,
       abortController,
@@ -437,6 +446,10 @@ export class ClaudeSession extends ProviderSession {
       spawnClaudeCodeProcess: this.spawnCli,
       includePartialMessages: true,
       settingSources: [],
+      // Only skills: the plugin is a Frisket-owned copy with no hooks, agents or MCP files.
+      ...(skills === null
+        ? {}
+        : { plugins: [{ type: 'local' as const, path: skills, skipMcpDiscovery: true }] }),
       permissionMode: 'default',
       mcpServersDelivery: 'argv',
       ...(model === undefined ? {} : { model }),

@@ -28,7 +28,7 @@ const RUNNABLE_EXTENSIONS = ['.exe', '.cmd', '.bat', '.com'];
  * A UNC or device path (`\\server\share`, `//server/share`, `\\?\...`, `\\.\...`) or the NT
  * prefix `\??\`.
  */
-function isNetworkShape(path: string): boolean {
+export function isNetworkShape(path: string): boolean {
   return /^[\\/]{2}/.test(path) || path.startsWith('\\??\\');
 }
 
