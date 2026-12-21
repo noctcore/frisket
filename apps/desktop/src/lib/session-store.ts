@@ -122,6 +122,22 @@ export class SessionStore {
     this.dispatch({ type: 'mode-chosen', key, mode });
   }
 
+  /**
+   * A mode chosen while the session was starting never reached it: send it now, so the chip and
+   * the session agree. When the session refuses, the choice is dropped and the chip shows the mode
+   * the session really runs in.
+   */
+  private async sendChosenMode(key: string, sessionId: string): Promise<void> {
+    const chosen = this.state.modeChoices[key];
+    const started = this.state.sessions[sessionId]?.startParams.permissionMode;
+    if (chosen === undefined || chosen === started) return;
+    try {
+      await this.client.setPermissionMode(sessionId, chosen);
+    } catch {
+      this.dispatch({ type: 'mode-chosen', key, mode: null });
+    }
+  }
+
   /** New chat for the conversation at `key`: hide what was stored and start a new one next. */
   startOver(key: string): void {
     this.dispatch({ type: 'started-over', key });
@@ -140,8 +156,9 @@ export class SessionStore {
     const started = Promise.resolve()
       .then(begin)
       .then(
-        (sessionId) => {
+        async (sessionId) => {
           this.dispatch({ type: 'conversation-set', key, sessionId });
+          await this.sendChosenMode(key, sessionId);
           return sessionId;
         },
         (error: unknown) => {
