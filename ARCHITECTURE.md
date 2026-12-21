@@ -1042,10 +1042,15 @@ selection overlay talks to the shell with `postMessage`, which needs no token.
 **Selection.** The template's `selectionOverlay` plugin (`app/frisket/plugins.ts`, dev server only,
 `apply: 'serve'`) adds `app/frisket/overlay.ts` to the served page; a production build has no trace
 of it (`selection-overlay-build.test.ts` builds a page with the plugins and checks, and the template
-smoke test checks the real build). Outside a frame it does nothing. In a proof it outlines the
-stamped element under the pointer (at 1.5 screen pixels whatever the frame's scale, which the shell
-sends as `view`), turns a click into a selection instead of following the page's link or button,
-and sends Escape on. The messages are the contract in `packages/contracts/src/proof-messages.ts`:
+smoke test checks the real build). Outside a frame it does nothing. Selecting is opt in: the overlay
+starts with it off and the page gets every click, hover and key as if the overlay were not there.
+The workspace's Select toggle (off in every launch, kept per project for the session, Alt+S while
+focus is outside a proof; Comment holds it on while it runs) tells each frame with a `mode` message
+(sent after each hello and on each change). With it on, the overlay outlines the stamped element
+under the pointer (at 1.5 screen pixels whatever the frame's scale, which the shell sends as
+`view`), turns a click into a selection instead of following the page's link or button, and sends
+Escape on. With it off it posts no selection, not even for a click the page's own scripts
+dispatch, and turning it off clears the selection. The messages are the contract in `packages/contracts/src/proof-messages.ts`:
 a version tag, a type and bounded sizes (stamp 512, text 200 characters, at most 24 computed
 styles of 200 characters, finite rects); oversize is refused, never cut. The shell always posts
 with the proof origin as the target origin, never `*`.
@@ -1072,10 +1077,25 @@ sidecar. With that list:
 `selection-overlay-build.test.ts` checks the header, the inlined list and the origin parsing;
 `overlay.test.ts` checks that a hello from another origin gets no reply.
 
+The overlay answers each hello from the pinned studio with `ready` and its protocol version
+(`PROOF_OVERLAY_PROTOCOL`, 2). A project keeps the overlay it was created with, so one made before
+Select was opt in never answers and never learns `mode`: it always selects. The shell treats a
+frame that loaded and did not answer within 2.5 seconds as legacy (`overlay-protocol.ts`): for that
+frame alone it keeps hearing `select` with Select off, so the proofs are not dead, and the
+inspector's Selection card says the project's selection script is out of date with an Update
+action. Update calls `projects.updateOverlay`, which rewrites only `app/frisket/overlay.ts` from the
+bundled template (`update-overlay.ts`): the root and each folder on the way are resolved with the
+native realpath and must be real folders inside the project, the file must exist, be a plain file
+with one link and not be a link, the path is checked again right before the write, and the write is
+atomic (temp file, then rename). Then the proofs reload and the new overlay answers `ready`. Alt+S
+is a shell key: it does nothing while focus is inside a proof (a frame from another origin, and the
+overlay does not forward keys), and it is not taken where the person is typing.
+
 The shell's listener (`features/selection/proof-message-gate.ts`) is a trust boundary: a message
 counts only when its `event.origin` is the current proof origin, its `event.source` is one of the
-proof frames' own windows, it parses with the schema, and its stamp reads as a safe project path
-through `parseSourceStamp` and `stampProjectPath`. Everything else is dropped without a word. Passing
+proof frames' own windows, it parses with the schema, its stamp reads as a safe project path
+through `parseSourceStamp` and `stampProjectPath`, and a `select` arrives only while Select is on
+(except from a frame known to run an older overlay, see above). Everything else is dropped without a word. Passing
 proves only that the page in a proof sent it: the page's own scripts and the agent's edits run in
 the same window, so the content is a claim. The file a stamp names reaches the disk only through
 `projects.readFile`, which repeats every containment check.

@@ -14,7 +14,9 @@
  *
  * Selecting is opt in. The overlay starts with it off: the page gets every click, hover and key as
  * if the overlay were not there, and no selection is posted, not even for a click the page's own
- * scripts dispatch. The studio turns it on and off with a `mode` message.
+ * scripts dispatch. The studio turns it on and off with a `mode` message. An overlay older than
+ * this (a project made before Select was opt in) does not know `mode` and never answers hello with
+ * `ready`; the studio then leaves selection on for that frame and offers to update the script.
  *
  * When the studio sends a command about the selection it asks for a `capture`: the element's
  * text, outer HTML and styles as they are now, and a crop. The studio cannot read the pixels of
@@ -30,6 +32,8 @@
  */
 
 const VERSION = 1;
+/** The overlay's protocol; the studio treats a frame that never says it as an older overlay. */
+const PROTOCOL = 2;
 const STAMP = 'data-src';
 const COMPONENT = 'data-component';
 const MAX_STAMP = 512;
@@ -483,6 +487,8 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
     if (message.type === 'hello') {
       // The first hello from a studio origin pins it; any other hello is ignored.
       if (studio === null && studios.includes(event.origin)) studio = event.origin;
+      // The pinned studio is told which protocol this overlay speaks, so it knows `mode` works.
+      if (event.origin === studio) post({ type: 'ready', protocol: PROTOCOL });
       return;
     }
     if (event.origin !== studio) return;

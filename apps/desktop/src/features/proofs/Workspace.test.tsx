@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SidecarClient } from '../../lib/sidecar-client.ts';
+import { OVERLAY_ANSWER_MS } from '../selection/overlay-protocol.ts';
 import { selectModeStore } from '../selection/select-mode.ts';
 import type { SidecarSignal } from '../../lib/transport.ts';
 import { Workspace } from './Workspace.tsx';
@@ -272,6 +273,29 @@ describe('Workspace', () => {
 
   describe('Select', () => {
     const selectButton = () => screen.getByRole('button', { name: /^Select/ });
+    /**
+     * Alt+S as a browser sends it. The test DOM answers AltGraph with the Alt key's state, so the
+     * event says what a real one does: AltGraph is held only when the test says so.
+     */
+    const press = (
+      target: Element,
+      init: KeyboardEventInit & { modifierAltGraph?: boolean } = {},
+    ) => {
+      const event = new KeyboardEvent('keydown', {
+        code: 'KeyS',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      event.getModifierState = (key: string) =>
+        key === 'AltGraph' && init.modifierAltGraph === true;
+      let taken = false;
+      act(() => {
+        taken = !target.dispatchEvent(event);
+      });
+      return !taken;
+    };
     const modes = (target: ReturnType<typeof frameWindows>[number] | undefined) =>
       (target?.postMessage.mock.calls ?? [])
         .map(([message]) => message as { type?: string; select?: boolean })
@@ -326,12 +350,114 @@ describe('Workspace', () => {
       expect(selectButton().getAttribute('aria-keyshortcuts')).toBe('Alt+S');
       fireEvent.keyDown(document.body, { code: 'KeyS' });
       expect(selectButton().getAttribute('aria-pressed')).toBe('false');
-      fireEvent.keyDown(document.body, { code: 'KeyS', altKey: true });
+      press(document.body);
       expect(selectButton().getAttribute('aria-pressed')).toBe('true');
-      fireEvent.keyDown(document.body, { code: 'KeyS', altKey: true });
+      press(document.body);
       expect(selectButton().getAttribute('aria-pressed')).toBe('false');
       fireEvent.pointerOver(selectButton(), { relatedTarget: document.body });
       expect((await screen.findByRole('tooltip')).textContent).toContain('Alt+S');
+    });
+
+    describe('the Alt+S shortcut', () => {
+      const pressed = () => selectButton().getAttribute('aria-pressed');
+      const typingPlaces = (): Element[] => {
+        const textarea = document.createElement('textarea');
+        const input = document.createElement('input');
+        const editable = document.createElement('div');
+        editable.setAttribute('contenteditable', 'true');
+        document.body.append(textarea, input, editable);
+        return [textarea, input, editable];
+      };
+
+      it('does not take the key where the person is typing', async () => {
+        mount(RUNNING, [STORED], false);
+        await waitFor(() => {
+          expect(frames()).toHaveLength(3);
+        });
+        const places = typingPlaces();
+        const taken = places.filter((place) => !press(place));
+        expect(taken).toEqual([]);
+        expect(pressed()).toBe('false');
+        for (const place of places) place.remove();
+      });
+
+      it('leaves Ctrl+Alt+S, AltGr and an input method composition alone', async () => {
+        mount(RUNNING, [STORED], false);
+        await waitFor(() => {
+          expect(frames()).toHaveLength(3);
+        });
+        const left = [
+          press(document.body, { ctrlKey: true }),
+          press(document.body, { modifierAltGraph: true }),
+          press(document.body, { isComposing: true }),
+          press(document.body, { shiftKey: true }),
+          press(document.body, { metaKey: true }),
+        ];
+        expect(left).toEqual([true, true, true, true, true]);
+        expect(pressed()).toBe('false');
+        expect(press(document.body)).toBe(false);
+        expect(pressed()).toBe('true');
+      });
+    });
+
+    describe('a project with an older selection script', () => {
+      const loadFrames = () => {
+        const windows = frameWindows();
+        for (const frame of frames()) fireEvent.load(frame);
+        return windows;
+      };
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it('keeps selecting working with Select off and offers the update', async () => {
+        const { calls } = mount(RUNNING, [STORED], false);
+        await waitFor(() => {
+          expect(frames()).toHaveLength(3);
+        });
+        vi.useFakeTimers();
+        const windows = loadFrames();
+        // Before the answer window passes nothing is known and nothing is shown.
+        expect(screen.queryByRole('group', { name: 'Selection script' })).toBeNull();
+        act(() => {
+          vi.advanceTimersByTime(OVERLAY_ANSWER_MS);
+        });
+        vi.useRealTimers();
+        const notice = screen.getByRole('group', { name: 'Selection script' });
+        expect(notice.textContent).toContain('selection script is out of date');
+        // The old overlay always selects, so the studio hears it even though Select is off.
+        act(() => {
+          post(SELECT, windows[2]);
+        });
+        const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+        expect(inspector.textContent).toContain('src/sections/Hero.tsx:42');
+        fireEvent.click(within(notice).getByRole('button', { name: 'Update' }));
+        await waitFor(() => {
+          expect(calls).toContainEqual(['projects.updateOverlay', { projectId: 'ledgerly' }]);
+        });
+      });
+
+      it('shows no notice and keeps the drop when the overlay says it is current', async () => {
+        mount(RUNNING, [STORED], false);
+        await waitFor(() => {
+          expect(frames()).toHaveLength(3);
+        });
+        vi.useFakeTimers();
+        const windows = loadFrames();
+        act(() => {
+          for (const target of windows) {
+            post({ frisket: 1, type: 'ready', protocol: 2 }, target);
+          }
+          vi.advanceTimersByTime(OVERLAY_ANSWER_MS);
+        });
+        vi.useRealTimers();
+        expect(screen.queryByRole('group', { name: 'Selection script' })).toBeNull();
+        act(() => {
+          post(SELECT, windows[2]);
+        });
+        const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+        expect(inspector.textContent).not.toContain('src/sections/Hero.tsx:42');
+      });
     });
 
     it('is held on by Comment, which places its pin, and is as it was when Comment ends', async () => {

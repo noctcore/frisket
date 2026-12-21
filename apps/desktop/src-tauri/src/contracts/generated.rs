@@ -366,6 +366,8 @@ pub enum MethodName {
     ProjectsRemove,
     #[serde(rename = "projects.readFile")]
     ProjectsReadFile,
+    #[serde(rename = "projects.updateOverlay")]
+    ProjectsUpdateOverlay,
     #[serde(rename = "transcripts.read")]
     TranscriptsRead,
     #[serde(rename = "session.permission-reply")]

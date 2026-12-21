@@ -9,6 +9,11 @@ import {
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { acceptProofMessage, HELLO, postToFrame } from './proof-message-gate.ts';
+import {
+  type OverlayProtocolStore,
+  OVERLAY_ANSWER_MS,
+  overlayProtocolStore,
+} from './overlay-protocol.ts';
 import { pinKey, type PinRects, type PinRectsStore, pinRectsStore } from './pin-rects.ts';
 import {
   type Selection,
@@ -132,6 +137,7 @@ export function useProofSelection(
   pinStore: PinRectsStore = pinRectsStore,
   /** Whether selecting is on; off, a frame is told so, a `select` from it is dropped and nothing stays selected. */
   selecting = false,
+  protocol: OverlayProtocolStore = overlayProtocolStore,
 ): ProofSelection & {
   /**
    * Asks the proof that shows the element (the selection, or a pinned one) for its detail and
@@ -155,20 +161,27 @@ export function useProofSelection(
     if (src === null) return undefined;
     const waiting = captures.current;
     const onMessage = (event: MessageEvent) => {
-      const accepted = acceptProofMessage(event, src, frames.current, selectingNow.current);
+      const accepted = acceptProofMessage(
+        event,
+        src,
+        frames.current,
+        selectingNow.current,
+        protocol.getSnapshot().legacy,
+      );
       if (accepted === null) return;
       const { device, message } = accepted;
       if (message.type === 'select') store.select(device, message);
       else if (message.type === 'rect') store.reportRect(device, message);
       else if (message.type === 'captured') answerCapture(waiting, device, message);
       else if (message.type === 'pinRects') pinStore.report(device, message);
+      else if (message.type === 'ready') protocol.markCurrent(device);
       else store.clear();
     };
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
     };
-  }, [src, store, pinStore]);
+  }, [src, store, pinStore, protocol]);
 
   // Every proof is told whether selecting is on; turning it off also clears the selection.
   useEffect(() => {
@@ -225,9 +238,20 @@ export function useProofSelection(
     () => () => {
       store.clear();
       pinStore.clear();
+      protocol.clear();
     },
-    [projectId, store, pinStore],
+    [projectId, store, pinStore, protocol],
   );
+
+  // A proof that loaded and did not answer hello in time runs an older overlay.
+  const answerTimers = useRef(new Map<string, number>());
+  useEffect(() => {
+    const timers = answerTimers.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   const frameRef = useCallback(
     (device: string) => {
@@ -256,6 +280,15 @@ export function useProofSelection(
       // A reloaded page lost its outline: its old answer no longer counts until it answers again.
       store.forget(device);
       pinStore.forget(device);
+      protocol.reset(device);
+      window.clearTimeout(answerTimers.current.get(device));
+      answerTimers.current.set(
+        device,
+        window.setTimeout(() => {
+          answerTimers.current.delete(device);
+          protocol.markLegacy(device);
+        }, OVERLAY_ANSWER_MS),
+      );
       postToFrame(frame, src, HELLO);
       postToFrame(frame, src, modeMessage(selectingNow.current));
       postToFrame(frame, src, showMessage(store.getSnapshot()));
@@ -263,7 +296,7 @@ export function useProofSelection(
       const scale = scales.current.get(device);
       if (scale !== undefined) postToFrame(frame, src, viewMessage(scale));
     },
-    [src, store, pinStore],
+    [src, store, pinStore, protocol],
   );
 
   const frameScaled = useCallback(

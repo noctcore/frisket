@@ -14,6 +14,8 @@ import { Inspector } from '../inspector/Inspector.tsx';
 import { SelectionSection } from '../inspector/SelectionSection.tsx';
 import { ProposalPanel } from '../proposals/ProposalPanel.tsx';
 import { usePinRects, useProofSelection, useSelection } from '../selection/selection.hooks.ts';
+import { OverlayNotice } from '../selection/OverlayNotice.tsx';
+import { useOverlayNotice } from '../selection/OverlayNotice.hooks.ts';
 import { SELECT_SHORTCUT } from '../selection/select-mode.ts';
 import { selectionStore } from '../selection/selection-store.ts';
 import { CodeView, type CodeTarget, DEFAULT_CODE_TARGET } from './CodeView.tsx';
@@ -74,6 +76,7 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
     undefined,
     selecting,
   );
+  const overlayNotice = useOverlayNotice(client, projectId, reload);
   const { selection } = selectionState;
   const command = useSelectionCommand(client, cwd, projectId, selection, capture);
   const pinRects = usePinRects();
@@ -111,7 +114,7 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
             content={
               held
                 ? 'Comment keeps Select on while it runs'
-                : `Pick elements in the proofs (${SELECT_SHORTCUT.label})`
+                : `Pick elements in the proofs (${SELECT_SHORTCUT.label}, when focus is outside a proof)`
             }
           >
             {(trigger) => (
@@ -207,6 +210,7 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
           <SelectionSection
             state={selectionState}
             selecting={selecting}
+            notice={<OverlayNotice notice={overlayNotice} />}
             devices={shown}
             onShowCode={() => {
               setView('code');

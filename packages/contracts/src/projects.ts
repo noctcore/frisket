@@ -191,3 +191,11 @@ export const ProjectsReadFileResultSchema = z.object({
   path: z.string(),
   text: z.string(),
 });
+
+/**
+ * Rewrites the project's selection overlay (`app/frisket/overlay.ts`) from the bundled template,
+ * for a project made before the overlay learned to be switched off. Nothing else is touched: it
+ * refuses a missing file, a link, a file that is not a plain file, and anything outside the
+ * project.
+ */
+export const ProjectsUpdateOverlayResultSchema = z.object({});

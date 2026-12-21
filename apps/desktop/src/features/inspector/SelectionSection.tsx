@@ -9,6 +9,8 @@ import { elementKind, measurement, spokenMeasurement } from '../selection/select
 
 export interface SelectionSectionProps {
   readonly state: SelectionState;
+  /** Shown above the card's content, such as the notice about an out of date selection script. */
+  readonly notice?: ReactNode;
   /** Select is on, so a click in a proof picks an element. */
   readonly selecting: boolean;
   /** The proofs on the canvas, in their shown order. */
@@ -57,6 +59,7 @@ function announcement(selection: Selection | null): string {
 export function SelectionSection({
   state,
   selecting,
+  notice,
   devices,
   onShowCode,
   onClear,
@@ -66,6 +69,7 @@ export function SelectionSection({
   if (selection === null) {
     return (
       <SelectionPanel selection={null} onClear={onClear}>
+        {notice}
         <div className="flex gap-3 text-sm text-ink-2">
           <MousePointerClick aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-3" />
           <p className="max-w-[60ch]">
@@ -92,6 +96,7 @@ export function SelectionSection({
   ));
   return (
     <SelectionPanel selection={selection} onClear={onClear}>
+      {notice}
       <div className="grid gap-x-8 gap-y-4 @xl:grid-cols-[minmax(0,1.2fr)_auto_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-1">
           <p className="flex min-w-0 items-baseline gap-2">

@@ -21,6 +21,8 @@ import { now } from './clock.ts';
 import { createGitPlumbing } from './projects/git.ts';
 import type { OpenedProject, ProjectsHost } from './projects/projects-host.ts';
 import { readProjectFile } from './projects/read-file.ts';
+import { templateSourceFrom } from './projects/template-source.ts';
+import { bundledOverlayReader, updateProjectOverlay } from './projects/update-overlay.ts';
 import { createProposalStore } from './proposals/proposal-store.ts';
 import { createTurnProposals, type TurnProposals } from './proposals/turn-proposals.ts';
 import { createCommentStore, type CommentStore } from './comments/comment-store.ts';
@@ -265,6 +267,14 @@ export function createHandlers(
       path,
       text: await readProjectFile(await projects.rootOf(projectId), path),
     }),
+
+    // The overlay a project was created with is rewritten from the bundled one; nothing else.
+    'projects.updateOverlay': async ({ projectId }) => {
+      await updateProjectOverlay(await projects.rootOf(projectId), {
+        bundledOverlay: bundledOverlayReader(templateSourceFrom(process.env)),
+      });
+      return {};
+    },
 
     'proposals.list': async ({ projectId }) => ({ proposals: await turns.list(projectId) }),
 

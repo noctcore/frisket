@@ -214,6 +214,21 @@ export const ProofClearMessageSchema = z.strictObject({
   type: z.literal('clear'),
 });
 
+/**
+ * The protocol version of the overlay this build ships. The overlay answers every hello from the
+ * studio with a `ready` carrying it; an overlay that never answers is an older copy (a project
+ * made before Select was opt in keeps the script it was created with) and is treated as legacy.
+ */
+export const PROOF_OVERLAY_PROTOCOL = 2;
+
+/** The overlay says it heard the studio's hello, and which protocol it speaks. */
+export const ProofReadyMessageSchema = z.strictObject({
+  frisket: z.literal(PROOF_MESSAGE_VERSION),
+  type: z.literal('ready'),
+  protocol: z.number().int().min(1).max(1_000),
+});
+export type ProofReadyMessage = z.infer<typeof ProofReadyMessageSchema>;
+
 /** A message from a proof frame's overlay to the shell. */
 export const ProofFrameMessageSchema = z.discriminatedUnion('type', [
   ProofSelectMessageSchema,
@@ -221,6 +236,7 @@ export const ProofFrameMessageSchema = z.discriminatedUnion('type', [
   ProofClearMessageSchema,
   ProofCapturedMessageSchema,
   ProofPinRectsMessageSchema,
+  ProofReadyMessageSchema,
 ]);
 export type ProofFrameMessage = z.infer<typeof ProofFrameMessageSchema>;
 
