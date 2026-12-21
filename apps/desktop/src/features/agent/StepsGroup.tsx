@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 import type { ToolBlock } from '../../lib/session-state.ts';
-import { stepTarget } from './steps.ts';
+import { stepError, stepTarget } from './steps.ts';
 
 const TOOL_ICONS: Record<string, LucideIcon> = {
   Read: FileText,
@@ -50,6 +50,7 @@ function StepRow({
   const working = live && step.result === null;
   const Icon = failed ? CircleX : working ? LoaderCircle : (TOOL_ICONS[step.toolName] ?? Wrench);
   const target = stepTarget(step.input, cwd);
+  const reason = stepError(step);
   return (
     <li className="flex min-w-0 items-start gap-2 py-1">
       <Icon
@@ -62,20 +63,27 @@ function StepRow({
               : 'mt-0.5 size-3.5 shrink-0 text-ink-3'
         }
       />
-      <span className="flex min-w-0 items-baseline gap-1.5 text-sm text-ink-2">
-        <span className="shrink-0 text-ink">{step.toolName}</span>{' '}
-        {target.length === 0 ? null : (
-          <span title={target} className="mono min-w-0 truncate text-ink-2">
-            {target}
-          </span>
+      <div className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-baseline gap-1.5 text-sm text-ink-2">
+          <span className="shrink-0 text-ink">{step.toolName}</span>{' '}
+          {target.length === 0 ? null : (
+            <span title={target} className="mono min-w-0 truncate text-ink-2">
+              {target}
+            </span>
+          )}
+          {failed ? (
+            <>
+              {' '}
+              <span className="shrink-0 text-fail">failed</span>
+            </>
+          ) : null}
+        </span>
+        {reason === null ? null : (
+          <p className="mono mt-0.5 max-h-40 overflow-y-auto wrap-anywhere whitespace-pre-wrap text-xs text-ink-3">
+            {reason}
+          </p>
         )}
-        {failed ? (
-          <>
-            {' '}
-            <span className="shrink-0 text-fail">failed</span>
-          </>
-        ) : null}
-      </span>
+      </div>
     </li>
   );
 }
