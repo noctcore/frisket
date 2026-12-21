@@ -290,6 +290,54 @@ describe('the project shell', () => {
     expect(crumb()?.textContent).toBe('Project');
   });
 
+  it('never shows the name of the project left behind when its list answers late', async () => {
+    const entry = (id: string, name: string) => ({
+      status: 'available',
+      id,
+      name,
+      rootPath: `/Users/me/Frisket/${id}`,
+      stage: 'design',
+      createdAt: '2026-12-04T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      lastOpenedAt: '2026-12-04T00:00:00.000Z',
+    });
+    const both = { projects: [entry('pa', 'Alpha'), entry('pb', 'Beta')] };
+    const releases: ((value: typeof both) => void)[] = [];
+    const base = clientWith([CLAUDE], ONBOARDED);
+    const transport: SidecarTransport = {
+      name: 'test',
+      request: (method, params) =>
+        method === 'projects.list'
+          ? new Promise((resolve) => {
+              releases.push(resolve);
+            })
+          : base.request(method as 'settings.get', params as never),
+    };
+    const router = mount(new SidecarClient(transport), '/projects/pa/design');
+    await act(() => router.load());
+    await waitFor(() => {
+      expect(releases).toHaveLength(1);
+    });
+    await act(() =>
+      router.navigate({ to: '/projects/$projectId/design', params: { projectId: 'pb' } }),
+    );
+    await waitFor(() => {
+      expect(releases).toHaveLength(2);
+    });
+    await act(async () => {
+      releases[1]?.(both);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(crumb()?.textContent).toBe('Beta');
+    });
+    await act(async () => {
+      releases[0]?.(both);
+      await Promise.resolve();
+    });
+    expect(crumb()?.textContent).toBe('Beta');
+  });
+
   it('truncates a long name and keeps the full name in the title', async () => {
     const name = 'A very long project name that keeps going '.repeat(4).trim();
     const entry = {
