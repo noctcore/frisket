@@ -76,7 +76,7 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
     undefined,
     selecting,
   );
-  const overlayNotice = useOverlayNotice(client, projectId, reload);
+  const overlayNotice = useOverlayNotice(client, projectId, cwd, reload);
   const { selection } = selectionState;
   const command = useSelectionCommand(client, cwd, projectId, selection, capture);
   const pinRects = usePinRects();

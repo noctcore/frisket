@@ -6,7 +6,7 @@ import {
   type Proposal,
 } from '@frisket/contracts';
 import { DEFAULT_PROOF_DEVICES } from '@frisket/core';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -152,12 +152,16 @@ const field = () => screen.getByRole('textbox', { name: /^Change / });
 const sendButton = () => screen.getByRole('button', { name: 'Send to the agent' });
 
 /** Runs the dev server, gives the frames windows and selects the link in the mobile proof. */
-async function selected(emit: (event: unknown) => void) {
+async function selected(emit: (event: unknown) => void, older = false) {
   emit({ type: 'devserver.status', status: RUNNING });
   await waitFor(() => {
     expect(frames()).toHaveLength(3);
   });
   const windows = frameWindows();
+  // The current overlay says ready; an older one only selects.
+  if (!older) {
+    for (const target of windows) post({ frisket: 1, type: 'ready', protocol: 2 }, target);
+  }
   post(SELECT, windows[2]);
   await screen.findByText('src/sections/Hero.tsx:42');
   return windows;
@@ -312,6 +316,36 @@ describe('the inspector command field', () => {
       expect(screen.queryByText(COMMAND_BLOCKED.proposal)).toBeNull();
     });
     expect((sendButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('holds the selection script update while a proposal waits or the agent works', async () => {
+    const { emit, sent, user } = mount({ proposals: [PROPOSAL] });
+    await selected(emit, true);
+    const notice = screen.getByRole('group', { name: 'Selection script' });
+    const update = within(notice).getByRole('button', { name: 'Update' });
+    expect((update as HTMLButtonElement).disabled).toBe(true);
+    expect(within(notice).getByText(COMMAND_BLOCKED.proposal)).toBeTruthy();
+    expect(update.getAttribute('aria-describedby')).toBe(
+      within(notice).getByText(COMMAND_BLOCKED.proposal).id,
+    );
+    await user.click(update);
+    expect(sent('projects.updateOverlay')).toHaveLength(0);
+    // Discard frees it; a running turn holds it again.
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => {
+      expect((update as HTMLButtonElement).disabled).toBe(false);
+    });
+    // A turn needs a live session, which a command starts.
+    await user.click(screen.getByRole('radio', { name: 'Code' }));
+    await user.type(field(), 'Make this bolder{Enter}');
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(1);
+    });
+    emit({ type: 'session.event', event: { type: 'started', sessionId: 'live-1', turnId: 1 } });
+    await waitFor(() => {
+      expect(within(notice).getByText(COMMAND_BLOCKED.running)).toBeTruthy();
+    });
+    expect((update as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('keeps the draft and shows why when the agent refuses the command', async () => {

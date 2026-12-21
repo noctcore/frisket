@@ -1,4 +1,14 @@
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,6 +38,11 @@ const codeOf = (promise: Promise<unknown>): Promise<string> =>
   promise.then(
     () => 'updated',
     (error: unknown) => (error as { code?: string }).code ?? 'unknown',
+  );
+const messageOf = (promise: Promise<unknown>): Promise<string> =>
+  promise.then(
+    () => 'updated',
+    (error: unknown) => (error as Error).message,
   );
 const overlay = () => readFile(join(root, 'app', 'frisket', 'overlay.ts'), 'utf8');
 
@@ -77,6 +92,39 @@ describe('updateProjectOverlay', () => {
   it('refuses an overlay with another hard link, which may be a file outside the project', async () => {
     await link(join(root, 'app', 'frisket', 'overlay.ts'), join(base, 'second-name.ts'));
     expect(await codeOf(updateProjectOverlay(root, deps))).toBe('file-unavailable');
+    expect(await overlay()).toBe(OLD);
+  });
+
+  it('refuses, and takes its temp file back, when a folder is swapped after the temp is written', async () => {
+    await mkdir(join(base, 'elsewhere'));
+    await writeFile(join(base, 'elsewhere', 'overlay.ts'), OLD);
+    const swapping = {
+      ...deps,
+      afterTemp: async () => {
+        // The real folder is moved aside and a junction to somewhere else takes its place.
+        await rename(join(root, 'app', 'frisket'), join(root, 'app', 'frisket-aside'));
+        await symlink(join(base, 'elsewhere'), join(root, 'app', 'frisket'), 'junction');
+      },
+    };
+    // The check refused it (the folder is now a link), not a failed rename.
+    expect(await messageOf(updateProjectOverlay(root, swapping))).toContain('is a link');
+    // Nothing reached the folder behind the junction, and the real overlay is as it was.
+    expect(await readdir(join(base, 'elsewhere'))).toEqual(['overlay.ts']);
+    expect(await readFile(join(base, 'elsewhere', 'overlay.ts'), 'utf8')).toBe(OLD);
+    expect(await readFile(join(root, 'app', 'frisket-aside', 'overlay.ts'), 'utf8')).toBe(OLD);
+  });
+
+  it('refuses when the folder identity changes without a link, a swap for another real folder', async () => {
+    const swapping = {
+      ...deps,
+      afterTemp: async () => {
+        // Another real folder with the same name and contents takes the place of the first.
+        await rename(join(root, 'app', 'frisket'), join(root, 'app', 'frisket-aside'));
+        await mkdir(join(root, 'app', 'frisket'));
+        await writeFile(join(root, 'app', 'frisket', 'overlay.ts'), OLD);
+      },
+    };
+    expect(await messageOf(updateProjectOverlay(root, swapping))).toContain('changed while');
     expect(await overlay()).toBe(OLD);
   });
 

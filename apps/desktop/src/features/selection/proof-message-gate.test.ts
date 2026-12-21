@@ -28,14 +28,14 @@ const accept = (
   data: unknown,
   patch: { origin?: string; source?: unknown } = {},
   selecting = true,
-  legacy: ReadonlySet<string> = new Set(),
+  current: ReadonlySet<string> = new Set(['desktop', 'mobile']),
 ) =>
   acceptProofMessage(
     { origin: patch.origin ?? ORIGIN, source: patch.source ?? mobileWindow, data },
     SRC,
     frames,
     selecting,
-    legacy,
+    current,
   );
 
 describe('acceptProofMessage', () => {
@@ -59,10 +59,10 @@ describe('acceptProofMessage', () => {
     expect(heard).toHaveLength(3);
   });
 
-  it('hears a proof known to run an older overlay even while Select is off', () => {
-    expect(accept(select, {}, false, new Set(['mobile']))).not.toBeNull();
-    expect(accept(select, {}, false, new Set(['desktop']))).toBeNull();
-    expect(accept(select, {}, false, new Set())).toBeNull();
+  it('hears an older overlay, one that never said ready, even while Select is off', () => {
+    expect(accept(select, {}, false, new Set())).not.toBeNull();
+    expect(accept(select, {}, false, new Set(['desktop']))).not.toBeNull();
+    expect(accept(select, {}, false, new Set(['mobile']))).toBeNull();
     expect(accept({ frisket: 1, type: 'ready', protocol: 2 })?.message.type).toBe('ready');
     expect(accept({ frisket: 1, type: 'ready', protocol: 'two' })).toBeNull();
   });

@@ -1,9 +1,10 @@
-import { lstat, readFile, realpath as nativeRealpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { lstat, open, readFile, realpath as nativeRealpath, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { findTemplate, templateSourceRoot } from '@frisket/templates';
 
-import { writeFileAtomic } from '../fs/atomic-write.ts';
+import { retryTransient } from '../fs/atomic-write.ts';
 import { ProjectOperationError } from './errors.ts';
 import { isSameOrInside, isSamePath, type PathRules, pathRulesFor } from './path-safety.ts';
 import type { TemplateSource } from './template-source.ts';
@@ -17,6 +18,8 @@ export interface UpdateOverlayDeps {
   readonly realpath?: (path: string) => Promise<string>;
   /** Where the bundled overlay is read from; defaults to the bundled landing template. */
   readonly bundledOverlay?: () => Promise<string>;
+  /** A test's hook that runs once the temp file is written, before the final check. */
+  readonly afterTemp?: () => Promise<void>;
 }
 
 const refused = (message: string): ProjectOperationError =>
@@ -39,13 +42,22 @@ export function bundledOverlayReader(source: TemplateSource): () => Promise<stri
   };
 }
 
+/** The overlay's real path and the identity (device and inode) of each folder that leads to it. */
+interface Chain {
+  readonly target: string;
+  readonly folders: readonly string[];
+}
+
 /**
  * Replace the project's `app/frisket/overlay.ts` with the bundled one, and nothing else. Both the
  * root and each folder on the way are resolved with the native realpath and must be real folders
  * inside the root (a link on the way is refused, not followed); the file must exist and be a
- * plain file with one link, not a link itself. The new text is written next to it and renamed over
- * it, so a reader sees the old file or the new one. After the check the path is resolved again, so
- * a folder swapped for a link in between is refused. Messages never carry a path.
+ * plain file with one link, not a link itself. The new text goes into a temp file next to it, and
+ * before it is renamed over the overlay the whole chain is checked again: the same real path and
+ * the same device and inode for the root and every folder (a bigint lstat), so a folder swapped
+ * for a link after the first look is refused and the temp file taken back. The chain is checked
+ * once more after the rename, and a change then is refused too. A reader sees the old file or the
+ * new one. Messages never carry a path.
  */
 export async function updateProjectOverlay(
   root: string,
@@ -57,7 +69,12 @@ export async function updateProjectOverlay(
     throw new ProjectOperationError('folder-missing', 'The project folder is gone or was moved.');
   });
 
-  const check = async (): Promise<string> => {
+  const identity = (info: { dev: bigint; ino: bigint }): string => `${info.dev}:${info.ino}`;
+  const check = async (): Promise<Chain> => {
+    const rootInfo = await lstat(rootReal, { bigint: true }).catch(() => {
+      throw new ProjectOperationError('folder-missing', 'The project folder is gone or was moved.');
+    });
+    const folders = [identity(rootInfo)];
     let current = rootReal;
     for (const [at, segment] of OVERLAY_SEGMENTS.entries()) {
       const next = join(current, segment);
@@ -65,8 +82,9 @@ export async function updateProjectOverlay(
         throw refused('The project has no selection script to update.');
       });
       const last = at === OVERLAY_SEGMENTS.length - 1;
-      if (info.isSymbolicLink())
+      if (info.isSymbolicLink()) {
         throw refused('The selection script is a link, so it is not updated.');
+      }
       if (last ? !info.isFile() : !info.isDirectory()) {
         throw refused('The selection script is not a plain file, so it is not updated.');
       }
@@ -79,17 +97,43 @@ export async function updateProjectOverlay(
       if (!isSameOrInside(rules, real, rootReal) || isSamePath(rules, real, rootReal)) {
         throw refused('The selection script is outside the project.');
       }
+      if (!last) folders.push(identity(info));
       current = real;
     }
-    return current;
+    return { target: current, folders };
   };
+  const unchanged = (before: Chain, after: Chain): boolean =>
+    before.target === after.target &&
+    before.folders.length === after.folders.length &&
+    before.folders.every((id, at) => id === after.folders[at] && !id.endsWith(':0'));
+  const changed = (): ProjectOperationError =>
+    refused('The selection script changed while it was updated.');
 
-  const target = await check();
+  const before = await check();
   const text = await deps.bundledOverlay();
-  // The check again right before the write: the target must still be the file it was.
-  if ((await check()) !== target)
-    throw refused('The selection script changed while it was updated.');
-  await writeFileAtomic(target, text).catch(() => {
-    throw refused('The selection script could not be written.');
-  });
+  // Before anything is created next to the overlay: the folders are still the ones just checked.
+  if (!unchanged(before, await check())) throw changed();
+  const temp = join(dirname(before.target), `.overlay.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    const handle = await open(temp, 'wx').catch(() => {
+      throw refused('The selection script could not be written.');
+    });
+    try {
+      await handle.writeFile(text, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await deps.afterTemp?.();
+    // Right before the rename: the same folders, the same real path.
+    if (!unchanged(before, await check())) throw changed();
+    await retryTransient(() => rename(temp, before.target)).catch((error: unknown) => {
+      if (error instanceof ProjectOperationError) throw error;
+      throw refused('The selection script could not be written.');
+    });
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+  if (!unchanged(before, await check().catch(() => before))) throw changed();
 }
