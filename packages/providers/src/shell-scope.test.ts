@@ -10,21 +10,73 @@ const INSIDE = [
   'ls',
   'ls -la',
   'ls -la src',
+  'ls -R',
+  'ls -lR .',
+  'ls .',
+  'ls ',
+  'ls app/node_modules',
   'pwd',
   'cat src/a.tsx',
   'cat -n src/a.tsx',
+  'cat ./src/a.tsx',
+  'cat @x',
+  'cat %x',
+  'cat +x',
+  'cat a,b',
   'head src/a.tsx',
   'tail src/a.tsx',
   'wc -l src/a.tsx',
+  'wc -l x',
+];
+
+/** Commands that change files: they go through the file tools and proposals, so they ask. */
+const CHANGES = [
   'mkdir -p src/sections',
+  'mkdir -p evil/objects evil/refs',
   'touch src/sections/Hero.tsx',
   'rm src/old.tsx',
   'rm -rf src/old',
   'mv src/a.tsx src/b.tsx',
   'cp -r src/a src/b',
-  'cat ./src/a.tsx',
-  // Harmless now that git always asks: a planted repository has nothing to run it.
-  'mkdir -p evil/objects evil/refs',
+  // The merge gate's second pass: folder moves that would swap the dev server's plugins.
+  'rm -rf .',
+  'rm -rf ./',
+  'rm -r app',
+  'rm -r app/frisket',
+  'rm -r app/frisket/',
+  'mv app x',
+  'mv stage/frisket app',
+  'mv stage/frisket app/frisket',
+  'cp -r src .git',
+  'cp -r src .GIT.',
+  'rm -rf node_modules/..',
+  'mv package.json x',
+  'mv x package.json',
+  'cp x app/frisket/overlay.ts',
+  'rm -rfR app',
+  'rm -fr app',
+  'cp -rR a b',
+  'mv -f a b',
+  'rm -- -x',
+  'rm -- ../x',
+  'rm ../proj/x',
+  'rm ../proj',
+  'mv x app/PACKAGE.JSON',
+  'mv x app/package.json.',
+  'mv x app/PACKAG~1.JSO',
+  'mv x app/VITECO~1.TS',
+  'mv x .git.',
+  'mv x GIT~1',
+  'rm -r x/..',
+  'rm -',
+  'touch -',
+  'mkdir -p a/b/../../..',
+  'cp a .',
+  'cp a ./',
+  'mv a ..',
+  ' rm -r app',
+  'rm -r -- app',
+  'rm -rf .frisket',
 ];
 
 /** The exploit strings from the merge gate, then the rest of what must ask. */
@@ -118,6 +170,15 @@ const ASKS = [
   '',
   'cat',
   'pwd src',
+  'cat -- ../x',
+  'cat ../proj/../x',
+  'cat ..',
+  'ls ..',
+  'cat -',
+  'tail -f x',
+  'head -c1 x',
+  'cat C:x',
+  'cat c:/x',
   'cat ../other/secret',
   'cat /etc/passwd',
   'cat C:/Users/me/x',
@@ -136,7 +197,7 @@ const ASKS = [
 ];
 
 describe('shellStaysInside', () => {
-  it('lets one plain listed command on paths inside the project through', () => {
+  it('lets one plain read-only command on paths inside the project through', () => {
     expect(INSIDE.filter((command) => !shellStaysInside(command, ROOT))).toEqual([]);
   });
 
@@ -144,8 +205,12 @@ describe('shellStaysInside', () => {
     expect(ASKS.filter((command) => shellStaysInside(command, ROOT))).toEqual([]);
   });
 
+  it('asks for every command that changes files', () => {
+    expect(CHANGES.filter((command) => shellStaysInside(command, ROOT))).toEqual([]);
+  });
+
   it('hands back the paths the command names, resolved against the project', () => {
-    expect(shellPaths('cp -r src/a src/b', ROOT)).toEqual([
+    expect(shellPaths('cat src/a src/b', ROOT)).toEqual([
       resolve(ROOT, 'src/a'),
       resolve(ROOT, 'src/b'),
     ]);

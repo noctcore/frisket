@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 
 import { hasHiddenCharacters } from '@frisket/contracts';
 
@@ -7,29 +7,23 @@ import { isInsideFolder, isProtectedPath } from './project-paths.ts';
 interface CommandRule {
   /** Short flag letters that take no value; a flag word may combine them (`-la`). */
   readonly flags: string;
-  /** True when the command changes or removes what it names: never the project folder itself. */
-  readonly writes: boolean;
   /** True when the command may run with no path at all (it then acts on the project folder). */
   readonly bare: boolean;
 }
 
 /**
  * The only commands that run without asking in `trust-project`, each with the flags it may
- * carry. Every one of them acts on the files it names and nothing else. Anything not listed,
- * including `git`, `cd`, `grep`, `find` and every package manager or interpreter, asks.
+ * carry. Every one of them only reads the files it names. Anything not listed asks: every
+ * command that changes files (they go through the file tools and proposals instead), `git`,
+ * `cd`, `grep`, `find` and every package manager or interpreter.
  */
 const COMMANDS: ReadonlyMap<string, CommandRule> = new Map([
-  ['ls', { flags: 'aAlhR1F', writes: false, bare: true }],
-  ['pwd', { flags: '', writes: false, bare: true }],
-  ['cat', { flags: 'n', writes: false, bare: false }],
-  ['head', { flags: '', writes: false, bare: false }],
-  ['tail', { flags: '', writes: false, bare: false }],
-  ['wc', { flags: 'lwcm', writes: false, bare: false }],
-  ['mkdir', { flags: 'p', writes: true, bare: false }],
-  ['touch', { flags: '', writes: true, bare: false }],
-  ['rm', { flags: 'rRf', writes: true, bare: false }],
-  ['cp', { flags: 'rR', writes: true, bare: false }],
-  ['mv', { flags: 'f', writes: true, bare: false }],
+  ['ls', { flags: 'aAlhR1F', bare: true }],
+  ['pwd', { flags: '', bare: true }],
+  ['cat', { flags: 'n', bare: false }],
+  ['head', { flags: '', bare: false }],
+  ['tail', { flags: '', bare: false }],
+  ['wc', { flags: 'lwcm', bare: false }],
 ]);
 
 /**
@@ -40,21 +34,15 @@ const COMMANDS: ReadonlyMap<string, CommandRule> = new Map([
  */
 const PLAIN = /^[A-Za-z0-9 ./_@%+,-]+$/;
 
-/** True when `path` is the project folder itself or a folder above it. */
-function isRootOrAbove(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
-}
-
 /**
  * The paths a shell command names, resolved against the project folder `root`, when it may run
  * without asking in `trust-project`; null when it must ask. It must be one simple command from
  * the short list above, written in plain characters only, with only the listed flags, and every
  * other word a relative path that stays inside `root` and outside its `.git` and `.frisket`
- * folders. A command that changes files may not name the project folder itself.
+ * folders.
  *
- * The check reads the words only: the caller must still resolve the paths through links (the
- * broker does), because a link inside the project may point outside it.
+ * The check reads the words only: the caller must still resolve the paths through links and
+ * refuse folders (the broker does), because a link inside the project may point outside it.
  */
 export function shellPaths(command: string, root: string): string[] | null {
   if (!PLAIN.test(command) || hasHiddenCharacters(command)) return null;
@@ -75,7 +63,6 @@ export function shellPaths(command: string, root: string): string[] | null {
     if (isAbsolute(arg) || /^[A-Za-z]:/.test(arg)) return null;
     const target = resolve(base, arg);
     if (!isInsideFolder(base, target) || isProtectedPath(target, base)) return null;
-    if (rule.writes && isRootOrAbove(base, target)) return null;
     paths.push(target);
   }
   if (paths.length === 0 && !rule.bare) return null;
