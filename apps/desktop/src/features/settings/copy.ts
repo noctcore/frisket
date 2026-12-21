@@ -12,12 +12,12 @@ export const PERMISSION_COPY: Record<PermissionMode, { label: string; descriptio
   'ask-before-shell': {
     label: 'Ask before commands',
     description:
-      'Edits inside the project come to you as proposals. Installs, builds, git commands and edits to config and tooling files wait for your yes.',
+      "Edits to the site's source (src, public and index.html) run and come to you as proposals. Everything else waits for your yes: other files, config and tooling, installs, builds and git.",
   },
   'trust-project': {
     label: 'Trust this project',
     description:
-      'Edits, and a few plain file commands (list, read, copy, move, delete) that stay in the project folder, run without asking. Installs, builds, git, web requests, config and tooling files and anything outside the folder still ask.',
+      "Edits to the site's source (src, public and index.html) run, and so do reads and a few commands that only read files in the project. Everything else asks: other files, config and tooling, commands that change files, installs, builds, git and web requests.",
   },
   'dont-ask': {
     label: "Don't ask",
