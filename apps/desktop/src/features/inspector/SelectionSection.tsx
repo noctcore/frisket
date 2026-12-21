@@ -71,7 +71,7 @@ export function SelectionSection({
           <p className="max-w-[60ch]">
             {selecting
               ? 'Click an element in any proof to select it. Its source and size show here, and Escape clears it.'
-              : 'Turn on Select to pick an element, then click it in any proof. Its source and size show here.'}
+              : 'Turn on Select to pick an element, then click it in any proof.'}
           </p>
         </div>
         {children}
