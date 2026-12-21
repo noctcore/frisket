@@ -6,9 +6,17 @@
  * refuses is put back so the panel can retry it.
  */
 const pending = new Map<string, string>();
+/** The model picked on Home for a project's first session, held beside its first message. */
+const pendingModel = new Map<string, string>();
 
-export function setFirstMessage(projectId: string, text: string): void {
+export function setFirstMessage(projectId: string, text: string, model?: string | null): void {
   pending.set(projectId, text);
+  if (model === undefined || model === null) pendingModel.delete(projectId);
+  else pendingModel.set(projectId, model);
+}
+
+export function peekFirstModel(projectId: string): string | null {
+  return pendingModel.get(projectId) ?? null;
 }
 
 export function peekFirstMessage(projectId: string): string | null {
@@ -17,4 +25,5 @@ export function peekFirstMessage(projectId: string): string | null {
 
 export function clearFirstMessage(projectId: string): void {
   pending.delete(projectId);
+  pendingModel.delete(projectId);
 }

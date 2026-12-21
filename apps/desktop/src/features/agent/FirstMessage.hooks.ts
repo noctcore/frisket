@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
 
-import { clearFirstMessage, peekFirstMessage, setFirstMessage } from './first-message.ts';
+import {
+  clearFirstMessage,
+  peekFirstMessage,
+  peekFirstModel,
+  setFirstMessage,
+} from './first-message.ts';
 
 /**
  * Sends the first message waiting for this project (a prompt from Home) once its folder is open.
@@ -9,7 +14,7 @@ import { clearFirstMessage, peekFirstMessage, setFirstMessage } from './first-me
 export function useFirstMessage(
   projectId: string | undefined,
   cwd: string | null,
-  send: (text: string) => Promise<boolean>,
+  send: (text: string, request?: undefined, startModel?: string) => Promise<boolean>,
   restore: (text: string) => void,
 ): void {
   const sent = useRef(false);
@@ -25,13 +30,14 @@ export function useFirstMessage(
     const text = peekFirstMessage(projectId);
     if (text === null) return;
     sent.current = true;
+    const model = peekFirstModel(projectId);
     clearFirstMessage(projectId);
-    void send(text).then((accepted) => {
+    void send(text, undefined, model ?? undefined).then((accepted) => {
       if (accepted) return;
       // The composer owns a refused message while this panel is open (it can be edited, sent or
       // deleted there); only a panel that is already gone leaves it for the project's next one.
       if (mounted.current) restore(text);
-      else setFirstMessage(projectId, text);
+      else setFirstMessage(projectId, text, model);
     });
   }, [projectId, cwd, send, restore]);
 }

@@ -61,7 +61,11 @@ export interface StartProject {
   /** Why the sample project could not open, or null. */
   readonly sampleError: string | null;
   /** Creates a project from the prompt and opens it; the prompt becomes the agent's first message. */
-  readonly start: (prompt: string, type: ProjectTypeId | null) => Promise<void>;
+  readonly start: (
+    prompt: string,
+    type: ProjectTypeId | null,
+    model: string | null,
+  ) => Promise<void>;
   /** Creates the sample project from the bundled template and opens it at the design stage. */
   readonly openSample: () => Promise<void>;
 }
@@ -86,13 +90,14 @@ export function useStartProject(client: SidecarClient): StartProject {
   }, []);
 
   const start = useCallback(
-    (prompt: string, type: ProjectTypeId | null) =>
+    (prompt: string, type: ProjectTypeId | null, model: string | null) =>
       run('start', async () => {
         const { project } = await client.request('projects.create', {
           name: nameFromPrompt(prompt),
           templateId: START_TEMPLATE,
         });
-        setFirstMessage(project.id, firstMessage(prompt, type));
+        // The model rides with the first message: the agent panel starts that session on it.
+        setFirstMessage(project.id, firstMessage(prompt, type), model);
         await navigate({
           to: '/projects/$projectId/$stage',
           params: { projectId: project.id, stage: project.stage },

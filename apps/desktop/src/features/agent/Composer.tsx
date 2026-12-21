@@ -1,8 +1,8 @@
-import type { ModelDescriptor } from '@frisket/contracts';
-import { ArrowUp, ChevronDown, LoaderCircle, Square } from 'lucide-react';
+import { ArrowUp, LoaderCircle, Square } from 'lucide-react';
 import type { KeyboardEvent, RefObject } from 'react';
 
 import { IconButton } from '../../components/index.ts';
+import { type ModelPickerProps, ModelPicker } from './ModelPicker.tsx';
 
 export interface ComposerProps {
   readonly draft: string;
@@ -17,16 +17,8 @@ export interface ComposerProps {
   /** A prompt is on its way (a session start or a send in flight): Send shows a spinner. */
   readonly sending: boolean;
   readonly placeholder: string;
-  readonly modelChoice: ModelChoice;
+  readonly modelChoice: ModelPickerProps;
   readonly describedBy?: string;
-}
-
-/** The model chip: the provider's models, the one in use, and whether it can still change. */
-export interface ModelChoice {
-  readonly models: readonly ModelDescriptor[];
-  readonly model: string | null;
-  readonly locked: boolean;
-  readonly onChange: (model: string) => void;
 }
 
 /** The ink send button, shared with the inspector's command field. */
@@ -52,22 +44,12 @@ export function Composer({
   modelChoice,
   describedBy,
 }: ComposerProps) {
-  const { models, model, locked: modelLocked, onChange: onModel } = modelChoice;
   const canSend = !running && !blocked && draft.trim().length > 0;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (canSend) onSend();
   };
-  const options =
-    models.length > 0
-      ? models
-      : [{ id: model ?? 'default', displayName: model ?? 'Default model', isDefault: true }];
-  const optionList = options.map((entry) => (
-    <option key={entry.id} value={entry.id}>
-      {entry.displayName}
-    </option>
-  ));
   return (
     <div className="rounded-node border border-ctl bg-surface focus-within:border-ink">
       <label htmlFor="agent-composer" className="sr-only">
@@ -90,24 +72,7 @@ export function Composer({
         className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 text-md text-ink outline-none placeholder:text-ink-3"
       />
       <div className="flex items-center gap-2 px-2.5 pb-2.5">
-        <label className="relative inline-flex">
-          <span className="sr-only">Model</span>
-          <select
-            value={model ?? options[0]?.id}
-            disabled={modelLocked}
-            title={modelLocked ? 'Start a new chat to change the model' : undefined}
-            onChange={(event) => {
-              onModel(event.target.value);
-            }}
-            className="press focus-ring h-7 appearance-none rounded-pill border border-line-2 bg-surface pl-3 pr-7 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink disabled:cursor-default disabled:hover:bg-surface"
-          >
-            {optionList}
-          </select>
-          <ChevronDown
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-ink-3"
-          />
-        </label>
+        <ModelPicker {...modelChoice} />
         <span className="ml-auto" />
         {running ? (
           <IconButton
