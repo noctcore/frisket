@@ -3,6 +3,7 @@
  * logs on stderr. The desktop shell spawns and supervises it; it holds the provider registry.
  */
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 import { findTemplate, writeTemplate } from '@frisket/templates';
 
@@ -58,7 +59,7 @@ const projects = createProjectsHost({
 });
 
 const sidecar = createSidecar(
-  createDefaultRegistry(settings),
+  createDefaultRegistry(settings, { userSkillsCacheDir: join(configDir, 'user-skills') }),
   {
     write: createLineWriter(process.stdout, {
       onDrop: (chars) => {

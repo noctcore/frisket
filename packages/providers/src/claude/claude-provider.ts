@@ -16,6 +16,7 @@ import { type Launch, resolveLaunch } from '../process/windows-shim.ts';
 import { ClaudeSession, type QueryFn } from './claude-session.ts';
 import { claudeFallbackPaths, detectClaude } from './detect.ts';
 import { query } from './sdk.ts';
+import { prepareUserSkills } from './user-skills.ts';
 
 export interface ClaudeProviderDeps {
   readonly runner?: CommandRunner;
@@ -36,6 +37,11 @@ export interface ClaudeProviderDeps {
    * not used: the provider keeps the last path that worked and reports `pathOverrideIssue`.
    */
   readonly claudePath?: () => string | null;
+  /**
+   * Frisket's own folder to build the installed-skills plugin in. Without it sessions get no
+   * skills. The person's `~/.claude/skills` (or under `CLAUDE_CONFIG_DIR`) is only read.
+   */
+  readonly userSkillsCacheDir?: string;
   /** Validates an override before use. For tests; the real check reads the file system. */
   readonly checkExecutable?: typeof checkExecutable;
 }
@@ -85,6 +91,7 @@ export class ClaudeProvider extends AgentProvider {
   private readonly allowApiKey: () => boolean;
   private readonly claudePath: () => string | null;
   private readonly check: typeof checkExecutable;
+  private readonly userSkillsCacheDir: string | null;
   private executablePath: string | null = null;
 
   constructor(deps: ClaudeProviderDeps = {}) {
@@ -97,6 +104,7 @@ export class ClaudeProvider extends AgentProvider {
     this.allowApiKey = deps.allowApiKey ?? (() => false);
     this.claudePath = deps.claudePath ?? (() => null);
     this.check = deps.checkExecutable ?? checkExecutable;
+    this.userSkillsCacheDir = deps.userSkillsCacheDir ?? null;
   }
 
   /**
@@ -158,7 +166,13 @@ export class ClaudeProvider extends AgentProvider {
       launch,
       query: this.queryFn,
       env: this.subprocessEnv(),
+      userSkills: () => this.userSkillsPlugin(),
     });
+  }
+
+  private userSkillsPlugin(): string | null {
+    const cacheDir = this.userSkillsCacheDir;
+    return cacheDir === null ? null : prepareUserSkills({ env: this.env, cacheDir });
   }
 
   private subprocessEnv(): Record<string, string> {
