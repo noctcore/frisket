@@ -193,6 +193,20 @@ describe('AgentPanel', () => {
     expect(peekFirstMessage('ledgerly')).toBeNull();
   });
 
+  it('starts on the provider default when the settings default is no longer offered', async () => {
+    const { ask, sent } = setup(CWD, null, null, false, [], undefined, {
+      ...DEFAULT_SETTINGS,
+      defaultModel: 'retired',
+    });
+    await ask('Make the header calmer');
+    expect(sent('session.start')).toEqual([
+      [
+        'session.start',
+        { providerId: 'claude', cwd: CWD, systemPrompt: AGENT_SYSTEM_PROMPT, model: 'sonnet' },
+      ],
+    ]);
+  });
+
   it('starts the first session on the model picked on Home, and the composer shows it', async () => {
     setFirstMessage('picked', 'A bakery site', 'opus');
     const { sent } = setup(CWD, null, null, false, [], 'picked');

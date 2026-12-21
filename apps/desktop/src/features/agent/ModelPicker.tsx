@@ -13,6 +13,8 @@ export interface ModelPickerProps {
   readonly lockedHint?: string;
   /** Extra classes for the select, e.g. a minimum width so a changing name never shifts its row. */
   readonly className?: string;
+  /** Id of a visible label for the chip; without one it is named "Model". */
+  readonly labelledBy?: string;
 }
 
 /**
@@ -27,6 +29,7 @@ export function ModelPicker({
   loading = false,
   lockedHint = 'Start a new chat to change the model',
   className = '',
+  labelledBy,
 }: ModelPickerProps) {
   const options =
     models.length > 0
@@ -44,16 +47,17 @@ export function ModelPicker({
   const disabled = locked || loading;
   return (
     <label className="relative inline-flex">
-      <span className="sr-only">Model</span>
+      {labelledBy === undefined ? <span className="sr-only">Model</span> : null}
       <select
         value={model ?? options[0]?.id}
         disabled={disabled}
         aria-busy={loading || undefined}
+        aria-labelledby={labelledBy}
         title={locked ? lockedHint : undefined}
         onChange={(event) => {
           onChange(event.target.value);
         }}
-        className={`press focus-ring h-7 max-w-full appearance-none rounded-pill border border-line-2 bg-surface pl-3 pr-7 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink disabled:cursor-default disabled:hover:bg-surface ${className}`}
+        className={`press focus-ring h-7 max-w-full appearance-none rounded-pill border border-line-2 bg-surface pl-3 pr-7 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink disabled:cursor-default disabled:text-ink-3 disabled:hover:bg-surface disabled:hover:text-ink-3 ${className}`}
       >
         {optionList}
       </select>
