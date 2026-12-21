@@ -13,6 +13,7 @@ import { appendTail, describeStderr } from '../process/redact.ts';
 import { ProviderError } from '../errors.ts';
 import type { PermissionRequest } from '../permission-broker.ts';
 import type { PermissionAction } from '../permission-policy.ts';
+import type { TextEdit } from '../site-source.ts';
 import type { Launch } from '../process/windows-shim.ts';
 import { ClaudeEventMapper } from './event-mapper.ts';
 import type { Options, PermissionResult, query as sdkQuery, SDKUserMessage } from './sdk.ts';
@@ -127,6 +128,34 @@ export function toolPreview(
     default:
       return undefined;
   }
+}
+
+/** One replacement of `Edit` or a `MultiEdit` entry; null when a field is missing. */
+function replacementOf(fields: Record<string, unknown>): TextEdit | null {
+  const before = text(fields.old_string);
+  const after = text(fields.new_string);
+  return before === undefined || after === undefined
+    ? null
+    : { before, after, all: fields.replace_all === true };
+}
+
+/**
+ * The replacements of `Edit` and `MultiEdit` in the order the CLI applies them, so the broker
+ * can work out the text they leave behind. Undefined for every other tool. A malformed entry
+ * makes the whole list unusable (an empty-before entry), so the broker asks.
+ */
+export function toolEdits(
+  toolName: string,
+  input: Record<string, unknown>,
+): readonly TextEdit[] | undefined {
+  if (toolName === 'Edit') return [replacementOf(input) ?? { before: '', after: '', all: false }];
+  if (toolName !== 'MultiEdit') return undefined;
+  const entries = Array.isArray(input.edits) ? (input.edits as unknown[]) : [];
+  return entries.map((entry) =>
+    typeof entry === 'object' && entry !== null
+      ? (replacementOf(entry as Record<string, unknown>) ?? { before: '', after: '', all: false })
+      : { before: '', after: '', all: false },
+  );
 }
 
 /** The CLI tools that write files; their session approvals cover files inside the project. */
@@ -294,12 +323,14 @@ export class ClaudeSession extends ProviderSession {
     const paths = toolPaths(input);
     if (blockedPath !== undefined) paths.push(blockedPath);
     const preview = toolPreview(toolName, input);
+    const edits = toolEdits(toolName, input);
     const answer = await context.requestPermission({
       toolName,
       input,
       paths,
       signal,
       ...(preview === undefined ? {} : { preview }),
+      ...(edits === undefined ? {} : { edits }),
       ...grantOf(toolName, input),
       action: actionOf(toolName),
     });

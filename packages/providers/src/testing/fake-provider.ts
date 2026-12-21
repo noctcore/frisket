@@ -9,6 +9,7 @@ import type {
 import { AgentProvider } from '../agent-provider.ts';
 import { ProviderError } from '../errors.ts';
 import type { PermissionAction } from '../permission-policy.ts';
+import type { TextEdit } from '../site-source.ts';
 import {
   ProviderSession,
   type SessionInit,
@@ -33,6 +34,7 @@ export interface FakePermissionStep {
   readonly grantScope?: PermissionGrantScope;
   readonly grantKey?: string;
   readonly action?: PermissionAction;
+  readonly edits?: readonly TextEdit[];
 }
 
 /** One scripted step: an event to emit, an error to throw, or a permission to ask. */
@@ -176,6 +178,7 @@ class FakeSession extends ProviderSession {
       ...(step.grantScope === undefined ? {} : { grantScope: step.grantScope }),
       ...(step.grantKey === undefined ? {} : { grantKey: step.grantKey }),
       ...(step.action === undefined ? {} : { action: step.action }),
+      ...(step.edits === undefined ? {} : { edits: step.edits }),
     });
     if (!answer.allow) {
       throw new ProviderError('provider-failure', `permission denied: ${answer.reason}`, {

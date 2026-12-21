@@ -29,10 +29,11 @@ export interface PolicyRequest {
  * cannot place asks.
  *
  * - `always-ask`: nothing runs without asking.
- * - `ask-before-shell`: a file edit naming its paths runs; it still ends as a proposal.
- * - `trust-project`: a file edit, a read-only file tool naming its paths, and one plain shell
- *   command from a short list whose paths stay inside the project (see `shellPaths`; the broker
- *   also follows their links). A command left running in the background asks.
+ * - `ask-before-shell`: a file edit naming its paths runs; it still ends as a proposal. The
+ *   broker lets it through only when it stays in the site's source (see `editStaysInSource`).
+ * - `trust-project`: also a read-only file tool naming its paths, and one plain read-only shell
+ *   command whose paths stay inside the project (see `shellPaths`; the broker also follows their
+ *   links). A command left running in the background asks.
  * - `dont-ask`: everything runs.
  */
 export function runsWithoutAsking(

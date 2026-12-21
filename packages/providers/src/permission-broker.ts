@@ -1,4 +1,4 @@
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
@@ -15,13 +15,15 @@ import {
 
 import { ProviderError } from './errors.ts';
 import { type PermissionAction, runsWithoutAsking } from './permission-policy.ts';
-import {
-  isInsideFolder,
-  isProtectedPath,
-  isToolingPath,
-  PROTECTED_FOLDERS,
-} from './project-paths.ts';
+import { isInsideFolder, isProtectedPath, PROTECTED_FOLDERS } from './project-paths.ts';
 import { shellPaths } from './shell-scope.ts';
+import {
+  applyEdits,
+  isSiteSourcePath,
+  STYLED_FILE,
+  stylesRunCode,
+  type TextEdit,
+} from './site-source.ts';
 
 export { isInsideFolder, isProtectedPath } from './project-paths.ts';
 
@@ -53,6 +55,11 @@ export interface PermissionRequest {
    * out, the call counts as `other`: it runs unasked only in `dont-ask`.
    */
   readonly action?: PermissionAction;
+  /**
+   * The replacements of an edit tool, in order, so a stylesheet edit is judged by the text it
+   * leaves behind. Left out, a stylesheet edit is judged by a whole new text in `preview`.
+   */
+  readonly edits?: readonly TextEdit[];
 }
 
 export type PermissionAnswer =
@@ -141,6 +148,16 @@ export function boundPreview(preview: PermissionPreview): PermissionPreview {
     fullLength: preview.fullLength ?? preview.after.length + (preview.before?.length ?? 0),
     ...(preview.replaceAll === undefined ? {} : { replaceAll: preview.replaceAll }),
   };
+}
+
+/** What the link checks found about a call, for the modes that run some calls unasked. */
+interface Found {
+  /** An edit whose every path is a file in the site's source, see `editStaysInSource`. */
+  readonly editInSource: boolean;
+  /** A read whose every path stays inside the project once followed. */
+  readonly readInside: boolean;
+  /** A command whose paths stay inside once followed and name no folder. */
+  readonly commandInside: boolean;
 }
 
 /** Resolves links and junctions; injectable so tests can stall or fail it. */
@@ -253,63 +270,127 @@ async function realTarget(path: string, realPath: RealPath): Promise<string | nu
   }
 }
 
+const isFolder = (path: string): Promise<boolean> =>
+  stat(path).then(
+    (stats) => stats.isDirectory(),
+    () => false,
+  );
+
+/**
+ * Where each path really leads, with the project's real folder; null when one leads outside it,
+ * into its `.git` or `.frisket`, or through a dangling link.
+ */
+async function placeInside(
+  projectPath: string,
+  paths: readonly string[],
+  realPath: RealPath,
+): Promise<{ root: string; reals: string[] } | null> {
+  const root = await realTarget(resolve(projectPath), realPath);
+  if (root === null) return null;
+  const reals: string[] = [];
+  for (const path of paths) {
+    const real = await realTarget(resolve(projectPath, path), realPath);
+    if (real === null || !isWithin(root, real) || isProtectedPath(real, root)) return null;
+    reals.push(real);
+  }
+  return { root, reals };
+}
+
 async function allResolveInside(
   projectPath: string,
   paths: readonly string[],
   realPath: RealPath,
+  folders: boolean,
 ): Promise<boolean> {
-  const root = await realTarget(resolve(projectPath), realPath);
-  if (root === null) return false;
-  for (const path of paths) {
-    const real = await realTarget(resolve(projectPath, path), realPath);
-    if (real === null || !isWithin(root, real) || isProtectedPath(real, root)) return false;
-  }
+  const placed = await placeInside(projectPath, paths, realPath);
+  if (placed === null) return false;
+  if (folders) return true;
+  for (const real of placed.reals) if (await isFolder(real)) return false;
   return true;
-}
-
-async function anyRealTooling(
-  projectPath: string,
-  paths: readonly string[],
-  realPath: RealPath,
-): Promise<boolean> {
-  const root = await realTarget(resolve(projectPath), realPath);
-  if (root === null) return true;
-  for (const path of paths) {
-    const real = await realTarget(resolve(projectPath, path), realPath);
-    if (real === null || isToolingPath(real, root)) return true;
-  }
-  return false;
-}
-
-/**
- * True when a path names a file the dev server or the package tooling runs (see
- * `isToolingPath`), by its text or, followed through links, by where it really leads. True as
- * well when the check cannot answer within `limitMs`, so the call asks.
- */
-export function reachesToolingFile(
-  projectPath: string,
-  paths: readonly string[],
-  realPath: RealPath = realpath,
-  limitMs = LINK_CHECK_MS,
-): Promise<boolean> {
-  if (paths.length === 0) return Promise.resolve(false);
-  if (paths.some((path) => isToolingPath(path, projectPath))) return Promise.resolve(true);
-  return withinLimit(() => anyRealTooling(projectPath, paths, realPath), true, limitMs);
 }
 
 /**
  * True when every path, followed through links and junctions, really lies inside the project's
- * real folder and outside its `.git` and `.frisket`. False when one leads outside or into them, is a dangling link, or the check cannot answer (an
- * error other than a missing part, or no answer within `limitMs`), so the call asks.
+ * real folder and outside its `.git` and `.frisket`, and, unless `folders` is true, names no
+ * folder. False when one leads outside or into them, is a dangling link, is a folder it may not
+ * be, or the check cannot answer (an error other than a missing part, or no answer within
+ * `limitMs`), so the call asks.
  */
 export function resolvesInsideProject(
   projectPath: string,
   paths: readonly string[],
   realPath: RealPath = realpath,
+  folders = true,
   limitMs = LINK_CHECK_MS,
 ): Promise<boolean> {
   if (paths.length === 0) return Promise.resolve(true);
-  return withinLimit(() => allResolveInside(projectPath, paths, realPath), false, limitMs);
+  return withinLimit(() => allResolveInside(projectPath, paths, realPath, folders), false, limitMs);
+}
+
+/** The most stylesheet text the check reads to work out an edit's result. */
+const MAX_STYLE_BYTES = 1_048_576;
+
+async function readSmallText(path: string): Promise<string | null> {
+  try {
+    const stats = await stat(path);
+    if (!stats.isFile() || stats.size > MAX_STYLE_BYTES) return null;
+    return await readFile(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** The parts of an edit the stylesheet check reads. */
+interface EditText {
+  readonly preview?: PermissionPreview;
+  readonly edits?: readonly TextEdit[];
+}
+
+/** True when the stylesheet an edit leaves behind loads no code on the host. */
+async function styleStaysPlain(real: string, edit: EditText): Promise<boolean> {
+  const preview = edit.preview;
+  if (preview?.kind !== 'file-write') return false;
+  // A whole new text (Write) is judged as it is; replacements are applied to the file first,
+  // so text split across them is caught too.
+  if (edit.edits === undefined) {
+    return preview.before === undefined && !stylesRunCode(preview.after);
+  }
+  const current = await readSmallText(real);
+  if (current === null) return false;
+  const result = applyEdits(current, edit.edits);
+  return result !== null && !stylesRunCode(result);
+}
+
+async function editsInSource(
+  projectPath: string,
+  paths: readonly string[],
+  edit: EditText,
+  realPath: RealPath,
+): Promise<boolean> {
+  const placed = await placeInside(projectPath, paths, realPath);
+  if (placed === null) return false;
+  for (const real of placed.reals) {
+    if (!isSiteSourcePath(real, placed.root) || (await isFolder(real))) return false;
+    if (STYLED_FILE.test(real) && !(await styleStaysPlain(real, edit))) return false;
+  }
+  return true;
+}
+
+/**
+ * True when an edit may run without asking in the modes that run edits: every path, followed
+ * through links, is a file in the site's own source (see `isSiteSourcePath`), not a folder, and
+ * a stylesheet it leaves behind loads no code on the host (see `stylesRunCode`). False when the
+ * check cannot answer within `limitMs`, so the call asks.
+ */
+export function editStaysInSource(
+  projectPath: string,
+  paths: readonly string[],
+  edit: EditText,
+  realPath: RealPath = realpath,
+  limitMs = LINK_CHECK_MS,
+): Promise<boolean> {
+  if (paths.length === 0) return Promise.resolve(false);
+  return withinLimit(() => editsInSource(projectPath, paths, edit, realPath), false, limitMs);
 }
 
 /**
@@ -402,21 +483,26 @@ export class PermissionBroker {
   }
 
   /**
-   * True when `mode` lets the call run without asking. Outside `dont-ask` a file the tooling runs
-   * always asks, and in `trust-project` a command's paths must also stay inside once followed.
+   * True when `mode` lets the call run without asking. Outside `dont-ask`, what the link checks
+   * found must allow it too: an edit only in the site's source, a read only of paths that stay
+   * inside, a command only on paths that stay inside and name no folder.
    */
   private runsUnasked(
     mode: PermissionMode,
     request: PermissionRequest,
     paths: readonly string[],
-    found: { readonly tooling: boolean; readonly commandInside: boolean },
+    found: Found,
   ): boolean {
     if (mode === 'dont-ask') return true;
-    if (found.tooling) return false;
-    if (mode === 'trust-project' && request.action === 'run-command' && !found.commandInside) {
-      return false;
-    }
-    return runsWithoutAsking(mode, { ...request, paths }, this.projectPath);
+    const placed =
+      request.action === 'edit-file'
+        ? found.editInSource
+        : request.action === 'read-file'
+          ? found.readInside
+          : request.action === 'run-command'
+            ? found.commandInside
+            : false;
+    return placed && runsWithoutAsking(mode, { ...request, paths }, this.projectPath);
   }
 
   private async decide(
@@ -429,21 +515,31 @@ export class PermissionBroker {
     const check = { turnId: turn.turnId, cancelled: null as string | null };
     this.checking.add(check);
     let touchesProtected: boolean;
-    let found: { tooling: boolean; commandInside: boolean };
+    let found: Found;
     try {
       const inside = paths.filter((path) => isInsideFolder(this.projectPath, path));
-      // The three checks run side by side, so the whole wait stays within one link check cap.
-      const [linksProtected, tooling, commandInside] = await Promise.all([
+      const placeable = inside.length === paths.length;
+      const action = request.action;
+      // The checks run side by side, so the whole wait stays within one link check cap.
+      const [linksProtected, editInSource, readInside, commandInside] = await Promise.all([
         reachesProtectedFolder(this.projectPath, paths, this.realPath),
-        reachesToolingFile(this.projectPath, [...inside, ...commandPaths], this.realPath),
-        // A command's paths are read as words; followed through links they must stay inside too.
-        resolvesInsideProject(this.projectPath, commandPaths, this.realPath),
+        action === 'edit-file' && placeable
+          ? editStaysInSource(this.projectPath, paths, request, this.realPath)
+          : false,
+        action === 'read-file' && placeable
+          ? resolvesInsideProject(this.projectPath, paths, this.realPath)
+          : false,
+        // A command's paths are read as words; followed through links they must stay inside and
+        // name no folder.
+        action === 'run-command'
+          ? resolvesInsideProject(this.projectPath, commandPaths, this.realPath, false)
+          : false,
       ]);
       // Judged by text only inside the project: outside it (dont-ask) a folder named `.git` or a
       // short name belongs to someone else, and links into this project are caught above.
       touchesProtected =
         linksProtected || inside.some((path) => isProtectedPath(path, this.projectPath));
-      found = { tooling, commandInside };
+      found = { editInSource, readInside, commandInside };
     } finally {
       this.checking.delete(check);
     }
@@ -471,9 +567,11 @@ export class PermissionBroker {
     const preview = request.preview === undefined ? undefined : boundPreview(request.preview);
     // A path that does not read as what it is never rides on an earlier approval.
     const unreadablePath = paths.some(hasHiddenCharacters);
-    // A tooling file asks every time outside dont-ask: no session approval covers it.
+    // An edit outside the site's source (config, tooling, anything else) asks every time: no
+    // session approval covers it.
+    const outsideSource = request.action === 'edit-file' && !found.editInSource;
     const grant =
-      touchesProtected || unreadablePath || found.tooling ? null : this.grantKey(request, scope);
+      touchesProtected || unreadablePath || outsideSource ? null : this.grantKey(request, scope);
     if (grant !== null && this.allowed.has(grant)) {
       return { allow: true };
     }

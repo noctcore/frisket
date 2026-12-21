@@ -29,6 +29,7 @@ export {
 } from './permission-broker.ts';
 export { type PermissionAction, runsWithoutAsking } from './permission-policy.ts';
 export { shellPaths, shellStaysInside } from './shell-scope.ts';
+export { isSiteSourcePath, stylesRunCode, type TextEdit } from './site-source.ts';
 export {
   DEFAULT_SESSION_TIMEOUTS,
   ProviderSession,

@@ -15,17 +15,26 @@ const onWindows = process.platform === 'win32';
 beforeAll(async () => {
   BASE = await realpath(await mkdtemp(join(tmpdir(), 'frisket-modes-')));
   ROOT = join(BASE, 'site');
-  await mkdir(join(ROOT, 'src'), { recursive: true });
+  const app = join(ROOT, 'app');
+  await mkdir(join(app, 'src', 'styles'), { recursive: true });
+  await mkdir(join(app, 'public'), { recursive: true });
+  await mkdir(join(app, 'frisket'), { recursive: true });
   await mkdir(join(BASE, 'outside'), { recursive: true });
-  await writeFile(join(ROOT, 'src', 'a.tsx'), 'a');
-  await writeFile(join(ROOT, 'package.json'), '{}');
+  await writeFile(join(app, 'src', 'a.tsx'), 'a');
+  await writeFile(
+    join(app, 'src', 'styles', 'index.css'),
+    "@import 'tailwindcss';\n@pluXgin './x.js';\n",
+  );
+  await writeFile(join(app, 'frisket', 'plugins.ts'), 'export {};');
+  await writeFile(join(app, 'package.json'), '{}');
   await writeFile(join(BASE, 'outside', 'secret'), 's');
-  // A folder link out of the project; a junction needs no extra rights on Windows.
-  await symlink(join(BASE, 'outside'), join(ROOT, 'src', 'out'), 'junction');
+  // Folder links out of the site's source; a junction needs no extra rights on Windows.
+  await symlink(join(BASE, 'outside'), join(app, 'src', 'out'), 'junction');
+  await symlink(join(app, 'frisket'), join(app, 'src', 'fr'), 'junction');
   // File links need extra rights on Windows: the test using them is skipped there.
   if (onWindows) return;
-  await symlink(join(BASE, 'outside', 'missing'), join(ROOT, 'src', 'dangling'));
-  await symlink(join(ROOT, 'package.json'), join(ROOT, 'src', 'pkg.json'));
+  await symlink(join(BASE, 'outside', 'missing'), join(app, 'src', 'dangling'));
+  await symlink(join(app, 'package.json'), join(app, 'src', 'pkg.json'));
 });
 
 afterAll(async () => {
@@ -73,32 +82,87 @@ const tool = (
   action,
 });
 
+const write = (path: string, content: string): FakePermissionStep => ({
+  type: 'permission',
+  toolName: 'Write',
+  input: { file_path: path, content },
+  paths: [path],
+  preview: { kind: 'file-write', path, after: content, truncated: false },
+  grantScope: 'project-files',
+  action: 'edit-file',
+});
+
+/** An Edit whose replacement joins `@plu` and `gin` in the file: only its result shows it. */
+const splitPlugin: FakePermissionStep = {
+  ...edit('app/src/styles/index.css'),
+  preview: {
+    kind: 'file-write',
+    path: 'app/src/styles/index.css',
+    before: 'X',
+    after: '',
+    truncated: false,
+  },
+  edits: [{ before: 'X', after: '', all: false }],
+};
+
 /** One call of each kind the modes tell apart. */
 const CALLS: readonly FakePermissionStep[] = [
-  edit('src/a.tsx'),
-  shell('cat src/a.tsx'),
+  edit('app/src/a.tsx'),
+  write('app/index.html', '<div id="root"></div>'),
+  edit('app/public/logo.svg'),
+  write('app/src/styles/plain.css', '@import "./tokens.css";\n.a { color: red; }'),
+  shell('cat app/src/a.tsx'),
+  tool('Read', 'app/src/a.tsx', 'read-file'),
   shell('pnpm install'),
   fetchPage,
   outside,
   edit('.git/config'),
-  tool('Read', 'src/a.tsx', 'read-file'),
-  tool('mcp__files__open', 'src/a.tsx', 'other'),
-  edit('package.json'),
-  edit('vite.config.ts'),
-  edit('app/frisket/runtime.ts'),
-  edit('Web/TSCONFIG.app.json'),
-  shell('touch package.json'),
-  shell('cat src/out/secret'),
+  tool('mcp__files__open', 'app/src/a.tsx', 'other'),
+  // Everything outside the site's source asks, config and tooling included.
+  edit('app/package.json'),
+  edit('app/vite.config.ts'),
+  edit('app/frisket/plugins.ts'),
+  edit('README.md'),
+  edit('app/src/node_modules/tailwindcss/plugin.js'),
+  edit('app/src/styles'),
+  // Stylesheets that would load code on the host.
+  write('app/src/styles/evil.css', '@plugin "./evil.js";'),
+  write('app/src/styles/cfg.css', '@config "../../tailwind.config.js";'),
+  write('app/src/styles/imp.css', "@import './x.ts';"),
+  splitPlugin,
+  // Links: out of the project, and onto the dev server's plugins.
+  edit('app/src/out/x.ts'),
+  edit('app/src/fr/plugins.ts'),
+  tool('Read', 'app/src/out/secret', 'read-file'),
+  shell('cat app/src/out/secret'),
+  // Commands that change files, and a command on a folder.
+  shell('rm -r app/frisket'),
+  shell('mv stage/frisket app'),
+  shell('ls app/src'),
 ];
 
-/** The calls that touch a file the tooling runs: they ask in every mode but dont-ask. */
-const TOOLING = [
-  'Edit package.json',
-  'Edit vite.config.ts',
-  'Edit app/frisket/runtime.ts',
-  'Edit Web/TSCONFIG.app.json',
-  'touch package.json',
+/** The edits that run without asking in ask-before-shell and trust-project. */
+const EDITS_RUN = [
+  'Edit app/src/a.tsx',
+  'Write app/index.html',
+  'Edit app/public/logo.svg',
+  'Write app/src/styles/plain.css',
 ];
+
+/** The read-only calls that run without asking in trust-project. */
+const READS_RUN = ['cat app/src/a.tsx', 'Read app/src/a.tsx'];
+
+const OUTSIDE_EDIT = 'Edit ../other/a.txt';
+
+/** Every call's label but the outside edit and `except`, in order. */
+const asksBut = (except: readonly string[]): string[] =>
+  CALLS.map(labelOf).filter((label) => label !== OUTSIDE_EDIT && !except.includes(label));
+
+function labelOf(step: FakePermissionStep): string {
+  return step.preview?.kind === 'command'
+    ? step.preview.command
+    : `${step.toolName} ${step.paths?.[0] ?? ''}`.trim();
+}
 
 /**
  * Runs the calls in `mode`, answering every question with `allow-once`, and returns which tool
@@ -116,10 +180,7 @@ async function run(
       timeouts: { permissionMs: 2_000, interruptMs: 100, disposeMs: 100 },
     });
     const session = await fake.startSession({ cwd: ROOT, permissionMode: mode });
-    const label =
-      step.preview?.kind === 'command'
-        ? step.preview.command
-        : `${step.toolName} ${step.paths?.[0] ?? ''}`.trim();
+    const label = labelOf(step);
     session.onEvent((event: SessionEvent) => {
       if (event.type !== 'permission-request') return;
       asked.push(label);
@@ -136,49 +197,20 @@ async function run(
 
 describe('the permission modes', () => {
   it('always-ask asks before every edit and command', async () => {
-    expect(await run('always-ask')).toEqual({
-      asked: [
-        'Edit src/a.tsx',
-        'cat src/a.tsx',
-        'pnpm install',
-        'WebFetch',
-        'Edit .git/config',
-        'Read src/a.tsx',
-        'mcp__files__open src/a.tsx',
-        ...TOOLING,
-        'cat src/out/secret',
-      ],
-      refused: ['Edit ../other/a.txt'],
-    });
+    expect(await run('always-ask')).toEqual({ asked: asksBut([]), refused: [OUTSIDE_EDIT] });
   });
 
-  it('ask-before-shell runs file edits and asks before commands', async () => {
+  it("ask-before-shell runs edits to the site's source and asks for the rest", async () => {
     expect(await run('ask-before-shell')).toEqual({
-      asked: [
-        'cat src/a.tsx',
-        'pnpm install',
-        'WebFetch',
-        'Edit .git/config',
-        'Read src/a.tsx',
-        'mcp__files__open src/a.tsx',
-        ...TOOLING,
-        'cat src/out/secret',
-      ],
-      refused: ['Edit ../other/a.txt'],
+      asked: asksBut(EDITS_RUN),
+      refused: [OUTSIDE_EDIT],
     });
   });
 
-  it('trust-project runs what stays inside the project and asks for the rest', async () => {
+  it('trust-project also runs reads that stay inside and asks for the rest', async () => {
     expect(await run('trust-project')).toEqual({
-      asked: [
-        'pnpm install',
-        'WebFetch',
-        'Edit .git/config',
-        'mcp__files__open src/a.tsx',
-        ...TOOLING,
-        'cat src/out/secret',
-      ],
-      refused: ['Edit ../other/a.txt'],
+      asked: asksBut([...EDITS_RUN, ...READS_RUN]),
+      refused: [OUTSIDE_EDIT],
     });
   });
 
@@ -233,18 +265,18 @@ describe('the permission modes', () => {
     }).toThrow(/closed/);
   });
 
-  it.skipIf(onWindows)(
-    'asks when a link turns a plain path into an outside or tooling one',
-    async () => {
-      expect(
-        await run('trust-project', [shell('touch src/dangling'), shell('rm src/pkg.json')]),
-      ).toEqual({ asked: ['touch src/dangling', 'rm src/pkg.json'], refused: [] });
-      expect(await run('ask-before-shell', [edit('src/pkg.json')])).toEqual({
-        asked: ['Edit src/pkg.json'],
-        refused: [],
-      });
-    },
-  );
+  it.skipIf(onWindows)('asks when a file link leads out of the source or dangles', async () => {
+    expect(
+      await run('trust-project', [
+        write('app/src/dangling', 'x'),
+        edit('app/src/pkg.json'),
+        shell('cat app/src/dangling'),
+      ]),
+    ).toEqual({
+      asked: ['Write app/src/dangling', 'Edit app/src/pkg.json', 'cat app/src/dangling'],
+      refused: [],
+    });
+  });
 });
 
 /** A turn that records what the broker asks. */
@@ -277,10 +309,10 @@ function heldRealPath(): { realPath: RealPath; release: () => void } {
   };
 }
 
-describe('tooling files', () => {
+describe('edits outside the site source', () => {
   it('ask every time: a session approval does not cover them', async () => {
     const fake = new FakeProvider({
-      script: () => [edit('package.json'), edit('package.json')],
+      script: () => [edit('app/package.json'), edit('app/package.json')],
       timeouts: { permissionMs: 2_000, interruptMs: 100, disposeMs: 100 },
     });
     const session = await fake.startSession({ cwd: ROOT, permissionMode: 'trust-project' });
@@ -321,7 +353,7 @@ describe('a mode switch during the link check', () => {
     void broker.request(turn, {
       toolName: 'Edit',
       input: {},
-      paths: ['src/a.tsx'],
+      paths: ['app/src/a.tsx'],
       action: 'edit-file',
     });
     broker.setMode('always-ask');
