@@ -639,11 +639,14 @@ onboarding picks one), `defaultProviderId`, `defaultModel` (null for the provide
   back to the defaults like any other unusable file.
 - **The UI** reads settings through `useSettings(client)`, backed by one `SettingsStore` per
   client, so a save in one component shows in every other at once.
-- **Permission modes** decide which agent tool uses wait for the person (the permission bridge
-  applies them): `always-ask` (every tool that writes or runs something), `ask-before-shell`
-  (the default: edits inside the project run as proposals, shell commands ask) and
-  `trust-project` (tools acting inside the project run). Reading never asks, and nothing outside
-  the project folder is approved without asking in any mode.
+- **Permission modes** decide which agent tool uses wait for the person (the session's
+  permission broker applies them, see Tool permissions): `always-ask` (every tool that writes or
+  runs something), `ask-before-shell` (the default: edits inside the project run as proposals,
+  shell commands ask), `trust-project` (tools acting inside the project run, including shell
+  commands that can be shown to stay inside it) and `dont-ask` (everything runs). The setting is
+  the mode new chats start in; `session.start` takes a chat's own mode and
+  `session.setPermissionMode` changes it for one open session. Adding `dont-ask` needed no
+  version bump: every older file reads as it is.
 - **Proposal modes** decide what happens when a turn changed files: `propose-first` (the
   default, version 3 of the file) leaves a pending proposal for review; `apply-directly` applies
   it as soon as the capture ends, and when that Apply is refused the proposal simply waits, with
@@ -889,14 +892,30 @@ and `runTurn`. Session events are `started`, `text`, `tool-use`, `tool-result`, 
 `usage`, `permission-request`, `done` and `error`.
 
 **Tool permissions.** The Claude CLI runs in permission mode `default`: it runs its built-in
-read-only tools inside the project without asking, and asks for everything else. Its `canUseTool` callback goes through the session's permission broker, which emits
+read-only tools inside the project without asking, and asks for everything else. Frisket's own
+modes are applied in one place, the provider-neutral permission broker (`permission-policy.ts`),
+never through the CLI's modes: its `bypassPermissions` skips `canUseTool` (so the `.git` and
+`.frisket` guard below would go, and leaving it needs a restart), and its `dontAsk` denies what is
+not pre-approved. Each request names its action (`edit-file`, `run-command`, `other`); the broker
+judges it by the session's current mode, which `session.setPermissionMode` changes from the next
+tool call on (a request already waiting keeps waiting). `ask-before-shell` runs file edits;
+`trust-project` also runs other calls whose paths all lie inside the project and shell commands
+that `shellStaysInside` accepts: only plain file commands (`ls`, `cat`, `grep`, `find` without
+actions, `mkdir`, `cp`, `mv`, `rm` and a few more) and read-only `git` subcommands, chained with
+`&&`, `||`, `;` or `|`, every path, flag value, redirection and `cd` target inside the project and
+outside `.git` and `.frisket`, and no expansion, substitution, escape, `~`, background job, glob
+or the project folder itself as a write target; anything else asks. `dont-ask` runs everything,
+including paths outside the project; only a call touching the project's `.git` or `.frisket`
+asks (a Bash command is not path-checked, so in this mode a command can still write there).
+In `always-ask` every `allow-session` reply counts as `allow-once`, and switching a session to it
+forgets its approvals. Its `canUseTool` callback goes through the session's permission broker, which emits
 a `permission-request` event (tool, a bounded input summary, the project folder, a request id) and
 waits for the `session.permission-reply` method (`allow-once`, `allow-session`, `deny`). Requests
 are denied when the turn is interrupted, when the session closes, and after `permissionMs`
 (2 minutes) without an answer, which also ends the turn with `error { code: "permission-timeout" }`.
 A path the call names in `file_path`, `path` or `notebook_path` (or the CLI's blocked path) that
 lies outside the project folder or starts with `~` is denied without asking, whatever was allowed
-before. `allow-session` is narrow and forgotten when the session closes: for Bash it covers only
+before, in every mode but `dont-ask`. `allow-session` is narrow and forgotten when the session closes: for Bash it covers only
 the identical command string (no normalising), so every other command still asks; for the file
 tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) it covers that tool's writes inside the
 project, except paths under a `.git` or `.frisket` folder, which always ask because a write there
