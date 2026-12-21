@@ -49,7 +49,9 @@ export function TopBar({ crumb, homeLink = false, center }: TopBarProps) {
             <span aria-hidden="true" className="text-ink-3">
               /
             </span>
-            <span className="truncate text-sm text-ink-2">{crumb}</span>
+            <span title={crumb} className="truncate text-sm text-ink-2">
+              {crumb}
+            </span>
           </>
         )}
       </div>
