@@ -7,6 +7,8 @@ export interface RadioCardOption<T extends string> {
   readonly label: string;
   /** Said in full under the label, not in a tooltip: what this choice does. */
   readonly description: string;
+  /** A decorative icon before the label, for an option that needs a second look. */
+  readonly icon?: ReactNode;
 }
 
 export interface RadioCardsProps<T extends string> {
@@ -35,7 +37,7 @@ export function RadioCards<T extends string>({
   onChange,
   footnote,
 }: RadioCardsProps<T>) {
-  const cards = options.map(({ value: option, label, description }) => {
+  const cards = options.map(({ value: option, label, description, icon }) => {
     const checked = option === value;
     const descriptionId = `${name}-${option}-description`;
     return (
@@ -59,6 +61,7 @@ export function RadioCards<T extends string>({
         />
         <span className="flex flex-col gap-0.5">
           <span className="text-sm font-medium text-ink">
+            {icon}
             {label}
             {option === defaultValue ? (
               <span className="font-normal text-ink-2"> (default)</span>

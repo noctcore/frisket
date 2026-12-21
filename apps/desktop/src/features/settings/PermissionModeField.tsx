@@ -1,4 +1,5 @@
 import type { PermissionMode } from '@frisket/contracts';
+import { ShieldOff } from 'lucide-react';
 
 import { PERMISSION_COPY, PERMISSION_ORDER } from './copy.ts';
 import { DontAskConfirm } from './DontAskConfirm.tsx';
@@ -10,7 +11,20 @@ export interface PermissionModeFieldProps {
   readonly onChange: (mode: PermissionMode) => void;
 }
 
-const OPTIONS = PERMISSION_ORDER.map((mode) => ({ value: mode, ...PERMISSION_COPY[mode] }));
+const OPTIONS = PERMISSION_ORDER.map((mode) => ({
+  value: mode,
+  ...PERMISSION_COPY[mode],
+  ...(mode === 'dont-ask'
+    ? {
+        icon: (
+          <ShieldOff
+            aria-hidden="true"
+            className="mr-1.5 inline size-3.5 -translate-y-px align-middle text-warn"
+          />
+        ),
+      }
+    : {}),
+}));
 
 /**
  * Which agent actions wait for a yes in new chats. Each option says in plain words what runs on
