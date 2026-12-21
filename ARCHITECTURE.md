@@ -909,10 +909,20 @@ inside the project's real folder, is a file in the site's source (`isSiteSourceP
 short name counts, nor a folder. The browser runs that code; the dev server and the tooling run
 everything else (config, lockfiles, `package.json`, `app/frisket/`, dotfiles, any new top-level
 file), so an edit there asks, and no session approval covers it. A stylesheet or page in the source
-(`.css`, `.scss`, `.html` and the like) also asks when the text it leaves behind has `@plugin` or
-`@config`, or an `@import`, `@source` or `@reference` of a JavaScript or TypeScript file
-(`stylesRunCode`), because Tailwind would load that module on the host; for `Edit` and
-`MultiEdit` the broker reads the file and applies the replacements first. This allowlist assumes
+(`.css`, `.scss`, `.html` and the like) runs unasked only when the text it leaves behind loads no
+code (`styledTextIsPlain`), because Tailwind loads a module on the host for `@plugin` and
+`@config`. The check reads the text as the CSS toolchain does: comments and strings are skipped
+(one left open asks), an at-rule name with an escape or a comment in or right after it asks, and
+every at-rule must be on an allowlist (`@theme`, `@layer`, `@media`, `@supports`, `@keyframes`,
+`@font-face`, `@utility`, `@variant`, `@custom-variant`, `@apply`, `@container`, `@property`,
+`@charset`, `@namespace`, `@page`, `@tailwind`, plus `@import` and `@reference`). Anything else
+asks, `@plugin`, `@config`, `@source` and unknown at-rules included. An `@import` or `@reference`
+must name a quoted `tailwindcss` (or one of its `.css` files) or a relative `.css` path that stays
+in the site's source; a `url()`, a query, another package or a file of any other kind asks,
+because Tailwind reads whatever it imports as CSS, so a text file in the source could carry a
+plugin. In a page the text of every `<style>` block, and every `style` attribute holding an `@`,
+is checked the same way. For `Edit` and `MultiEdit` the broker reads the file (through one handle,
+at most 1 MiB) and applies the replacements first. This allowlist assumes
 the project's Vite config imports nothing from `app/src` (the template imports only
 `./frisket/plugins.ts`), and config edits always ask, so the agent cannot add such an import
 unasked. `trust-project` also runs `Read`, `Glob` and `Grep` on paths that stay inside the project
