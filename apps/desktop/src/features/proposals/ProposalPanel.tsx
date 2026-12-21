@@ -110,7 +110,7 @@ export function ProposalPanel({ client, projectId, className }: ProposalPanelPro
           <p
             ref={promptRef}
             id={`${headingId}-prompt`}
-            className={cx('text-sm text-ink-2', !promptOpen && 'line-clamp-2')}
+            className={cx('wrap-anywhere text-sm text-ink-2', !promptOpen && 'line-clamp-2')}
           >
             <span className="text-ink-3">From </span>
             <q className="text-ink">{proposal.prompt}</q>
