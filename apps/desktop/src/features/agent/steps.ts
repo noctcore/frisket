@@ -19,6 +19,20 @@ export function stepTarget(input: unknown, cwd: string | null): string {
   return line.length > MAX_TARGET ? `${line.slice(0, MAX_TARGET - 1)}…` : line;
 }
 
+/** The most of a failed step's error text the row shows. */
+export const MAX_STEP_ERROR = 2048;
+
+/**
+ * Why a step failed: the tool's own error text, trimmed and cut to 2 KB, or null when the step
+ * did not fail or said nothing. Shown as plain text, never as markup.
+ */
+export function stepError(step: ToolBlock): string | null {
+  if (step.result?.isError !== true) return null;
+  const text = step.result.content.trim();
+  if (text.length === 0) return null;
+  return text.length > MAX_STEP_ERROR ? `${text.slice(0, MAX_STEP_ERROR)}\n[more not shown]` : text;
+}
+
 /** A turn's blocks with consecutive tool calls grouped, so each run of steps collapses as one. */
 export type TurnPart =
   | { readonly kind: 'text'; readonly text: string; readonly last: boolean }

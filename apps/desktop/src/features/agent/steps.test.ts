@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ToolBlock } from '../../lib/session-state.ts';
-import { groupBlocks, stepTarget, touchedFiles } from './steps.ts';
+import { groupBlocks, MAX_STEP_ERROR, stepError, stepTarget, touchedFiles } from './steps.ts';
 
 const tool = (toolUseId: string): ToolBlock => ({
   kind: 'tool',
@@ -57,6 +57,30 @@ describe('touchedFiles', () => {
     ).toEqual([
       { path: 'b', operation: 'modify' },
       { path: 'a', operation: 'modify' },
+    ]);
+  });
+});
+
+describe('stepError', () => {
+  const failed = (content: string): ToolBlock => ({
+    ...tool('f'),
+    result: { isError: true, content },
+  });
+
+  it('gives the error text of a failed step, trimmed and cut to 2 KB, and nothing else', () => {
+    const long = 'x'.repeat(MAX_STEP_ERROR + 500);
+    expect([
+      stepError(failed('  Unknown skill: taste\n')),
+      stepError(failed('   ')),
+      stepError({ ...tool('ok'), result: { isError: false, content: 'fine' } }),
+      stepError(tool('open')),
+      stepError(failed(long))?.length,
+    ]).toEqual([
+      'Unknown skill: taste',
+      null,
+      null,
+      null,
+      MAX_STEP_ERROR + '\n[more not shown]'.length,
     ]);
   });
 });
