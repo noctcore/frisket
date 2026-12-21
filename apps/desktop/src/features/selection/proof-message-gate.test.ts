@@ -24,11 +24,16 @@ const select = {
   styles: [],
 };
 
-const accept = (data: unknown, patch: { origin?: string; source?: unknown } = {}) =>
+const accept = (
+  data: unknown,
+  patch: { origin?: string; source?: unknown } = {},
+  selecting = true,
+) =>
   acceptProofMessage(
     { origin: patch.origin ?? ORIGIN, source: patch.source ?? mobileWindow, data },
     SRC,
     frames,
+    selecting,
   );
 
 describe('acceptProofMessage', () => {
@@ -38,6 +43,18 @@ describe('acceptProofMessage', () => {
     expect(accept({ frisket: 1, type: 'clear' }, { source: desktopWindow })?.device).toBe(
       'desktop',
     );
+  });
+
+  it('ignores a select while Select is off, and still hears every other message', () => {
+    expect(accept(select, {}, false)).toBeNull();
+    expect(accept(select, { source: desktopWindow }, false)).toBeNull();
+    expect(accept(select, {}, true)).not.toBeNull();
+    const heard = [
+      { frisket: 1, type: 'clear' },
+      { frisket: 1, type: 'rect', stamp: select.stamp, index: 0, rect: null, text: '' },
+      { frisket: 1, type: 'pinRects', pins: [] },
+    ].filter((data) => accept(data, {}, false) !== null);
+    expect(heard).toHaveLength(3);
   });
 
   it('ignores a message from another origin', () => {
@@ -53,11 +70,16 @@ describe('acceptProofMessage', () => {
 
   it('ignores a message from a window that is not a proof frame', () => {
     expect(accept(select, { source: { name: 'popup' } })).toBeNull();
-    expect(acceptProofMessage({ origin: ORIGIN, source: null, data: select }, SRC, frames)).toBe(
-      null,
-    );
     expect(
-      acceptProofMessage({ origin: ORIGIN, source: mobileWindow, data: select }, null, frames),
+      acceptProofMessage({ origin: ORIGIN, source: null, data: select }, SRC, frames, true),
+    ).toBe(null);
+    expect(
+      acceptProofMessage(
+        { origin: ORIGIN, source: mobileWindow, data: select },
+        null,
+        frames,
+        true,
+      ),
     ).toBeNull();
   });
 

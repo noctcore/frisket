@@ -11,7 +11,7 @@ import { commandRequest } from './command-request.ts';
 
 /** Why the command field cannot send now, in the words it shows. */
 export const COMMAND_BLOCKED = {
-  noSelection: 'Select an element in a proof to ask for a change to it.',
+  noSelection: 'This needs a selected element. Turn on Select, then click one in a proof.',
   opening: 'The project folder is still opening.',
   proposal: 'A proposal is waiting. Apply or discard it before the next request.',
   running: 'The agent is working on a request. You can send this when it is done.',

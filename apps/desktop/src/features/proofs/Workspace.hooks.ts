@@ -1,5 +1,5 @@
 import type { ProofDevice } from '@frisket/core';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import { type DevServerView, useDevServer } from './DevServer.hooks.ts';
@@ -14,6 +14,7 @@ import {
   toggleHidden,
   writeLayout,
 } from './proof-layout.ts';
+import { SELECT_SHORTCUT, useSelectMode } from '../selection/select-mode.ts';
 import { proofOrigin } from './proof-origin.ts';
 
 /** The project's saved proof layout, written back on every change. */
@@ -87,4 +88,36 @@ export function useWorkspace(
       updateLayout((current) => setZoom(current, id, zoom));
     },
   };
+}
+
+/** Alt+S flips Select. It reads the key's position (`code`), so it works on every layout. */
+function useSelectShortcut(active: boolean, toggle: () => void): void {
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== SELECT_SHORTCUT.code || !event.altKey || event.defaultPrevented) return;
+      if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      toggle();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [active, toggle]);
+}
+
+/**
+ * Whether the proofs are selecting: the person's Select choice (per project, off by default) or
+ * Comment, which needs a click to pick an element and so holds Select on while it runs. Comment
+ * never changes the person's own choice, so when it ends Select is as they left it.
+ */
+export function useSelecting(projectId: string, preview: boolean) {
+  const [selectOn, setSelectOn] = useSelectMode(projectId);
+  const [commentOn, setCommentOn] = useState(false);
+  const toggle = useCallback(() => {
+    if (!commentOn) setSelectOn(!selectOn);
+  }, [commentOn, selectOn, setSelectOn]);
+  useSelectShortcut(preview, toggle);
+  return { selecting: selectOn || commentOn, held: commentOn, toggle, setCommentOn };
 }

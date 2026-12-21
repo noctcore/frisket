@@ -34,6 +34,12 @@ function fromParent(data: unknown, origin = STUDIO, source: unknown = parent): v
   window.dispatchEvent(new MessageEvent('message', { data, origin, source: source as Window }));
 }
 
+/** The studio says hello and turns Select on, as it does for a proof with Select on. */
+function ready(select = true): void {
+  fromParent({ frisket: 1, type: 'hello' });
+  fromParent({ frisket: 1, type: 'mode', select });
+}
+
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => {
     window.requestAnimationFrame(() => {
@@ -91,6 +97,57 @@ describe('selection overlay', () => {
     expect(posted).toEqual([]);
   });
 
+  it('is plain until Select is on: clicks and hover reach the page and nothing is posted', async () => {
+    frame();
+    const body = page();
+    const link = body.querySelector('a');
+    if (link === null) throw new Error('fixture');
+    ready(false);
+    // Default and explicit off: the page's own handler sees the click and nothing cancels it.
+    const seen = vi.fn();
+    link.addEventListener('click', seen);
+    expect(click(link)).toBe(true);
+    expect(seen).toHaveBeenCalledTimes(1);
+    // A click the page's own script dispatches is no selection either.
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    link.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+    const outline = document.querySelector('frisket-overlay');
+    expect(outline).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flush();
+    expect(posted).toEqual([]);
+  });
+
+  it('starts off even after a hello, and takes the mode only from the studio', () => {
+    frame();
+    const body = page();
+    const link = body.querySelector('a');
+    if (link === null) throw new Error('fixture');
+    fromParent({ frisket: 1, type: 'hello' });
+    expect(click(link)).toBe(true);
+    // Another origin, another window and a non boolean cannot turn it on.
+    fromParent({ frisket: 1, type: 'mode', select: true }, 'https://elsewhere.test');
+    fromParent({ frisket: 1, type: 'mode', select: true }, STUDIO, window);
+    fromParent({ frisket: 1, type: 'mode', select: 'true' });
+    expect(click(link)).toBe(true);
+    expect(posted).toEqual([]);
+  });
+
+  it('stops selecting and drops its selection when Select goes off again', async () => {
+    frame();
+    const body = page();
+    const link = body.querySelector('a');
+    if (link === null) throw new Error('fixture');
+    ready();
+    expect(click(link)).toBe(false);
+    expect(posted).toHaveLength(1);
+    fromParent({ frisket: 1, type: 'mode', select: false });
+    expect(click(link)).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await flush();
+    expect(posted).toHaveLength(1);
+  });
+
   it('ignores a hello from the parent when its origin is not a studio origin', async () => {
     frame();
     const body = page();
@@ -126,7 +183,7 @@ describe('selection overlay', () => {
     };
     // Before hello, and from another origin, a pins list gets no answer.
     fromParent(pins);
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     fromParent(pins, 'https://elsewhere.test');
     await flush();
     expect(posted).toEqual([]);
@@ -163,7 +220,7 @@ describe('selection overlay', () => {
   it('sends an SVG element tag in lower case so the studio can read it', () => {
     frame();
     document.body.innerHTML = `<svg data-src="src/A.tsx:1:1"><foreignObject data-src="src/A.tsx:2:3"><p>Hi</p></foreignObject></svg>`;
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     const inner = document.querySelector('p');
     if (inner === null) throw new Error('fixture');
     expect(click(inner)).toBe(false);
@@ -174,7 +231,7 @@ describe('selection overlay', () => {
   it('selects the nearest stamped element on click and posts it to the studio origin only', () => {
     frame();
     const body = page();
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     // A later hello from another origin does not move the studio.
     fromParent({ frisket: 1, type: 'hello' }, 'http://elsewhere.test');
     const second = body.querySelectorAll('a')[1];
@@ -198,7 +255,7 @@ describe('selection overlay', () => {
   it('cuts long text so the message stays inside the bounds', () => {
     frame();
     document.body.innerHTML = `<p data-src="src/A.tsx:1:1">${'word '.repeat(400)}</p>`;
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     const paragraph = document.querySelector('p');
     if (paragraph === null) throw new Error('fixture');
     click(paragraph);
@@ -208,7 +265,7 @@ describe('selection overlay', () => {
   it('shows what the studio asks for, follows a hot reload and reports a missing stamp', async () => {
     frame();
     page();
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     // A show from another origin is ignored.
     fromParent(
       { frisket: 1, type: 'show', stamp: 'src/App.tsx:3:5', index: 0 },
@@ -248,7 +305,7 @@ describe('selection overlay', () => {
   it('posts clear on Escape while something is selected', () => {
     frame();
     const body = page();
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     const link = body.querySelector('a');
     if (link === null) throw new Error('fixture');
     click(link);
@@ -262,7 +319,7 @@ describe('selection overlay', () => {
     uninstall();
     uninstall = noop;
     const body = page();
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     const link = body.querySelector('a');
     if (link === null) throw new Error('fixture');
     expect(click(link)).toBe(true);
@@ -364,7 +421,7 @@ describe('selection overlay captures', () => {
     link.insertAdjacentHTML('beforeend', '<script>window.bad = 1</script>');
     sized(link, 900, 120);
     const { sources, context } = paintable();
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     fromParent(CAPTURE);
     const message = ProofFrameMessageSchema.parse(await captured());
     if (message.type !== 'captured') throw new Error('not a capture answer');
@@ -395,7 +452,7 @@ describe('selection overlay captures', () => {
     if (paragraph === null) throw new Error('fixture');
     sized(paragraph, 40, 20);
     paintable();
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     fromParent({ ...CAPTURE, stamp: 'src/A.tsx:1:1' });
     const message = ProofFrameMessageSchema.parse(await captured());
     expect(message).toMatchObject({ element: { textCut: true, htmlCut: true } });
@@ -422,7 +479,7 @@ describe('selection overlay captures', () => {
       if (link === null) throw new Error('fixture');
       sized(link, size, size);
       paintable(options);
-      fromParent({ frisket: 1, type: 'hello' });
+      ready();
       fromParent(CAPTURE);
       const message = ProofFrameMessageSchema.parse(await captured());
       reasons.push(
@@ -464,7 +521,7 @@ describe('selection overlay captures', () => {
         return pngDataUrl(canvas.width, canvas.height);
       },
     });
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     fromParent(CAPTURE);
     await captured();
     expect(Math.max(...areas)).toBeLessThanOrEqual(4_000_000);
@@ -499,7 +556,7 @@ describe('selection overlay captures', () => {
     page();
     paintable();
     fromParent(CAPTURE);
-    fromParent({ frisket: 1, type: 'hello' });
+    ready();
     fromParent(CAPTURE, 'http://elsewhere.test');
     fromParent({ ...CAPTURE, id: 'bad id' });
     fromParent({ ...CAPTURE, id: 'missing', stamp: 'src/Missing.tsx:1:1' });

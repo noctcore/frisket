@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import { SidecarRequestError, type SidecarSignal } from '../../lib/transport.ts';
 import { Workspace } from '../proofs/Workspace.tsx';
+import { selectModeStore } from '../selection/select-mode.ts';
 import { CAPTURE_NOTES } from '../selection/selection.hooks.ts';
 import { selectionStore } from '../selection/selection-store.ts';
 import { COMMAND_BLOCKED } from './CommandField.hooks.ts';
@@ -116,6 +117,7 @@ function mount(options: { proposals?: Proposal[]; refuse?: boolean } = {}) {
       for (const listener of listeners) listener({ channel: 'event', payload: event });
     });
   };
+  selectModeStore.set('ledgerly', true);
   render(
     <Workspace client={client} projectId="ledgerly" devices={DEFAULT_PROOF_DEVICES} cwd={CWD} />,
   );
@@ -170,6 +172,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  selectModeStore.set('ledgerly', false);
   cleanup();
   selectionStore.clear();
   vi.restoreAllMocks();

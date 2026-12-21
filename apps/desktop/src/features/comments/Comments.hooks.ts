@@ -155,6 +155,8 @@ export function useCommentPins(client: SidecarClient, projectId: string): readon
   return useMemo(() => pinsOf(state.comments), [state.comments]);
 }
 
+const noMode = (): void => undefined;
+
 /**
  * Comment mode and its composer. In comment mode a click in a proof (a new selection) opens the
  * composer on that element; a saved comment clears the selection, so its pin shows instead.
@@ -165,8 +167,16 @@ function useCommentComposer(
   selections: SelectionStore,
   onOpened: () => void,
   onSaved: (comment: ElementComment) => void,
+  onMode: (on: boolean) => void,
 ): CommentComposerView {
-  const [mode, setModeState] = useState(false);
+  const [mode, setModeValue] = useState(false);
+  const setModeState = useCallback(
+    (on: boolean) => {
+      setModeValue(on);
+      onMode(on);
+    },
+    [onMode],
+  );
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -198,7 +208,7 @@ function useCommentComposer(
     return () => {
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [mode, draft, selections]);
+  }, [mode, draft, selections, setModeState]);
 
   const cancel = useCallback(() => {
     setDraft(null);
@@ -206,12 +216,15 @@ function useCommentComposer(
     selections.clear();
   }, [selections]);
 
-  const setMode = useCallback((on: boolean) => {
-    setModeState(on);
-    if (on) return;
-    setDraft(null);
-    setText('');
-  }, []);
+  const setMode = useCallback(
+    (on: boolean) => {
+      setModeState(on);
+      if (on) return;
+      setDraft(null);
+      setText('');
+    },
+    [setModeState],
+  );
 
   const save = useCallback(() => {
     const words = text.trim();
@@ -384,6 +397,8 @@ export function useComments(
   rects: PinRects,
   capture: (target: CaptureTarget) => Promise<CaptureOutcome>,
   selections: SelectionStore = selectionStore,
+  /** Told whenever comment mode turns on or off. */
+  onCommentMode: (on: boolean) => void = noMode,
 ): CommentsView {
   const { store, state } = useProjectComments(client, projectId);
   const [active, setActive] = useState<string | null>(null);
@@ -397,7 +412,14 @@ export function useComments(
   const openCard = useCallback((comment: ElementComment) => {
     setActive(comment.id);
   }, []);
-  const composer = useCommentComposer(store, projectId, selections, closeCard, openCard);
+  const composer = useCommentComposer(
+    store,
+    projectId,
+    selections,
+    closeCard,
+    openCard,
+    onCommentMode,
+  );
   const sender = useCommentSend(client, store, projectId, cwd, open, capture);
 
   const after = useFocusAfter(open, resolved);

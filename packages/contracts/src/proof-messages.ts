@@ -235,7 +235,9 @@ export const PROOF_MESSAGE_MAX_SCALE = 8;
  * detail and crop, answered by one `captured` with the same id; `pins` names the elements
  * comments are pinned to, which the overlay then measures and reports in `pinRects` (an empty
  * list stops it); `view` says how much the shell
- * scales the frame's paint, so the overlay can draw its hover outline at a visible width. The
+ * scales the frame's paint, so the overlay can draw its hover outline at a visible width; `mode`
+ * says whether selecting is on. The overlay starts with it off and, until the shell turns it on,
+ * leaves every click, hover and key to the page and posts no selection. The
  * shell always posts with the proof origin as the target origin, never `*`.
  */
 export const ProofShellMessageSchema = z.discriminatedUnion('type', [
@@ -257,6 +259,11 @@ export const ProofShellMessageSchema = z.discriminatedUnion('type', [
     frisket: z.literal(PROOF_MESSAGE_VERSION),
     type: z.literal('pins'),
     pins: z.array(ProofPinSchema).max(PROOF_MESSAGE_MAX_PINS),
+  }),
+  z.strictObject({
+    frisket: z.literal(PROOF_MESSAGE_VERSION),
+    type: z.literal('mode'),
+    select: z.boolean(),
   }),
   z.strictObject({
     frisket: z.literal(PROOF_MESSAGE_VERSION),

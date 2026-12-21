@@ -1,8 +1,8 @@
 import type { ProofDevice } from '@frisket/core';
-import { Code, Eye, MessageSquarePlus, RotateCw } from 'lucide-react';
+import { Code, Eye, MessageSquarePlus, MousePointerClick, RotateCw } from 'lucide-react';
 import { useId } from 'react';
 
-import { Button, Chip, IconButton, SegmentedControl } from '../../components/index.ts';
+import { Button, Chip, IconButton, SegmentedControl, Tooltip } from '../../components/index.ts';
 import { cx } from '../../components/cx.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import { CommentsSection } from '../comments/CommentsSection.tsx';
@@ -14,11 +14,12 @@ import { Inspector } from '../inspector/Inspector.tsx';
 import { SelectionSection } from '../inspector/SelectionSection.tsx';
 import { ProposalPanel } from '../proposals/ProposalPanel.tsx';
 import { usePinRects, useProofSelection, useSelection } from '../selection/selection.hooks.ts';
+import { SELECT_SHORTCUT } from '../selection/select-mode.ts';
 import { selectionStore } from '../selection/selection-store.ts';
 import { CodeView, type CodeTarget, DEFAULT_CODE_TARGET } from './CodeView.tsx';
 import { deviceIcon } from './ProofFrame.tsx';
 import { ProofsCanvas } from './ProofsCanvas.tsx';
-import { useWorkspace } from './Workspace.hooks.ts';
+import { useSelecting, useWorkspace } from './Workspace.hooks.ts';
 
 const VIEWS = [
   { value: 'preview', label: 'Preview', icon: <Eye /> },
@@ -58,17 +59,25 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
   const shown = placed?.filter((item) => !item.hidden).map((item) => item.device) ?? [];
   const shownIds = placed === null ? null : shown.map((device) => device.id);
   const pins = useCommentPins(client, projectId);
+  const {
+    selecting,
+    held,
+    toggle: toggleSelect,
+    setCommentOn,
+  } = useSelecting(projectId, view === 'preview');
   const { capture, ...proofSelection } = useProofSelection(
     src,
     projectId,
     shownIds,
     selectionStore,
     pins,
+    undefined,
+    selecting,
   );
   const { selection } = selectionState;
   const command = useSelectionCommand(client, cwd, projectId, selection, capture);
   const pinRects = usePinRects();
-  const comments = useComments(client, projectId, cwd, pinRects, capture);
+  const comments = useComments(client, projectId, cwd, pinRects, capture, undefined, setCommentOn);
   const canvasComments = commentCanvas(comments, pinRects, shownIds ?? []);
   const codeTarget: CodeTarget =
     selection === null
@@ -97,6 +106,30 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
       </h1>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-panel border border-line bg-surface px-3 py-2 shadow-panel">
         <SegmentedControl label="View" size="sm" options={VIEWS} value={view} onChange={setView} />
+        {view === 'preview' ? (
+          <Tooltip content={`Pick elements in the proofs (${SELECT_SHORTCUT.label})`}>
+            {(trigger) => (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<MousePointerClick />}
+                aria-pressed={selecting}
+                aria-keyshortcuts={SELECT_SHORTCUT.label}
+                // Comment holds Select on while it runs, so the button cannot turn it off then.
+                aria-disabled={held || undefined}
+                onClick={toggleSelect}
+                className={cx(
+                  selecting &&
+                    'border-ink bg-surface-2 text-ink ring-1 ring-ink forced-colors:border-[Highlight]',
+                )}
+                {...trigger}
+              >
+                Select
+                <span className="text-ink-2">{selecting ? 'On' : 'Off'}</span>
+              </Button>
+            )}
+          </Tooltip>
+        ) : null}
         {view === 'preview' ? (
           <Button
             size="sm"
@@ -165,6 +198,7 @@ export function Workspace({ client, projectId, devices, cwd = null }: WorkspaceP
         <Inspector>
           <SelectionSection
             state={selectionState}
+            selecting={selecting}
             devices={shown}
             onShowCode={() => {
               setView('code');

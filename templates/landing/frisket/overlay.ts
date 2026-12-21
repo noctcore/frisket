@@ -12,6 +12,10 @@
  * window that is not the parent, is ignored, so a page that frames the dev server gets no reply at
  * all, for a stamp that exists or one that does not. Outside a frame it does nothing.
  *
+ * Selecting is opt in. The overlay starts with it off: the page gets every click, hover and key as
+ * if the overlay were not there, and no selection is posted, not even for a click the page's own
+ * scripts dispatch. The studio turns it on and off with a `mode` message.
+ *
  * When the studio sends a command about the selection it asks for a `capture`: the element's
  * text, outer HTML and styles as they are now, and a crop. The studio cannot read the pixels of
  * a frame from another origin, so the page paints the crop itself: a copy of the element with
@@ -395,6 +399,8 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
   if (parent === window) return () => {};
   const document = window.document;
   let studio: string | null = null;
+  /** Whether selecting is on; the studio says so with `mode`, and it starts off. */
+  let selecting = false;
   let target: Target | null = null;
   let lastReport = '';
   let frame: number | null = null;
@@ -480,6 +486,18 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
       return;
     }
     if (event.origin !== studio) return;
+    if (message.type === 'mode') {
+      const { select } = message as { select?: unknown };
+      if (typeof select !== 'boolean') return;
+      selecting = select;
+      if (!selecting) {
+        // Back to the plain page: no outline and no selection to report.
+        hover.style.display = 'none';
+        target = null;
+        lastReport = '';
+      }
+      return;
+    }
     if (message.type === 'view') {
       const { scale } = message;
       if (typeof scale !== 'number' || !(scale >= MIN_SCALE && scale <= MAX_SCALE)) return;
@@ -552,7 +570,7 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
   };
 
   const onPointerMove = (event: PointerEvent): void => {
-    const element = studio === null ? null : stampedFrom(event.target);
+    const element = studio === null || !selecting ? null : stampedFrom(event.target);
     if (element === null) {
       hover.style.display = 'none';
       return;
@@ -571,7 +589,7 @@ export function installOverlay(window: Window, studios: readonly string[]): () =
   };
 
   const onClick = (event: MouseEvent): void => {
-    if (studio === null) return;
+    if (studio === null || !selecting) return;
     // In a proof a click selects; it never follows a link or presses a button of the page.
     event.preventDefault();
     event.stopImmediatePropagation();
