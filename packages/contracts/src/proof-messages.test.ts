@@ -83,6 +83,17 @@ describe('ProofFrameMessageSchema', () => {
 });
 
 describe('ProofShellMessageSchema', () => {
+  it('reads the select mode as a strict boolean', () => {
+    const ok = [
+      { frisket: 1, type: 'mode', select: true },
+      { frisket: 1, type: 'mode', select: false },
+      { frisket: 1, type: 'mode' },
+      { frisket: 1, type: 'mode', select: 'yes' },
+      { frisket: 1, type: 'mode', select: true, extra: 1 },
+    ].map((value) => ProofShellMessageSchema.safeParse(value).success);
+    expect(ok).toEqual([true, true, false, false, false]);
+  });
+
   it('reads hello, show (a null stamp clears) and a bounded view scale', () => {
     const ok = [
       { frisket: 1, type: 'hello' },

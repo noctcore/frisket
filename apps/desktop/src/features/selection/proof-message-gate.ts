@@ -34,6 +34,7 @@ export function frameOrigin(src: string): string {
  *   same origin is not heard;
  * - it parses with the contract's schema (version tag, known type, bounded sizes; oversize is
  *   refused, never cut);
+ * - a `select` arrives only while selecting is on;
  * - every stamp in it (each pin's, for a `pinRects`) reads as a safe project path through the
  *   shared stamp parser.
  *
@@ -45,6 +46,7 @@ export function acceptProofMessage(
   event: IncomingMessage,
   src: string | null,
   frames: ReadonlyMap<string, HTMLIFrameElement>,
+  selecting: boolean,
 ): AcceptedMessage | null {
   if (src === null || event.source === null || event.origin !== frameOrigin(src)) return null;
   let device: string | null = null;
@@ -55,6 +57,8 @@ export function acceptProofMessage(
   const parsed = ProofFrameMessageSchema.safeParse(event.data);
   if (!parsed.success) return null;
   const message = parsed.data;
+  // Selecting is opt in: while it is off a `select` is a stray or forged message, never a click.
+  if (message.type === 'select' && !selecting) return null;
   const stamps =
     message.type === 'clear'
       ? []

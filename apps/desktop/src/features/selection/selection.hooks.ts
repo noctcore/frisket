@@ -104,6 +104,12 @@ export function escapeBelongsElsewhere(event: KeyboardEvent): boolean {
   return document.querySelector(OPEN_LAYER) !== null;
 }
 
+const modeMessage = (select: boolean): ProofShellMessage => ({
+  frisket: PROOF_MESSAGE_VERSION,
+  type: 'mode',
+  select,
+});
+
 const viewMessage = (scale: number): ProofShellMessage => ({
   frisket: PROOF_MESSAGE_VERSION,
   type: 'view',
@@ -124,6 +130,8 @@ export function useProofSelection(
   /** The elements comments are pinned to; every frame reports where they are. */
   pins: readonly ProofPin[] = [],
   pinStore: PinRectsStore = pinRectsStore,
+  /** Whether selecting is on; off, a frame is told so, a `select` from it is dropped and nothing stays selected. */
+  selecting = false,
 ): ProofSelection & {
   /**
    * Asks the proof that shows the element (the selection, or a pinned one) for its detail and
@@ -140,12 +148,14 @@ export function useProofSelection(
     new Map<string, (device: string, message: ProofCapturedMessage) => void>(),
   );
   const captureCount = useRef(0);
+  const selectingNow = useRef(selecting);
+  selectingNow.current = selecting;
 
   useEffect(() => {
     if (src === null) return undefined;
     const waiting = captures.current;
     const onMessage = (event: MessageEvent) => {
-      const accepted = acceptProofMessage(event, src, frames.current);
+      const accepted = acceptProofMessage(event, src, frames.current, selectingNow.current);
       if (accepted === null) return;
       const { device, message } = accepted;
       if (message.type === 'select') store.select(device, message);
@@ -159,6 +169,14 @@ export function useProofSelection(
       window.removeEventListener('message', onMessage);
     };
   }, [src, store, pinStore]);
+
+  // Every proof is told whether selecting is on; turning it off also clears the selection.
+  useEffect(() => {
+    if (!selecting) store.clear();
+    if (src === null) return;
+    const message = modeMessage(selecting);
+    for (const frame of frames.current.values()) postToFrame(frame, src, message);
+  }, [src, selecting, store]);
 
   // Every proof keeps track of the pinned elements; the list goes again when it changes.
   const pinsKey = pins.map((pin) => pinKey(pin.stamp, pin.index)).join('\n');
@@ -239,6 +257,7 @@ export function useProofSelection(
       store.forget(device);
       pinStore.forget(device);
       postToFrame(frame, src, HELLO);
+      postToFrame(frame, src, modeMessage(selectingNow.current));
       postToFrame(frame, src, showMessage(store.getSnapshot()));
       if (pinsNow.current.length > 0) postToFrame(frame, src, pinsMessage(pinsNow.current));
       const scale = scales.current.get(device);

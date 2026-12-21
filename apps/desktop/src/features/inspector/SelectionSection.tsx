@@ -9,6 +9,8 @@ import { elementKind, measurement, spokenMeasurement } from '../selection/select
 
 export interface SelectionSectionProps {
   readonly state: SelectionState;
+  /** Select is on, so a click in a proof picks an element. */
+  readonly selecting: boolean;
   /** The proofs on the canvas, in their shown order. */
   readonly devices: readonly ProofDevice[];
   /** Opens the Code view on the selection's file and line. */
@@ -54,6 +56,7 @@ function announcement(selection: Selection | null): string {
  */
 export function SelectionSection({
   state,
+  selecting,
   devices,
   onShowCode,
   onClear,
@@ -66,8 +69,9 @@ export function SelectionSection({
         <div className="flex gap-3 text-sm text-ink-2">
           <MousePointerClick aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-3" />
           <p className="max-w-[60ch]">
-            Click an element in any proof to select it. Its source and size show here, and Escape
-            clears it.
+            {selecting
+              ? 'Click an element in any proof to select it. Its source and size show here, and Escape clears it.'
+              : 'Turn on Select to pick an element, then click it in any proof. Its source and size show here.'}
           </p>
         </div>
         {children}

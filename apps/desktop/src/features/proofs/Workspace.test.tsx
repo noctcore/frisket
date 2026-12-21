@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SidecarClient } from '../../lib/sidecar-client.ts';
+import { selectModeStore } from '../selection/select-mode.ts';
 import type { SidecarSignal } from '../../lib/transport.ts';
 import { Workspace } from './Workspace.tsx';
 
@@ -83,7 +84,12 @@ function commentAnswer(method: MethodName, params: unknown, stored: readonly obj
   return undefined;
 }
 
-function mount(initial: DevServerStatus = status({}), stored: readonly object[] = [STORED]) {
+function mount(
+  initial: DevServerStatus = status({}),
+  stored: readonly object[] = [STORED],
+  select = true,
+) {
+  selectModeStore.set('ledgerly', select);
   const calls: [MethodName, unknown][] = [];
   const listeners = new Set<(signal: SidecarSignal) => void>();
   const client = new SidecarClient({
@@ -150,6 +156,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  selectModeStore.set('ledgerly', false);
   vi.restoreAllMocks();
 });
 
@@ -261,6 +268,96 @@ describe('Workspace', () => {
     expect(screen.getByRole('button', { name: 'Tablet' }).getAttribute('aria-pressed')).toBe(
       'false',
     );
+  });
+
+  describe('Select', () => {
+    const selectButton = () => screen.getByRole('button', { name: /^Select/ });
+    const modes = (target: ReturnType<typeof frameWindows>[number] | undefined) =>
+      (target?.postMessage.mock.calls ?? [])
+        .map(([message]) => message as { type?: string; select?: boolean })
+        .filter((message) => message.type === 'mode')
+        .map((message) => message.select);
+
+    it('is off by default: the proofs are told so, and a select message is ignored', async () => {
+      mount(RUNNING, [STORED], false);
+      await waitFor(() => {
+        expect(frames()).toHaveLength(3);
+      });
+      const windows = frameWindows();
+      for (const frame of frames()) fireEvent.load(frame);
+      expect(selectButton().getAttribute('aria-pressed')).toBe('false');
+      expect(selectButton().textContent).toContain('Off');
+      expect(windows.map(modes)).toEqual([[false], [false], [false]]);
+      act(() => {
+        post(SELECT, windows[2]);
+      });
+      const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+      expect(inspector.textContent).toContain('Turn on Select to pick an element');
+      expect(inspector.textContent).not.toContain('src/sections/Hero.tsx:42');
+    });
+
+    it('turns on to select, and turning it off clears the selection', async () => {
+      mount(RUNNING, [STORED], false);
+      await waitFor(() => {
+        expect(frames()).toHaveLength(3);
+      });
+      const windows = frameWindows();
+      for (const frame of frames()) fireEvent.load(frame);
+      fireEvent.click(selectButton());
+      expect(selectButton().getAttribute('aria-pressed')).toBe('true');
+      expect(selectButton().textContent).toContain('On');
+      expect(modes(windows[0])).toEqual([false, true]);
+      act(() => {
+        post(SELECT, windows[2]);
+      });
+      const inspector = screen.getByRole('complementary', { name: 'Inspector' });
+      expect(inspector.textContent).toContain('src/sections/Hero.tsx:42');
+      fireEvent.click(selectButton());
+      expect(modes(windows[0])).toEqual([false, true, false]);
+      expect(inspector.textContent).toContain('Turn on Select to pick an element');
+      expect(inspector.textContent).not.toContain('src/sections/Hero.tsx:42');
+    });
+
+    it('flips with Alt+S and names the shortcut in its tooltip', async () => {
+      mount(RUNNING, [STORED], false);
+      await waitFor(() => {
+        expect(frames()).toHaveLength(3);
+      });
+      expect(selectButton().getAttribute('aria-keyshortcuts')).toBe('Alt+S');
+      fireEvent.keyDown(document.body, { code: 'KeyS' });
+      expect(selectButton().getAttribute('aria-pressed')).toBe('false');
+      fireEvent.keyDown(document.body, { code: 'KeyS', altKey: true });
+      expect(selectButton().getAttribute('aria-pressed')).toBe('true');
+      fireEvent.keyDown(document.body, { code: 'KeyS', altKey: true });
+      expect(selectButton().getAttribute('aria-pressed')).toBe('false');
+      fireEvent.pointerOver(selectButton(), { relatedTarget: document.body });
+      expect((await screen.findByRole('tooltip')).textContent).toContain('Alt+S');
+    });
+
+    it('is held on by Comment, which places its pin, and is as it was when Comment ends', async () => {
+      const { calls } = mount(RUNNING, [STORED], false);
+      await waitFor(() => {
+        expect(frames()).toHaveLength(3);
+      });
+      const windows = frameWindows();
+      fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+      await waitFor(() => {
+        expect(selectButton().getAttribute('aria-pressed')).toBe('true');
+      });
+      act(() => {
+        post(SELECT, windows[2]);
+      });
+      const field = screen.getByLabelText('Comment on Hero');
+      fireEvent.change(field, { target: { value: 'Taller' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => {
+        expect(calls.map(([method]) => method)).toContain('comments.add');
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+      await waitFor(() => {
+        expect(selectButton().getAttribute('aria-pressed')).toBe('false');
+      });
+    });
   });
 
   it('stops the dev server when the workspace closes', async () => {

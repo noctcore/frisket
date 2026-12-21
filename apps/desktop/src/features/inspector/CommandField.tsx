@@ -54,7 +54,9 @@ export function CommandField({ command }: { readonly command: SelectionCommand }
           rows={noSelection ? 1 : 2}
           value={draft}
           disabled={noSelection}
-          placeholder={noSelection ? 'Nothing selected' : 'Make it bolder, tighten the spacing…'}
+          placeholder={
+            noSelection ? 'Needs a selected element' : 'Make it bolder, tighten the spacing…'
+          }
           aria-describedby={status === null ? hintId : `${hintId} ${statusId}`}
           onChange={(event) => {
             setDraft(event.target.value);
