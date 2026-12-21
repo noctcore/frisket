@@ -2,16 +2,18 @@
 export interface OverlayProtocolState {
   /** Devices whose overlay answered hello with a `ready`: it knows the `mode` message. */
   readonly current: ReadonlySet<string>;
-  /** Devices that loaded and never answered: the project keeps the overlay it was made with. */
+  /** Devices that sent a selection without ever saying `ready`: an older overlay, which always selects. */
   readonly legacy: ReadonlySet<string>;
 }
 
 const NONE: OverlayProtocolState = { current: new Set(), legacy: new Set() };
 
 /**
- * What each proof's overlay has said about itself. An overlay that never answers hello is an
- * older copy that always selects, so the shell leaves selection working for that proof and
- * offers to update the script.
+ * What each proof's overlay has said about itself. An overlay that answers hello says it is
+ * current. An older copy never answers but selects on its first click, so a proof that sends a
+ * selection without ever saying `ready` is legacy: the shell keeps hearing it and offers to update
+ * the script. A frame that never selects (a page the person navigated to, an error page) is never
+ * marked, so it never shows the notice.
  */
 export class OverlayProtocolStore {
   private state: OverlayProtocolState = NONE;
@@ -34,7 +36,7 @@ export class OverlayProtocolStore {
     this.set({ current: new Set(this.state.current).add(device), legacy });
   }
 
-  /** The proof loaded and its overlay did not answer in time. */
+  /** The proof sent a selection without saying `ready` first. */
   markLegacy(device: string): void {
     if (this.state.current.has(device) || this.state.legacy.has(device)) return;
     this.set({ current: this.state.current, legacy: new Set(this.state.legacy).add(device) });
@@ -62,6 +64,3 @@ export class OverlayProtocolStore {
 
 /** The app's overlay protocol state. */
 export const overlayProtocolStore = new OverlayProtocolStore();
-
-/** How long a loaded proof has to answer hello before its overlay counts as an older copy. */
-export const OVERLAY_ANSWER_MS = 2_500;

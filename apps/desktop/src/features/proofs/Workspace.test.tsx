@@ -6,7 +6,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SidecarClient } from '../../lib/sidecar-client.ts';
-import { OVERLAY_ANSWER_MS } from '../selection/overlay-protocol.ts';
 import { selectModeStore } from '../selection/select-mode.ts';
 import type { SidecarSignal } from '../../lib/transport.ts';
 import { Workspace } from './Workspace.tsx';
@@ -302,6 +301,13 @@ describe('Workspace', () => {
         .filter((message) => message.type === 'mode')
         .map((message) => message.select);
 
+    /** Each frame's overlay answers hello, as the current overlay does. */
+    const announce = (windows: ReturnType<typeof frameWindows>) => {
+      act(() => {
+        for (const target of windows) post({ frisket: 1, type: 'ready', protocol: 2 }, target);
+      });
+    };
+
     it('is off by default: the proofs are told so, and a select message is ignored', async () => {
       mount(RUNNING, [STORED], false);
       await waitFor(() => {
@@ -312,6 +318,7 @@ describe('Workspace', () => {
       expect(selectButton().getAttribute('aria-pressed')).toBe('false');
       expect(selectButton().textContent).toContain('Off');
       expect(windows.map(modes)).toEqual([[false], [false], [false]]);
+      announce(windows);
       act(() => {
         post(SELECT, windows[2]);
       });
@@ -327,6 +334,7 @@ describe('Workspace', () => {
       });
       const windows = frameWindows();
       for (const frame of frames()) fireEvent.load(frame);
+      announce(windows);
       fireEvent.click(selectButton());
       expect(selectButton().getAttribute('aria-pressed')).toBe('true');
       expect(selectButton().textContent).toContain('On');
@@ -406,29 +414,22 @@ describe('Workspace', () => {
         for (const frame of frames()) fireEvent.load(frame);
         return windows;
       };
-      afterEach(() => {
-        vi.useRealTimers();
-      });
+      const noticeGroup = () => screen.queryByRole('group', { name: 'Selection script' });
 
-      it('keeps selecting working with Select off and offers the update', async () => {
+      it('keeps selecting working with Select off once its first selection shows what it is', async () => {
         const { calls } = mount(RUNNING, [STORED], false);
         await waitFor(() => {
           expect(frames()).toHaveLength(3);
         });
-        vi.useFakeTimers();
         const windows = loadFrames();
-        // Before the answer window passes nothing is known and nothing is shown.
-        expect(screen.queryByRole('group', { name: 'Selection script' })).toBeNull();
-        act(() => {
-          vi.advanceTimersByTime(OVERLAY_ANSWER_MS);
-        });
-        vi.useRealTimers();
-        const notice = screen.getByRole('group', { name: 'Selection script' });
-        expect(notice.textContent).toContain('selection script is out of date');
-        // The old overlay always selects, so the studio hears it even though Select is off.
+        // Loading alone proves nothing, however long the page takes.
+        expect(noticeGroup()).toBeNull();
+        // An older overlay never says ready and selects on its first click, even with Select off.
         act(() => {
           post(SELECT, windows[2]);
         });
+        const notice = screen.getByRole('group', { name: 'Selection script' });
+        expect(notice.textContent).toContain('selection script is out of date');
         const inspector = screen.getByRole('complementary', { name: 'Inspector' });
         expect(inspector.textContent).toContain('src/sections/Hero.tsx:42');
         fireEvent.click(within(notice).getByRole('button', { name: 'Update' }));
@@ -437,26 +438,35 @@ describe('Workspace', () => {
         });
       });
 
+      it('shows no notice for a frame that loaded a page with no overlay at all', async () => {
+        mount(RUNNING, [STORED], false);
+        await waitFor(() => {
+          expect(frames()).toHaveLength(3);
+        });
+        // An external link, a non HTML page or the dev server's error page: loaded, silent.
+        vi.useFakeTimers();
+        loadFrames();
+        act(() => {
+          vi.advanceTimersByTime(60_000);
+        });
+        vi.useRealTimers();
+        expect(noticeGroup()).toBeNull();
+      });
+
       it('shows no notice and keeps the drop when the overlay says it is current', async () => {
         mount(RUNNING, [STORED], false);
         await waitFor(() => {
           expect(frames()).toHaveLength(3);
         });
-        vi.useFakeTimers();
         const windows = loadFrames();
-        act(() => {
-          for (const target of windows) {
-            post({ frisket: 1, type: 'ready', protocol: 2 }, target);
-          }
-          vi.advanceTimersByTime(OVERLAY_ANSWER_MS);
-        });
-        vi.useRealTimers();
-        expect(screen.queryByRole('group', { name: 'Selection script' })).toBeNull();
+        announce(windows);
+        expect(noticeGroup()).toBeNull();
         act(() => {
           post(SELECT, windows[2]);
         });
         const inspector = screen.getByRole('complementary', { name: 'Inspector' });
         expect(inspector.textContent).not.toContain('src/sections/Hero.tsx:42');
+        expect(noticeGroup()).toBeNull();
       });
     });
 

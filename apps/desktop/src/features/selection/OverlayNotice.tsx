@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 import { Button } from '../../components/index.ts';
 import type { OverlayNoticeView } from './OverlayNotice.hooks.ts';
 
@@ -7,6 +9,7 @@ import type { OverlayNoticeView } from './OverlayNotice.hooks.ts';
  * file update.
  */
 export function OverlayNotice({ notice }: { readonly notice: OverlayNoticeView }) {
+  const reasonId = useId();
   if (!notice.outdated) return null;
   const updating = notice.phase === 'updating';
   return (
@@ -18,13 +21,24 @@ export function OverlayNotice({ notice }: { readonly notice: OverlayNoticeView }
       <p className="min-w-0 flex-1 basis-48 text-ink">
         This project&apos;s selection script is out of date, so Select cannot be turned off here
         yet.
+        {notice.blocked === null ? null : (
+          <span id={reasonId} className="mt-1 block text-ink-2">
+            {notice.blocked}
+          </span>
+        )}
         {notice.phase === 'failed' ? (
           <span role="alert" className="mt-1 block break-words text-ink-2">
             {notice.error ?? 'The script could not be updated.'}
           </span>
         ) : null}
       </p>
-      <Button size="sm" busy={updating} onClick={notice.update}>
+      <Button
+        size="sm"
+        busy={updating}
+        disabled={notice.blocked !== null}
+        aria-describedby={notice.blocked === null ? undefined : reasonId}
+        onClick={notice.update}
+      >
         Update
       </Button>
     </div>

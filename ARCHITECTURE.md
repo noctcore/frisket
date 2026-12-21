@@ -1080,14 +1080,17 @@ sidecar. With that list:
 The overlay answers each hello from the pinned studio with `ready` and its protocol version
 (`PROOF_OVERLAY_PROTOCOL`, 2). A project keeps the overlay it was created with, so one made before
 Select was opt in never answers and never learns `mode`: it always selects. The shell treats a
-frame that loaded and did not answer within 2.5 seconds as legacy (`overlay-protocol.ts`): for that
-frame alone it keeps hearing `select` with Select off, so the proofs are not dead, and the
-inspector's Selection card says the project's selection script is out of date with an Update
-action. Update calls `projects.updateOverlay`, which rewrites only `app/frisket/overlay.ts` from the
+frame that sends a selection without ever having said `ready` as legacy (`overlay-protocol.ts`; an
+old overlay selects on its first click, while a page the person navigated to or an error page never
+sends one, so neither shows the notice): that selection is heard even with Select off, so the
+proofs are not dead, and the inspector's Selection card says the project's selection script is out
+of date with an Update action. Update waits, with the same reasons as a command, while the agent
+works or a proposal is waiting, so the rewrite never lands inside a proposal. action. Update calls `projects.updateOverlay`, which rewrites only `app/frisket/overlay.ts` from the
 bundled template (`update-overlay.ts`): the root and each folder on the way are resolved with the
 native realpath and must be real folders inside the project, the file must exist, be a plain file
-with one link and not be a link, the path is checked again right before the write, and the write is
-atomic (temp file, then rename). Then the proofs reload and the new overlay answers `ready`. Alt+S
+with one link and not be a link, the whole chain (real path, and device and inode of each folder) is checked again before the
+temp file is created, right before the rename and after it, and a change is refused with the temp
+file taken back; the write is atomic (temp file, then rename). Then the proofs reload and the new overlay answers `ready`. Alt+S
 is a shell key: it does nothing while focus is inside a proof (a frame from another origin, and the
 overlay does not forward keys), and it is not taken where the person is typing.
 
@@ -1095,7 +1098,7 @@ The shell's listener (`features/selection/proof-message-gate.ts`) is a trust bou
 counts only when its `event.origin` is the current proof origin, its `event.source` is one of the
 proof frames' own windows, it parses with the schema, its stamp reads as a safe project path
 through `parseSourceStamp` and `stampProjectPath`, and a `select` arrives only while Select is on
-(except from a frame known to run an older overlay, see above). Everything else is dropped without a word. Passing
+(except from a frame that never said `ready`, an older overlay, see above). Everything else is dropped without a word. Passing
 proves only that the page in a proof sent it: the page's own scripts and the agent's edits run in
 the same window, so the content is a claim. The file a stamp names reaches the disk only through
 `projects.readFile`, which repeats every containment check.
