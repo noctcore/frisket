@@ -41,7 +41,7 @@ export function PermissionModeField({ value, onChange }: PermissionModeFieldProp
         value={value}
         defaultValue="ask-before-shell"
         onChange={pick}
-        footnote="New chats start in this mode; the menu beside the model in the agent panel changes it for one chat. Reading files inside the project never asks. Outside Don't ask, edits to config and tooling files (package.json, lockfiles, tsconfig, Vite, Tailwind and PostCSS config) always ask first."
+        footnote="New chats start in this mode; the menu beside the model in the agent panel changes it for one chat. Reading files inside the project never asks. Outside Don't ask, only edits to the site's source run on their own; config and tooling always ask first."
       />
       <DontAskConfirm open={confirming} scope="settings" onCancel={cancel} onConfirm={confirm} />
     </>
