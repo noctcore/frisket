@@ -54,7 +54,9 @@ export const PROJECT_FALLBACK_NAME = 'Project';
 /**
  * The name to show for a project: the neutral label until the project list answers, and again if
  * it fails or does not list the project. Asks again whenever the project changes, since the shell
- * outlives a project created from Home.
+ * outlives a project created from Home. A rename made while the project is open shows on the
+ * next change of project: nothing in the app renames a project yet, and no request is added per
+ * render to chase one.
  */
 export function useProjectName(client: SidecarClient, projectId: string | undefined): string {
   const [known, setKnown] = useState<{ id: string; name: string } | null>(null);
