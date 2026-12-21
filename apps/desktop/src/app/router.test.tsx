@@ -239,6 +239,76 @@ describe('routes', () => {
 });
 
 describe('the project shell', () => {
+  /** Opens a project route with a project list the test controls, or one it releases by hand. */
+  async function openWithProjects(path: string, list: Promise<{ projects: unknown[] }>) {
+    const base = clientWith([CLAUDE], ONBOARDED);
+    const transport: SidecarTransport = {
+      name: 'test',
+      request: (method, params) =>
+        method === 'projects.list' ? list : base.request(method as 'settings.get', params as never),
+    };
+    const router = mount(new SidecarClient(transport), path);
+    await act(() => router.load());
+    return router;
+  }
+
+  const topBar = () => screen.getByText('Frisket').closest('header');
+  const crumb = () => topBar()?.querySelector('[title]');
+
+  it('shows the name of a project whose id is a UUID, never the id', async () => {
+    const id = 'c3d7d78f-0e6b-4f3a-9a52-0b6d2f1e8a10';
+    const entry = {
+      status: 'available',
+      id,
+      name: 'Ledgerly',
+      rootPath: '/Users/me/Frisket/ledgerly',
+      stage: 'design',
+      createdAt: '2026-12-04T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      lastOpenedAt: '2026-12-04T00:00:00.000Z',
+    };
+    await openWithProjects(`/projects/${id}/design`, Promise.resolve({ projects: [entry] }));
+    await waitFor(() => {
+      expect(crumb()?.textContent).toBe('Ledgerly');
+    });
+    expect(topBar()?.textContent).not.toContain(id);
+  });
+
+  it('says Project while the list loads, and keeps that when the project is not listed', async () => {
+    let release: (value: { projects: unknown[] }) => void = () => undefined;
+    const list = new Promise<{ projects: unknown[] }>((resolve) => {
+      release = resolve;
+    });
+    await openWithProjects('/projects/c3d7d78f-0e6b/design', list);
+    await waitFor(() => {
+      expect(crumb()?.textContent).toBe('Project');
+    });
+    await act(async () => {
+      release({ projects: [] });
+      await list;
+    });
+    expect(crumb()?.textContent).toBe('Project');
+  });
+
+  it('truncates a long name and keeps the full name in the title', async () => {
+    const name = 'A very long project name that keeps going '.repeat(4).trim();
+    const entry = {
+      status: 'available',
+      id: 'p1',
+      name,
+      rootPath: '/Users/me/Frisket/p1',
+      stage: 'design',
+      createdAt: '2026-12-04T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      lastOpenedAt: '2026-12-04T00:00:00.000Z',
+    };
+    await openWithProjects('/projects/p1/design', Promise.resolve({ projects: [entry] }));
+    await waitFor(() => {
+      expect(crumb()?.getAttribute('title')).toBe(name);
+    });
+    expect(crumb()?.className).toContain('truncate');
+  });
+
   it('marks the current stage tab and rail item with aria-current and moves by keyboard', async () => {
     const user = userEvent.setup();
     const router = await open('/projects/ledgerly/design?panel=checks');

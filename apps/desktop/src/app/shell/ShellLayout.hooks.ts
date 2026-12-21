@@ -1,6 +1,7 @@
 import { useMatch, useNavigate } from '@tanstack/react-router';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
+import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import { isStage, panelOn } from '../stages.ts';
 
 /** The app rail's destinations outside a project. */
@@ -45,4 +46,31 @@ export function useRailNavigation(location: ShellLocation) {
     [navigate],
   );
   return { openPanel, openApp };
+}
+
+/** Shown in the top bar while the project's name is unknown: never its id. */
+export const PROJECT_FALLBACK_NAME = 'Project';
+
+/**
+ * The name to show for a project: the neutral label until the project list answers, and again if
+ * it fails or does not list the project. Asks again whenever the project changes, since the shell
+ * outlives a project created from Home.
+ */
+export function useProjectName(client: SidecarClient, projectId: string | undefined): string {
+  const [known, setKnown] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    if (projectId === undefined) return;
+    let live = true;
+    client
+      .request('projects.list', {})
+      .then(({ projects }) => {
+        const name = projects.find((entry) => entry.id === projectId)?.name;
+        if (live && name !== undefined) setKnown({ id: projectId, name });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [client, projectId]);
+  return known !== null && known.id === projectId ? known.name : PROJECT_FALLBACK_NAME;
 }

@@ -30,7 +30,7 @@ import {
   STAGE_PANELS,
 } from '../stages.ts';
 import { useAppTheme } from '../theme.hooks.ts';
-import { useRailNavigation, useShellLocation } from './ShellLayout.hooks.ts';
+import { useProjectName, useRailNavigation, useShellLocation } from './ShellLayout.hooks.ts';
 import { StageTabs } from './StageTabs.tsx';
 import { TopBar } from './TopBar.tsx';
 
@@ -82,6 +82,7 @@ export function ShellLayout() {
   const inProject = projectId !== undefined && isStage(stage);
   const panel = inProject ? panelOn(stage, location.panel) : 'pages';
   const { client } = useRouteContext({ from: '__root__' });
+  const projectName = useProjectName(client, projectId);
   const waiting = useProposals(client, inProject ? projectId : null).proposal !== null;
   const reviewProposal = useReviewProposal(client, projectId, panel);
   const appCurrent = useMatches({
@@ -110,7 +111,7 @@ export function ShellLayout() {
       <SkipLink />
       <TopBar
         homeLink
-        {...(inProject ? { crumb: projectId } : crumb === undefined ? {} : { crumb })}
+        {...(inProject ? { crumb: projectName } : crumb === undefined ? {} : { crumb })}
         center={
           inProject ? <StageTabs projectId={projectId} current={stage} panel={panel} /> : null
         }
