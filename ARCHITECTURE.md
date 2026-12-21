@@ -642,8 +642,9 @@ onboarding picks one), `defaultProviderId`, `defaultModel` (null for the provide
 - **Permission modes** decide which agent tool uses wait for the person (the session's
   permission broker applies them, see Tool permissions): `always-ask` (every tool that writes or
   runs something), `ask-before-shell` (the default: edits inside the project run as proposals,
-  shell commands ask), `trust-project` (tools acting inside the project run, including shell
-  commands that can be shown to stay inside it) and `dont-ask` (everything runs). The setting is
+  shell commands ask), `trust-project` (edits, read-only file tools and a short list of plain
+  file commands inside the project run) and `dont-ask` (everything runs). Outside `dont-ask`,
+  edits to config and tooling files always ask. The setting is
   the mode new chats start in; `session.start` takes a chat's own mode and
   `session.setPermissionMode` changes it for one open session. Adding `dont-ask` needed no
   version bump: every older file reads as it is.
@@ -896,17 +897,28 @@ read-only tools inside the project without asking, and asks for everything else.
 modes are applied in one place, the provider-neutral permission broker (`permission-policy.ts`),
 never through the CLI's modes: its `bypassPermissions` skips `canUseTool` (so the `.git` and
 `.frisket` guard below would go, and leaving it needs a restart), and its `dontAsk` denies what is
-not pre-approved. Each request names its action (`edit-file`, `run-command`, `other`); the broker
-judges it by the session's current mode, which `session.setPermissionMode` changes from the next
-tool call on (a request already waiting keeps waiting). `ask-before-shell` runs file edits;
-`trust-project` also runs other calls whose paths all lie inside the project and shell commands
-that `shellStaysInside` accepts: only plain file commands (`ls`, `cat`, `grep`, `find` without
-actions, `mkdir`, `cp`, `mv`, `rm` and a few more) and read-only `git` subcommands, chained with
-`&&`, `||`, `;` or `|`, every path, flag value, redirection and `cd` target inside the project and
-outside `.git` and `.frisket`, and no expansion, substitution, escape, `~`, background job, glob
-or the project folder itself as a write target; anything else asks. `dont-ask` runs everything,
-including paths outside the project; only a call touching the project's `.git` or `.frisket`
-asks (a Bash command is not path-checked, so in this mode a command can still write there).
+not pre-approved. Each request names its action (`edit-file`, `read-file` for `Read`, `Glob` and
+`Grep`, `run-command`, `other`); the broker judges it by the session's mode, which
+`session.setPermissionMode` changes from the next tool call on (a request already waiting keeps
+waiting). The mode is read when the request arrives and again after the link checks, and the
+call runs unasked only when both allow it, so a switch during the checks cannot let it through.
+`ask-before-shell` runs file edits; `trust-project` also runs read-only file tools naming paths
+inside the project and shell commands that `shellPaths` accepts, which is conservative by
+construction: one simple command from `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `mkdir`, `touch`,
+`rm`, `cp` and `mv`, written only in letters, digits, spaces and `. / _ @ % + , -` (so no
+operator, redirection, expansion, glob, brace, quote, escape, comment or `~`), with only that
+command's listed short flags that take no value, and every other word a relative path inside the
+project, outside `.git` and `.frisket`, and not the project folder itself for a command that
+writes. The broker then follows those paths through links and junctions: one that leads outside
+the project's real folder, into `.git` or `.frisket`, or through a dangling link asks. Git, `cd`
+and every other command ask. Every other tool (`other`) asks. In every mode but `dont-ask`, a
+call that edits or names a file the dev server or the package tooling runs asks too, judged by
+its text and by where it really leads (case and trailing dots ignored, any 8.3 short name
+counts): `vite.config.*`, `package.json`, the lockfiles, `tsconfig*.json`, `.npmrc`,
+`postcss.config.*`, `tailwind.config.*` and anything under `app/frisket/`; no session approval
+covers it. `dont-ask` runs everything, including paths outside the project; only a file tool call
+touching the project's `.git` or `.frisket` asks (a Bash command is not path-checked, so in this
+mode a command can still write there).
 In `always-ask` every `allow-session` reply counts as `allow-once`, and switching a session to it
 forgets its approvals. Its `canUseTool` callback goes through the session's permission broker, which emits
 a `permission-request` event (tool, a bounded input summary, the project folder, a request id) and
