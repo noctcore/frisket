@@ -12,17 +12,17 @@ export const PERMISSION_COPY: Record<PermissionMode, { label: string; descriptio
   'ask-before-shell': {
     label: 'Ask before commands',
     description:
-      'Edits inside the project come to you as proposals. Installs, builds and git commands wait for your yes.',
+      'Edits inside the project come to you as proposals. Installs, builds, git commands and edits to config and tooling files wait for your yes.',
   },
   'trust-project': {
     label: 'Trust this project',
     description:
-      'Edits, and commands that plainly stay in the project folder, run without asking. Installs, builds, web requests and anything outside the folder still ask.',
+      'Edits, and a few plain file commands (list, read, copy, move, delete) that stay in the project folder, run without asking. Installs, builds, git, web requests, config and tooling files and anything outside the folder still ask.',
   },
   'dont-ask': {
     label: "Don't ask",
     description:
-      "Every edit and command runs without asking, also outside the project folder. Only a write into the project's .git or .frisket folder still asks.",
+      "Every edit and command runs without asking, also outside the project folder. Only a file edit into the project's .git or .frisket folder still asks; commands are not checked.",
   },
 };
 
