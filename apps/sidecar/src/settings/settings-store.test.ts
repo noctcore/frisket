@@ -368,6 +368,26 @@ describe('the shipped format', () => {
   });
 });
 
+describe('the permission mode', () => {
+  // Adding `dont-ask` reads every older file as it is (no version bump): a saved choice stays.
+  it('keeps every saved choice, and a version 1 or 2 file keeps its choice through the migration', async () => {
+    const kept: string[] = [];
+    for (const mode of ['always-ask', 'ask-before-shell', 'trust-project', 'dont-ask']) {
+      const raw = JSON.parse(await readFile(FIXTURE_V3, 'utf8')) as Record<string, unknown>;
+      await writeFile(path, JSON.stringify({ ...raw, permissionMode: mode }));
+      const settings = await loaded();
+      if (settings.recovery() !== null || settings.current().permissionMode !== mode) {
+        kept.push(mode);
+      }
+    }
+    expect(kept).toEqual([]);
+    for (const fixture of [FIXTURE_V1, FIXTURE_V2]) {
+      await writeFile(path, await readFile(fixture));
+      expect((await loaded()).current().permissionMode).toBe('always-ask');
+    }
+  });
+});
+
 describe('a version bump', () => {
   // A stand-in for the next format: version 3 renames `theme` to `appearance`.
   const V3Schema = SettingsSchema.omit({ version: true, theme: true }).extend({

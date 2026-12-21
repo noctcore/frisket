@@ -298,8 +298,10 @@ describe('sidecar protocol', () => {
     await expect.poll(turnsDone).toBe(2);
     expect(asks()).toHaveLength(1);
 
-    // Switching to always-ask forgets it, and a new allow-session counts only once.
-    await request('u1', 'settings.update', { permissionMode: 'always-ask' });
+    // Switching the chat to always-ask forgets it, and a new allow-session counts only once.
+    expect(
+      await request('u1', 'session.setPermissionMode', { sessionId, mode: 'always-ask' }),
+    ).toMatchObject({ kind: 'response', result: {} });
     await request('t3', 'session.send', { sessionId, text: 'three' });
     await answer('r3', 2);
     await expect.poll(turnsDone).toBe(3);
@@ -313,6 +315,64 @@ describe('sidecar protocol', () => {
     await request('t4', 'session.send', { sessionId, text: 'four' });
     await expect.poll(() => asks().length).toBe(3);
     await request('c1', 'session.close', { sessionId });
+  });
+
+  it('starts a chat in the settings default or its own mode, and keeps it when settings change', async () => {
+    const asking = new FakeProvider({
+      id: 'fake',
+      script: () => [{ type: 'permission', toolName: 'Bash', input: { command: 'ls' } }],
+    });
+    const { request, out } = harness(new ProviderRegistry().register(asking));
+    const asked = () =>
+      out.filter(
+        (message) =>
+          message.kind === 'event' &&
+          message.event.type === 'session.event' &&
+          message.event.event.type === 'permission-request',
+      ).length;
+    const doneOf = (id: string) => () =>
+      out.filter(
+        (message) =>
+          message.kind === 'event' &&
+          message.event.type === 'session.event' &&
+          message.event.event.sessionId === id &&
+          message.event.event.type === 'done',
+      ).length;
+    const start = async (id: string, extra: object = {}) => {
+      const started = await request(id, 'session.start', {
+        providerId: 'fake',
+        cwd: '/tmp',
+        ...extra,
+      });
+      return started?.kind === 'response'
+        ? (started.result as { sessionId: string }).sessionId
+        : '';
+    };
+
+    await request('u1', 'settings.update', { permissionMode: 'dont-ask' });
+    const open = await start('s1');
+    await request('t1', 'session.send', { sessionId: open, text: 'one' });
+    await expect.poll(doneOf(open)).toBe(1);
+    expect(asked()).toBe(0);
+
+    // Settings now change only the default: the open chat keeps running without asking.
+    await request('u2', 'settings.update', { permissionMode: 'always-ask' });
+    await request('t2', 'session.send', { sessionId: open, text: 'two' });
+    await expect.poll(doneOf(open)).toBe(2);
+    expect(asked()).toBe(0);
+
+    // A chat started with its own mode uses it instead of the default.
+    const own = await start('s2', { permissionMode: 'dont-ask' });
+    await request('t3', 'session.send', { sessionId: own, text: 'three' });
+    await expect.poll(doneOf(own)).toBe(1);
+    expect(asked()).toBe(0);
+
+    expect(
+      await request('m1', 'session.setPermissionMode', { sessionId: 'nope', mode: 'dont-ask' }),
+    ).toMatchObject({ kind: 'error', error: { providerCode: 'unknown-session' } });
+    expect(
+      await request('m2', 'session.setPermissionMode', { sessionId: own, mode: 'yolo' }),
+    ).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
   });
 
   it('closes open sessions on shutdown', async () => {

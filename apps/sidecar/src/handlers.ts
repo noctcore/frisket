@@ -111,7 +111,15 @@ export function createHandlers(
       models: await host.registry.get(providerId).listModels(),
     }),
 
-    'session.start': async ({ providerId, cwd, model, systemPrompt, projectId, fresh }) => {
+    'session.start': async ({
+      providerId,
+      cwd,
+      model,
+      systemPrompt,
+      projectId,
+      fresh,
+      permissionMode,
+    }) => {
       const provider = host.registry.get(providerId);
       const prepared =
         projectId === undefined
@@ -122,6 +130,8 @@ export function createHandlers(
         ...(model === undefined ? {} : { model }),
         ...(systemPrompt === undefined ? {} : { systemPrompt }),
         ...(prepared?.resumeSessionId == null ? {} : { resumeSessionId: prepared.resumeSessionId }),
+        // The chat's own mode when the composer chose one, else the settings' default.
+        permissionMode: permissionMode ?? settings.current().permissionMode,
       });
       // Linked to its project before it is registered, so a failure leaves no live session.
       try {
@@ -155,12 +165,15 @@ export function createHandlers(
       return {};
     },
 
+    // The session's own mode decides what an answer covers: in the mode that always asks an
+    // allow-session counts once, whatever the shell offered.
     'session.permission-reply': ({ sessionId, requestId, decision, reason }) => {
-      // The mode that always asks keeps no approval past the call it answers, whatever the
-      // shell offered.
-      const strict = settings.current().permissionMode === 'always-ask';
-      const effective = strict && decision === 'allow-session' ? 'allow-once' : decision;
-      sessionOf(host, sessionId).replyPermission(requestId, effective, reason);
+      sessionOf(host, sessionId).replyPermission(requestId, decision, reason);
+      return Promise.resolve({});
+    },
+
+    'session.setPermissionMode': ({ sessionId, mode }) => {
+      sessionOf(host, sessionId).setPermissionMode(mode);
       return Promise.resolve({});
     },
 
@@ -206,12 +219,9 @@ export function createHandlers(
                 claudePath === null ? null : grants.consume(claudePath.grantId, 'claude-cli'),
             }),
       };
-      const updated = await settings.update(values);
-      // Switching to the mode that always asks drops what open sessions were allowed to keep.
-      if (updated.permissionMode === 'always-ask') {
-        for (const session of host.sessions.values()) session.forgetApprovals();
-      }
-      return { settings: updated };
+      // The permission mode here is the default for new chats; an open chat keeps its own mode
+      // until its composer changes it (`session.setPermissionMode`).
+      return { settings: await settings.update(values) };
     },
 
     'projects.create': async ({ location, ...rest }) =>
