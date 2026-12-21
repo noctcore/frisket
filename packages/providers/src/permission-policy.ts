@@ -7,10 +7,11 @@ import {
 import { shellStaysInside } from './shell-scope.ts';
 
 /**
- * What a tool call does, as its provider reports it: edits a file, runs a shell command, or
- * anything else (fetching a page, starting a subagent, a tool the provider does not know).
+ * What a tool call does, as its provider reports it: edits a file, only reads files, runs a
+ * shell command, or anything else (fetching a page, starting a subagent, a tool the provider
+ * does not know).
  */
-export type PermissionAction = 'edit-file' | 'run-command' | 'other';
+export type PermissionAction = 'edit-file' | 'read-file' | 'run-command' | 'other';
 
 /** The parts of a permission request the mode is judged on. */
 export interface PolicyRequest {
@@ -29,9 +30,9 @@ export interface PolicyRequest {
  *
  * - `always-ask`: nothing runs without asking.
  * - `ask-before-shell`: a file edit naming its paths runs; it still ends as a proposal.
- * - `trust-project`: a file edit, any other call that names only paths inside the project, and a
- *   shell command that can be shown to stay inside the project (see {@link shellStaysInside}).
- *   A command left running in the background asks, because it outlives the check.
+ * - `trust-project`: a file edit, a read-only file tool naming its paths, and one plain shell
+ *   command from a short list whose paths stay inside the project (see `shellPaths`; the broker
+ *   also follows their links). A command left running in the background asks.
  * - `dont-ask`: everything runs.
  */
 export function runsWithoutAsking(
@@ -46,6 +47,7 @@ export function runsWithoutAsking(
   const namedPlainly = request.paths.length > 0 && !request.paths.some(hasHiddenCharacters);
   if (action === 'edit-file') return namedPlainly;
   if (mode === 'ask-before-shell') return false;
+  if (action === 'read-file') return namedPlainly;
   if (action === 'run-command') {
     const preview = request.preview;
     return (
@@ -54,5 +56,5 @@ export function runsWithoutAsking(
       shellStaysInside(preview.command, projectPath)
     );
   }
-  return namedPlainly;
+  return false;
 }

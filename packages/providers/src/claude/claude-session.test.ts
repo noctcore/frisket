@@ -254,8 +254,30 @@ describe('ClaudeSession', () => {
 
   it('tells the broker what each tool does', () => {
     expect(
-      ['Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'WebFetch'].map(actionOf),
-    ).toEqual(['run-command', 'edit-file', 'edit-file', 'edit-file', 'edit-file', 'other']);
+      [
+        'Bash',
+        'Write',
+        'Edit',
+        'MultiEdit',
+        'NotebookEdit',
+        'Read',
+        'Glob',
+        'Grep',
+        'WebFetch',
+        'mcp__x__y',
+      ].map(actionOf),
+    ).toEqual([
+      'run-command',
+      'edit-file',
+      'edit-file',
+      'edit-file',
+      'edit-file',
+      'read-file',
+      'read-file',
+      'read-file',
+      'other',
+      'other',
+    ]);
   });
 
   it('reads the paths a file tool names', () => {

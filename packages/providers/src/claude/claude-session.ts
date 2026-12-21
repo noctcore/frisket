@@ -150,9 +150,13 @@ export function grantOf(
   return { grantScope: FILE_TOOLS.has(toolName) ? 'project-files' : 'tool' };
 }
 
+/** CLI tools that only read the files they name. Any other tool counts as `other`, and asks. */
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep']);
+
 /** What a CLI tool call does, for the session's permission mode. */
 export function actionOf(toolName: string): PermissionAction {
   if (toolName === 'Bash') return 'run-command';
+  if (READ_TOOLS.has(toolName)) return 'read-file';
   return FILE_TOOLS.has(toolName) ? 'edit-file' : 'other';
 }
 
