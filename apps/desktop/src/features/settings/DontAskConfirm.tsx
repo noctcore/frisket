@@ -57,10 +57,8 @@ export function DontAskConfirm({
           </span>
         </p>
         <p className="text-ink-2">
-          Each turn&apos;s changes still go through proposals, Stop ends a turn at any time, and a
-          write into the project&apos;s .git or .frisket folder still asks.
+          Changes still go through proposals, and Stop ends a turn at any time. {SCOPE_LINE[scope]}
         </p>
-        <p className="text-ink-2">{SCOPE_LINE[scope]}</p>
       </div>
     </Dialog>
   );

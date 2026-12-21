@@ -13,15 +13,13 @@ export interface ModeChoice {
   readonly onChange: (mode: PermissionMode) => void;
 }
 
-const NOTE_ID = 'agent-mode-note';
-
 /**
  * The permission mode of the open chat, beside the model. Picking Don't ask opens its warning
  * first, and while it is on the chip says so in words and with a shield icon, not by colour only.
  */
 export function ModeMenu({ choice }: { readonly choice: ModeChoice }) {
   const { mode } = choice;
-  const { confirming, pick, cancel, confirm, selectRef } = useModeMenu(choice);
+  const { confirming, pick, cancel, confirm, selectRef, noteId } = useModeMenu(choice);
   const loose = mode === 'dont-ask';
   const Icon = loose ? ShieldOff : ShieldCheck;
   const options = PERMISSION_ORDER.map((entry) => (
@@ -44,7 +42,7 @@ export function ModeMenu({ choice }: { readonly choice: ModeChoice }) {
           ref={selectRef}
           value={mode ?? ''}
           disabled={mode === null}
-          aria-describedby={NOTE_ID}
+          aria-describedby={noteId}
           title={mode === null ? undefined : PERMISSION_COPY[mode].description}
           onChange={(event) => {
             pick(event.target.value as PermissionMode);
@@ -60,7 +58,7 @@ export function ModeMenu({ choice }: { readonly choice: ModeChoice }) {
         </select>
         <ChevronDown aria-hidden="true" className={CHIP_CHEVRON} />
       </label>
-      <span id={NOTE_ID} className="sr-only">
+      <span id={noteId} className="sr-only">
         {mode === null ? '' : PERMISSION_COPY[mode].description}
       </span>
       <DontAskConfirm
