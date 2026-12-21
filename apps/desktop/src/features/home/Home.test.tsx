@@ -166,7 +166,7 @@ describe('Home', () => {
   it('preselects the settings default model and starts the project on the one picked', async () => {
     const user = userEvent.setup();
     const { router } = await setup({ projects: [], models: MODELS, defaultModel: 'opus' });
-    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Made with' });
     await waitFor(() => {
       expect(picker.value).toBe('opus');
     });
@@ -187,7 +187,21 @@ describe('Home', () => {
   it("falls back to the provider's default model when settings name none", async () => {
     const user = userEvent.setup();
     await setup({ projects: [], models: MODELS });
-    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Made with' });
+    await waitFor(() => {
+      expect(picker.value).toBe('sonnet');
+    });
+    await user.type(screen.getByRole('textbox', { name: 'What do you want to make?' }), 'a bakery');
+    await user.click(screen.getByRole('button', { name: 'Start the project' }));
+    await waitFor(() => {
+      expect(peekFirstModel('new-1')).toBe('sonnet');
+    });
+  });
+
+  it('skips a settings default the provider no longer lists', async () => {
+    const user = userEvent.setup();
+    await setup({ projects: [], models: MODELS, defaultModel: 'retired' });
+    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Made with' });
     await waitFor(() => {
       expect(picker.value).toBe('sonnet');
     });
@@ -201,7 +215,7 @@ describe('Home', () => {
   it('still starts with no model chosen when the model list fails', async () => {
     const user = userEvent.setup();
     const { router } = await setup({ projects: [] });
-    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Made with' });
     await waitFor(() => {
       expect(picker.disabled).toBe(false);
     });
@@ -271,7 +285,7 @@ describe('Home', () => {
     const user = userEvent.setup();
     await setup({ projects: [summary('a', 'Bakery', 'design')] });
     const link = await screen.findByRole('link', { name: /Bakery/ });
-    for (let presses = 0; presses < 16 && document.activeElement !== link; presses += 1) {
+    for (let presses = 0; presses < 13 && document.activeElement !== link; presses += 1) {
       await user.tab();
     }
     expect(document.activeElement).toBe(link);

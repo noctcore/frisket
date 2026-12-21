@@ -20,6 +20,7 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
   const { prompt, setPrompt, type, toggleType, missing, fieldRef } = form;
   const questionId = useId();
   const typesId = useId();
+  const modelId = useId();
   const errorId = useId();
 
   const submit = () => {
@@ -81,7 +82,7 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-3">
-        <span aria-hidden="true" className="text-sm text-ink-2">
+        <span id={modelId} className="text-sm text-ink-2">
           Made with
         </span>
         <ModelPicker
@@ -91,6 +92,7 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
           locked={busy}
           onChange={modelChoice.setModel}
           lockedHint="The project is starting"
+          labelledBy={modelId}
           className="min-w-36"
         />
       </div>

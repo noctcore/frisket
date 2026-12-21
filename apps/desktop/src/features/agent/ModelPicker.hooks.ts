@@ -39,7 +39,12 @@ export function defaultModelId(
   settingsDefault: string | null,
   models: readonly ModelDescriptor[],
 ): string | null {
-  return settingsDefault ?? models.find((entry) => entry.isDefault)?.id ?? null;
+  // With a list, a settings default the provider no longer offers is skipped, so it never starts
+  // a session; with no list to check against (it failed) the settings default stands.
+  const offered =
+    settingsDefault !== null &&
+    (models.length === 0 || models.some((entry) => entry.id === settingsDefault));
+  return offered ? settingsDefault : (models.find((entry) => entry.isDefault)?.id ?? null);
 }
 
 export interface HomeModelChoice {
@@ -64,7 +69,6 @@ export function useHomeModel(client: SidecarClient): HomeModelChoice {
     list.status === 'loading' || state.status === 'idle' || state.status === 'loading';
   const settingsDefault = state.status === 'ready' ? state.settings.defaultModel : null;
   const fallback = loading ? null : defaultModelId(settingsDefault, models);
-  // A default the provider no longer lists is not offered: the select could not show it.
   const known = (id: string | null) => id !== null && models.some((entry) => entry.id === id);
   const model = known(picked) ? picked : known(fallback) ? fallback : null;
   return { models, model, loading, setModel: setPicked };

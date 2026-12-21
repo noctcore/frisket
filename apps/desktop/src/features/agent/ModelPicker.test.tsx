@@ -27,6 +27,24 @@ describe('ModelPicker', () => {
     expect(select.title).toBe('Start a new chat to change the model');
   });
 
+  it('takes its name from a visible label when given one', () => {
+    render(
+      <>
+        <span id="lbl">Made with</span>
+        <ModelPicker
+          models={MODELS}
+          model="sonnet"
+          locked={false}
+          labelledBy="lbl"
+          onChange={vi.fn()}
+        />
+      </>,
+    );
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Made with' }).value).toBe(
+      'sonnet',
+    );
+  });
+
   it('offers only the default with no list, and says it is loading while one is on its way', () => {
     const { rerender } = render(
       <ModelPicker models={[]} model={null} locked={false} onChange={vi.fn()} />,

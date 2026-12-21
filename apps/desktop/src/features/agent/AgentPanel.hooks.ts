@@ -14,7 +14,7 @@ import type { SidecarStatus } from '../../lib/sidecar-status.ts';
 import { useSessions } from '../../lib/use-sessions.ts';
 import { useSettings } from '../../lib/use-settings.ts';
 import { waitingRequests } from './announce.ts';
-import { AGENT_PROVIDER, useModelList } from './ModelPicker.hooks.ts';
+import { AGENT_PROVIDER, defaultModelId, useModelList } from './ModelPicker.hooks.ts';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
 const NO_MODELS: readonly ModelDescriptor[] = [];
@@ -186,10 +186,10 @@ export function useAgentChat(
   );
   const lastTurn = current?.turns.at(-1) ?? chain.at(-2)?.turns.at(-1) ?? null;
 
-  const defaultModel =
-    (settings.status === 'ready' ? settings.settings.defaultModel : null) ??
-    models.find((entry) => entry.isDefault)?.id ??
-    null;
+  const defaultModel = defaultModelId(
+    settings.status === 'ready' ? settings.settings.defaultModel : null,
+    models,
+  );
   const model = current?.startParams.model ?? chosenModel ?? defaultModel;
 
   const send = useCallback(
