@@ -57,7 +57,8 @@ export function DontAskConfirm({
           </span>
         </p>
         <p className="text-ink-2">
-          Changes still go through proposals, and Stop ends a turn at any time. {SCOPE_LINE[scope]}
+          File edits inside the project still go through proposals, and Stop ends a turn at any
+          time. {SCOPE_LINE[scope]}
         </p>
       </div>
     </Dialog>
