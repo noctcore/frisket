@@ -920,8 +920,13 @@ asks, `@plugin`, `@config`, `@source` and unknown at-rules included. An `@import
 must name a quoted `tailwindcss` (or one of its `.css` files) or a relative `.css` path that stays
 in the site's source; a `url()`, a query, another package or a file of any other kind asks,
 because Tailwind reads whatever it imports as CSS, so a text file in the source could carry a
-plugin. In a page the text of every `<style>` block, and every `style` attribute holding an `@`,
-is checked the same way. For `Edit` and `MultiEdit` the broker reads the file (through one handle,
+plugin. The broker then follows each such file through links, and it must still be a stylesheet
+in the site's source. A page is not parsed: site styles belong in stylesheets, so an edit to a
+page asks when the text it leaves behind has any `<style>` (an `<svg>` or `<math>` one decodes
+character references), a `style` attribute whose value holds `@`, `&` or a backslash, a `<link>`
+not written plainly (quoted values without `<` or `>`), or a stylesheet link (`rel` or `as` naming
+a style) whose one `href` is not a relative `.css` file in the site's source, followed the same
+way (`pageIsPlain`). For `Edit` and `MultiEdit` the broker reads the file (through one handle,
 at most 1 MiB) and applies the replacements first. This allowlist assumes
 the project's Vite config imports nothing from `app/src` (the template imports only
 `./frisket/plugins.ts`), and config edits always ask, so the agent cannot add such an import
