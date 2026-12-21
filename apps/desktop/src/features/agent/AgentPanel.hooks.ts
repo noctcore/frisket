@@ -14,9 +14,10 @@ import type { SidecarStatus } from '../../lib/sidecar-status.ts';
 import { useSessions } from '../../lib/use-sessions.ts';
 import { useSettings } from '../../lib/use-settings.ts';
 import { waitingRequests } from './announce.ts';
+import { AGENT_PROVIDER, useModelList } from './ModelPicker.hooks.ts';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
-export const AGENT_PROVIDER = 'claude';
+const NO_MODELS: readonly ModelDescriptor[] = [];
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -62,7 +63,8 @@ export interface AgentChat {
    * Resolves false when the prompt was refused and belongs back where it was typed. A command
    * about a selected element carries its request; it is never handed to the agent composer.
    */
-  send: (text: string, request?: CommandRequest) => Promise<boolean>;
+  /** `startModel` is the model a session started by this send uses (a prompt from Home). */
+  send: (text: string, request?: CommandRequest, startModel?: string) => Promise<boolean>;
   interrupt: () => void;
   resume: () => void;
   newChat: () => void;
@@ -70,23 +72,8 @@ export interface AgentChat {
 
 /** The provider's models, asked once per panel (never when `enabled` is false). */
 function useModels(client: SidecarClient, enabled: boolean): readonly ModelDescriptor[] {
-  const [models, setModels] = useState<readonly ModelDescriptor[]>([]);
-  useEffect(() => {
-    if (!enabled) return undefined;
-    let live = true;
-    client
-      .request('providers.models', { providerId: AGENT_PROVIDER })
-      .then(({ models: list }) => {
-        if (live) setModels(list);
-      })
-      .catch(() => {
-        // The chip then offers only the provider's default; sending still works.
-      });
-    return () => {
-      live = false;
-    };
-  }, [client, enabled]);
-  return models;
+  const list = useModelList(client, enabled);
+  return list.status === 'ready' ? list.models : NO_MODELS;
 }
 
 /**
@@ -206,11 +193,14 @@ export function useAgentChat(
   const model = current?.startParams.model ?? chosenModel ?? defaultModel;
 
   const send = useCallback(
-    async (text: string, request?: CommandRequest): Promise<boolean> => {
+    async (text: string, request?: CommandRequest, startModel?: string): Promise<boolean> => {
       if (cwd === null) return false;
       setStartError(null);
       let id = current !== null && current.status !== 'closed' ? current.sessionId : null;
       if (id === null) {
+        const useModel = startModel ?? model;
+        // A model picked before the project existed is the folder's choice from here on.
+        if (startModel !== undefined) store.chooseModel(cwd, startModel);
         try {
           // After a restart the next prompt continues the same conversation on a new session.
           // A failure keeps the prompt in the store; it goes back to the composer only when that
@@ -226,7 +216,7 @@ export function useAgentChat(
                     systemPrompt: AGENT_SYSTEM_PROMPT,
                     ...(projectId === null ? {} : { projectId }),
                     ...(projectId !== null && startedOver ? { fresh: true } : {}),
-                    ...(model === null ? {} : { model }),
+                    ...(useModel === null ? {} : { model: useModel }),
                   }),
             // A command keeps its own draft; only the composer's prompt is handed back.
             request === undefined ? text : undefined,

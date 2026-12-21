@@ -2,17 +2,20 @@ import { ArrowRight } from 'lucide-react';
 import { useId } from 'react';
 
 import { Button, Chip, Textarea } from '../../components/index.ts';
+import { ModelPicker } from '../agent/ModelPicker.tsx';
+import type { HomeModelChoice } from '../agent/ModelPicker.hooks.ts';
 import { PROJECT_TYPES, type ProjectTypeId } from './copy.ts';
 import { usePromptForm } from './PromptBox.hooks.ts';
 
 export interface PromptBoxProps {
   readonly busy: boolean;
   readonly error: string | null;
+  readonly modelChoice: HomeModelChoice;
   readonly onStart: (prompt: string, type: ProjectTypeId | null) => void;
 }
 
 /** The centred prompt: what to make, what kind of site, and the one primary action. */
-export function PromptBox({ busy, error, onStart }: PromptBoxProps) {
+export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps) {
   const form = usePromptForm();
   const { prompt, setPrompt, type, toggleType, missing, fieldRef } = form;
   const questionId = useId();
@@ -76,6 +79,20 @@ export function PromptBox({ busy, error, onStart }: PromptBoxProps) {
         <div role="group" aria-labelledby={typesId} className="flex flex-wrap justify-center gap-2">
           {chips}
         </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-3">
+        <span aria-hidden="true" className="text-sm text-ink-2">
+          Made with
+        </span>
+        <ModelPicker
+          models={modelChoice.models}
+          model={modelChoice.model}
+          loading={modelChoice.loading}
+          locked={busy}
+          onChange={modelChoice.setModel}
+          lockedHint="The project is starting"
+          className="min-w-36"
+        />
       </div>
       {error === null ? null : (
         <p id={errorId} role="alert" className="text-sm text-fail">

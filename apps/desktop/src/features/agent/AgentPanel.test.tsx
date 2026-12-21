@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { RECORDED_SESSION, RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
-import { peekFirstMessage, setFirstMessage } from './first-message.ts';
+import { peekFirstMessage, peekFirstModel, setFirstMessage } from './first-message.ts';
 import { AgentPanel } from './AgentPanel.tsx';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
@@ -191,6 +191,30 @@ describe('AgentPanel', () => {
       ]);
     });
     expect(peekFirstMessage('ledgerly')).toBeNull();
+  });
+
+  it('starts the first session on the model picked on Home, and the composer shows it', async () => {
+    setFirstMessage('picked', 'A bakery site', 'opus');
+    const { sent } = setup(CWD, null, null, false, [], 'picked');
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(1);
+    });
+    expect(sent('session.start')).toEqual([
+      [
+        'session.start',
+        {
+          providerId: 'claude',
+          cwd: CWD,
+          systemPrompt: AGENT_SYSTEM_PROMPT,
+          projectId: 'picked',
+          model: 'opus',
+        },
+      ],
+    ]);
+    const model = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    expect(model.value).toBe('opus');
+    expect(model.disabled).toBe(true);
+    expect(peekFirstModel('picked')).toBeNull();
   });
 
   it('gives a refused first message to the composer alone, so it is never sent a second time', async () => {

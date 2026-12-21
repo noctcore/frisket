@@ -10,7 +10,7 @@ import { ToastProvider } from '../../components/index.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../../lib/transport.ts';
 import { SidecarRequestError } from '../../lib/transport.ts';
-import { peekFirstMessage } from '../agent/first-message.ts';
+import { peekFirstMessage, peekFirstModel } from '../agent/first-message.ts';
 
 const NOW = new Date().toISOString();
 const CLAUDE = {
@@ -34,7 +34,18 @@ const summary = (id: string, name: string, stage = 'blocks') => ({
   lastOpenedAt: NOW,
 });
 
-async function setup(options: { projects: readonly unknown[]; createFails?: boolean }) {
+const MODELS = [
+  { id: 'sonnet', displayName: 'Sonnet', isDefault: true },
+  { id: 'opus', displayName: 'Opus', isDefault: false },
+];
+
+async function setup(options: {
+  projects: readonly unknown[];
+  createFails?: boolean;
+  /** The provider's models; omitted means the list request fails. */
+  models?: readonly unknown[];
+  defaultModel?: string | null;
+}) {
   const calls: { method: string; params: unknown }[] = [];
   const transport: SidecarTransport = {
     name: 'test',
@@ -45,9 +56,18 @@ async function setup(options: { projects: readonly unknown[]; createFails?: bool
           return Promise.resolve({ providers: [CLAUDE] });
         case 'settings.get':
           return Promise.resolve({
-            settings: { ...defaults(), onboarded: true, projectsFolder: '/Users/me/Frisket' },
+            settings: {
+              ...defaults(),
+              onboarded: true,
+              projectsFolder: '/Users/me/Frisket',
+              defaultModel: options.defaultModel ?? null,
+            },
             recovery: null,
           });
+        case 'providers.models':
+          return options.models === undefined
+            ? Promise.reject(new Error('no models'))
+            : Promise.resolve({ models: options.models });
         case 'projects.list':
           return Promise.resolve({ projects: options.projects as ProjectEntry[] });
         case 'projects.create': {
@@ -143,6 +163,58 @@ describe('Home', () => {
     expect(peekFirstMessage('new-1')).toBe('I want to make a landing page. a bakery site');
   });
 
+  it('preselects the settings default model and starts the project on the one picked', async () => {
+    const user = userEvent.setup();
+    const { router } = await setup({ projects: [], models: MODELS, defaultModel: 'opus' });
+    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    await waitFor(() => {
+      expect(picker.value).toBe('opus');
+    });
+    expect(
+      within(picker)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Sonnet', 'Opus']);
+    await user.selectOptions(picker, 'sonnet');
+    await user.type(screen.getByRole('textbox', { name: 'What do you want to make?' }), 'a bakery');
+    await user.click(screen.getByRole('button', { name: 'Start the project' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/projects/new-1/references');
+    });
+    expect(peekFirstModel('new-1')).toBe('sonnet');
+  });
+
+  it("falls back to the provider's default model when settings name none", async () => {
+    const user = userEvent.setup();
+    await setup({ projects: [], models: MODELS });
+    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    await waitFor(() => {
+      expect(picker.value).toBe('sonnet');
+    });
+    await user.type(screen.getByRole('textbox', { name: 'What do you want to make?' }), 'a bakery');
+    await user.click(screen.getByRole('button', { name: 'Start the project' }));
+    await waitFor(() => {
+      expect(peekFirstModel('new-1')).toBe('sonnet');
+    });
+  });
+
+  it('still starts with no model chosen when the model list fails', async () => {
+    const user = userEvent.setup();
+    const { router } = await setup({ projects: [] });
+    const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    await waitFor(() => {
+      expect(picker.disabled).toBe(false);
+    });
+    expect(picker.value).toBe('default');
+    await user.type(screen.getByRole('textbox', { name: 'What do you want to make?' }), 'a bakery');
+    await user.click(screen.getByRole('button', { name: 'Start the project' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/projects/new-1/references');
+    });
+    expect(peekFirstMessage('new-1')).toBe('a bakery');
+    expect(peekFirstModel('new-1')).toBeNull();
+  });
+
   it('reports a failed start and keeps the prompt', async () => {
     const user = userEvent.setup();
     await setup({ projects: [], createFails: true });
@@ -199,7 +271,7 @@ describe('Home', () => {
     const user = userEvent.setup();
     await setup({ projects: [summary('a', 'Bakery', 'design')] });
     const link = await screen.findByRole('link', { name: /Bakery/ });
-    for (let presses = 0; presses < 12 && document.activeElement !== link; presses += 1) {
+    for (let presses = 0; presses < 16 && document.activeElement !== link; presses += 1) {
       await user.tab();
     }
     expect(document.activeElement).toBe(link);
