@@ -43,6 +43,7 @@ import {
   ProjectsOpenResultSchema,
   ProjectsReadFileParamsSchema,
   ProjectsReadFileResultSchema,
+  ProjectsUpdateOverlayResultSchema,
   ProjectsRemoveResultSchema,
   ProjectsRenameParamsSchema,
   ProjectsRenameResultSchema,
@@ -192,6 +193,10 @@ export const METHODS = {
   'projects.readFile': {
     params: ProjectsReadFileParamsSchema,
     result: ProjectsReadFileResultSchema,
+  },
+  'projects.updateOverlay': {
+    params: ProjectRefParamsSchema,
+    result: ProjectsUpdateOverlayResultSchema,
   },
   'transcripts.read': { params: TranscriptsReadParamsSchema, result: TranscriptsReadResultSchema },
   'session.permission-reply': {

@@ -28,12 +28,14 @@ const accept = (
   data: unknown,
   patch: { origin?: string; source?: unknown } = {},
   selecting = true,
+  legacy: ReadonlySet<string> = new Set(),
 ) =>
   acceptProofMessage(
     { origin: patch.origin ?? ORIGIN, source: patch.source ?? mobileWindow, data },
     SRC,
     frames,
     selecting,
+    legacy,
   );
 
 describe('acceptProofMessage', () => {
@@ -57,6 +59,14 @@ describe('acceptProofMessage', () => {
     expect(heard).toHaveLength(3);
   });
 
+  it('hears a proof known to run an older overlay even while Select is off', () => {
+    expect(accept(select, {}, false, new Set(['mobile']))).not.toBeNull();
+    expect(accept(select, {}, false, new Set(['desktop']))).toBeNull();
+    expect(accept(select, {}, false, new Set())).toBeNull();
+    expect(accept({ frisket: 1, type: 'ready', protocol: 2 })?.message.type).toBe('ready');
+    expect(accept({ frisket: 1, type: 'ready', protocol: 'two' })).toBeNull();
+  });
+
   it('ignores a message from another origin', () => {
     const refused = [
       'http://127.0.0.1:5200',
@@ -71,7 +81,13 @@ describe('acceptProofMessage', () => {
   it('ignores a message from a window that is not a proof frame', () => {
     expect(accept(select, { source: { name: 'popup' } })).toBeNull();
     expect(
-      acceptProofMessage({ origin: ORIGIN, source: null, data: select }, SRC, frames, true),
+      acceptProofMessage(
+        { origin: ORIGIN, source: null, data: select },
+        SRC,
+        frames,
+        true,
+        new Set(),
+      ),
     ).toBe(null);
     expect(
       acceptProofMessage(
@@ -79,6 +95,7 @@ describe('acceptProofMessage', () => {
         null,
         frames,
         true,
+        new Set(),
       ),
     ).toBeNull();
   });

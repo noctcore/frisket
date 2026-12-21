@@ -64,6 +64,13 @@ from one of them. Its messages follow `packages/contracts/src/proof-messages.ts`
 tests run it against that schema. How the studio trusts those messages: ARCHITECTURE.md, The
 workspace and its proofs, Selection.
 
+Selecting is opt in. The overlay starts with it off (the page gets every click and hover, and the
+overlay posts no selection, not even for a click the page dispatches) and the studio turns it on
+and off with a `mode` message. The overlay answers each hello from the studio with a `ready`
+carrying its protocol version; a project created before this existed keeps an older overlay that
+never answers, always selects, and gets an Update action in the inspector that rewrites
+`frisket/overlay.ts` from the template.
+
 When a command about the selection is sent, the studio asks the overlay for a `capture`: the
 element's text, outer HTML and styles as they are now, and a crop the page paints itself (a copy of
 the element with its computed styles inline, drawn through an SVG image onto a canvas, at most 768

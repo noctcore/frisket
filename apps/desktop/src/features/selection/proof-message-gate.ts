@@ -34,7 +34,9 @@ export function frameOrigin(src: string): string {
  *   same origin is not heard;
  * - it parses with the contract's schema (version tag, known type, bounded sizes; oversize is
  *   refused, never cut);
- * - a `select` arrives only while selecting is on;
+ * - a `select` arrives only while selecting is on, except from a proof known to run an older
+ *   overlay (one that never answered hello with `ready`), which always selects and is heard as
+ *   before;
  * - every stamp in it (each pin's, for a `pinRects`) reads as a safe project path through the
  *   shared stamp parser.
  *
@@ -47,6 +49,8 @@ export function acceptProofMessage(
   src: string | null,
   frames: ReadonlyMap<string, HTMLIFrameElement>,
   selecting: boolean,
+  /** Devices whose overlay never answered hello: an older copy that always selects. */
+  legacy: ReadonlySet<string>,
 ): AcceptedMessage | null {
   if (src === null || event.source === null || event.origin !== frameOrigin(src)) return null;
   let device: string | null = null;
@@ -58,9 +62,10 @@ export function acceptProofMessage(
   if (!parsed.success) return null;
   const message = parsed.data;
   // Selecting is opt in: while it is off a `select` is a stray or forged message, never a click.
-  if (message.type === 'select' && !selecting) return null;
+  // An older overlay cannot be switched off, so once a frame is known to run one it is heard.
+  if (message.type === 'select' && !selecting && !legacy.has(device)) return null;
   const stamps =
-    message.type === 'clear'
+    message.type === 'clear' || message.type === 'ready'
       ? []
       : message.type === 'pinRects'
         ? message.pins.map((pin) => pin.stamp)

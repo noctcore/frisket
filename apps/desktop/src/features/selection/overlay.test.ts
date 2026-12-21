@@ -4,7 +4,11 @@
  * message it posts must parse with the shell's schema (`@frisket/contracts`), so the two cannot
  * drift apart.
  */
-import { PROOF_CROP_FAILURES, ProofFrameMessageSchema } from '@frisket/contracts';
+import {
+  PROOF_CROP_FAILURES,
+  PROOF_OVERLAY_PROTOCOL,
+  ProofFrameMessageSchema,
+} from '@frisket/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installOverlay } from 'landing-template-overlay';
@@ -38,6 +42,8 @@ function fromParent(data: unknown, origin = STUDIO, source: unknown = parent): v
 function ready(select = true): void {
   fromParent({ frisket: 1, type: 'hello' });
   fromParent({ frisket: 1, type: 'mode', select });
+  // The `ready` answer to the hello is covered by its own test; the others read what follows.
+  posted = posted.filter(({ message }) => (message as { type?: string }).type !== 'ready');
 }
 
 function nextFrame(): Promise<void> {
@@ -118,12 +124,29 @@ describe('selection overlay', () => {
     expect(posted).toEqual([]);
   });
 
+  it('answers a hello from the studio with its protocol, and nobody else', () => {
+    frame();
+    page();
+    fromParent({ frisket: 1, type: 'hello' }, 'https://elsewhere.test');
+    fromParent({ frisket: 1, type: 'hello' }, STUDIO, window);
+    expect(posted).toEqual([]);
+    fromParent({ frisket: 1, type: 'hello' });
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.origin).toBe(STUDIO);
+    expect(ProofFrameMessageSchema.parse(posted[0]?.message)).toEqual({
+      frisket: 1,
+      type: 'ready',
+      protocol: PROOF_OVERLAY_PROTOCOL,
+    });
+  });
+
   it('starts off even after a hello, and takes the mode only from the studio', () => {
     frame();
     const body = page();
     const link = body.querySelector('a');
     if (link === null) throw new Error('fixture');
     fromParent({ frisket: 1, type: 'hello' });
+    posted = [];
     expect(click(link)).toBe(true);
     // Another origin, another window and a non boolean cannot turn it on.
     fromParent({ frisket: 1, type: 'mode', select: true }, 'https://elsewhere.test');
