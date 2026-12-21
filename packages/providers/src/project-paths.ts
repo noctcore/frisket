@@ -10,7 +10,10 @@ export const PROTECTED_FOLDERS = new Set(['.git', '.frisket']);
 function windowsName(segment: string): string {
   const colon = segment.indexOf(':');
   const base = colon === -1 ? segment : segment.slice(0, colon);
-  return base.replace(/[. ]+$/, '').toLowerCase();
+  // Trimmed by hand: a `[. ]+$` pattern backtracks on long runs of spaces in the middle.
+  let end = base.length;
+  while (end > 0 && (base[end - 1] === '.' || base[end - 1] === ' ')) end -= 1;
+  return base.slice(0, end).toLowerCase();
 }
 
 /** An 8.3 short name such as `GIT~1` or `FRISKE~1`: it could name any folder, so it asks. */
