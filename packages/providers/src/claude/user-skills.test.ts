@@ -114,20 +114,76 @@ describe('prepareUserSkills', () => {
     expect(readdirSync(join(plugin ?? '', 'skills')).length).toBe(SKILL_LIMITS.skills);
   });
 
-  it.skipIf(process.platform === 'win32')('skips links that leave the skills folder', () => {
+  it.skipIf(process.platform === 'win32')('skips a link inside a skill that leaves it', () => {
     skill('real');
-    const outside = join(base, 'outside');
-    mkdirSync(outside);
-    writeFileSync(join(outside, 'SKILL.md'), '# outside');
     writeFileSync(join(base, 'secret.txt'), 'secret');
-    symlinkSync(outside, join(config, 'skills', 'linked'));
     symlinkSync(join(base, 'secret.txt'), join(config, 'skills', 'real', 'secret.txt'));
-    symlinkSync(join(config, 'skills', 'real'), join(config, 'skills', 'alias'));
     const plugin = prepare();
     const found = readdirSync(join(plugin ?? '', 'skills'), { recursive: true }).map(String);
-    expect(found.sort()).toEqual(
-      ['alias', join('alias', 'SKILL.md'), 'real', join('real', 'SKILL.md')].sort(),
-    );
+    expect(found.sort()).toEqual(['real', join('real', 'SKILL.md')].sort());
+  });
+
+  // 'junction' is ignored off Windows, where this is a plain directory link.
+  describe.each(['dir', 'junction'] as const)('a top-level %s link', (kind) => {
+    const link = (target: string, name: string): boolean => {
+      try {
+        symlinkSync(target, join(config, 'skills', name), kind);
+        return true;
+      } catch {
+        return false; // a Windows machine that may not create links
+      }
+    };
+
+    it('loads when it resolves inside the home folder, once per real folder', () => {
+      const shared = join(base, 'home', '.agents', 'skills', 'taste');
+      mkdirSync(shared, { recursive: true });
+      writeFileSync(join(shared, 'SKILL.md'), '# taste');
+      if (!link(shared, 'taste') || !link(shared, 'taste-again')) return;
+      const plugin = prepareUserSkills({
+        env: { CLAUDE_CONFIG_DIR: config },
+        cacheDir: cache,
+        home: join(base, 'home'),
+      });
+      const found = readdirSync(join(plugin ?? '', 'skills'), { recursive: true }).map(String);
+      expect(found.sort()).toEqual(['taste', join('taste', 'SKILL.md')].sort());
+    });
+
+    it('is skipped when it resolves outside the home folder', () => {
+      const elsewhere = join(base, 'elsewhere', 'taste');
+      mkdirSync(elsewhere, { recursive: true });
+      writeFileSync(join(elsewhere, 'SKILL.md'), '# taste');
+      mkdirSync(join(base, 'home'));
+      if (!link(elsewhere, 'taste')) return;
+      skill('own');
+      const plugin = prepareUserSkills({
+        env: { CLAUDE_CONFIG_DIR: config },
+        cacheDir: cache,
+        home: join(base, 'home'),
+      });
+      const found = readdirSync(join(plugin ?? '', 'skills')).map(String);
+      expect(found).toEqual(['own']);
+    });
+
+    it('does not let a link inside the linked skill reach out of it', () => {
+      const shared = join(base, 'home', '.agents', 'skills', 'taste');
+      mkdirSync(shared, { recursive: true });
+      writeFileSync(join(shared, 'SKILL.md'), '# taste');
+      mkdirSync(join(base, 'home', 'other'));
+      writeFileSync(join(base, 'home', 'other', 'x.md'), 'x');
+      try {
+        symlinkSync(join(base, 'home', 'other'), join(shared, 'refs'), kind);
+      } catch {
+        return;
+      }
+      if (!link(shared, 'taste')) return;
+      const plugin = prepareUserSkills({
+        env: { CLAUDE_CONFIG_DIR: config },
+        cacheDir: cache,
+        home: join(base, 'home'),
+      });
+      const found = readdirSync(join(plugin ?? '', 'skills'), { recursive: true }).map(String);
+      expect(found.sort()).toEqual(['taste', join('taste', 'SKILL.md')].sort());
+    });
   });
 });
 
