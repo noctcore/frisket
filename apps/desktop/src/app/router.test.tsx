@@ -319,7 +319,10 @@ describe('the project shell', () => {
       expect(releases).toHaveLength(1);
     });
     await act(() =>
-      router.navigate({ to: '/projects/$projectId/design', params: { projectId: 'pb' } }),
+      router.navigate({
+        to: '/projects/$projectId/$stage',
+        params: { projectId: 'pb', stage: 'design' },
+      }),
     );
     await waitFor(() => {
       expect(releases).toHaveLength(2);
