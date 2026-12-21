@@ -346,6 +346,8 @@ pub enum MethodName {
     SessionInterrupt,
     #[serde(rename = "session.close")]
     SessionClose,
+    #[serde(rename = "session.setPermissionMode")]
+    SessionSetPermissionMode,
     #[serde(rename = "toolchain.detect")]
     ToolchainDetect,
     #[serde(rename = "settings.get")]
@@ -463,6 +465,18 @@ pub struct ProvidersModelsResult {
     pub models: Vec<ModelDescriptor>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionStartParamsPermissionMode {
+    #[serde(rename = "always-ask")]
+    AlwaysAsk,
+    #[serde(rename = "ask-before-shell")]
+    AskBeforeShell,
+    #[serde(rename = "trust-project")]
+    TrustProject,
+    #[serde(rename = "dont-ask")]
+    DontAsk,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStartParams {
@@ -476,6 +490,8 @@ pub struct SessionStartParams {
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fresh: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<SessionStartParamsPermissionMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -635,6 +651,25 @@ pub struct SessionPermissionReplyParams {
     pub decision: PermissionDecision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SessionSetPermissionModeParamsMode {
+    #[serde(rename = "always-ask")]
+    AlwaysAsk,
+    #[serde(rename = "ask-before-shell")]
+    AskBeforeShell,
+    #[serde(rename = "trust-project")]
+    TrustProject,
+    #[serde(rename = "dont-ask")]
+    DontAsk,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSetPermissionModeParams {
+    pub session_id: String,
+    pub mode: SessionSetPermissionModeParamsMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

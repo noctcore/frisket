@@ -16,15 +16,28 @@ export const ThemeSchema = z.enum(['system', 'light', 'dark']);
 export type Theme = z.infer<typeof ThemeSchema>;
 
 /**
- * Which agent tool uses wait for the person's answer. Reading files never asks, and nothing
- * outside the project folder is ever approved without asking, whatever the mode.
+ * Which agent tool uses wait for the person's answer. Reading files inside the project never
+ * asks. Settings holds the mode new chats start in; the composer changes it for one chat
+ * (`session.setPermissionMode`), and a change applies from the chat's next tool call.
  *
- * - `always-ask`: every tool that writes a file or runs a command asks first (the strict mode).
+ * - `always-ask`: every tool that writes a file or runs a command asks first, and no answer
+ *   covers more than the call it answers (the strict mode).
  * - `ask-before-shell`: file edits inside the project run (they become proposals); shell
  *   commands such as installs, builds and git ask first. The default.
- * - `trust-project`: tools acting inside the project folder run without asking.
+ * - `trust-project`: tools acting inside the project folder run without asking, including shell
+ *   commands that plainly stay inside it; anything that may reach outside asks.
+ * - `dont-ask`: every tool runs without asking, inside or outside the project folder. Only a file
+ *   tool writing the project's `.git` or `.frisket` folder still asks.
+ *
+ * In every mode but `dont-ask` a file tool naming a path outside the project folder is refused
+ * without asking.
  */
-export const PermissionModeSchema = z.enum(['always-ask', 'ask-before-shell', 'trust-project']);
+export const PermissionModeSchema = z.enum([
+  'always-ask',
+  'ask-before-shell',
+  'trust-project',
+  'dont-ask',
+]);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
 
 /**
