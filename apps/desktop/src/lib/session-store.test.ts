@@ -201,6 +201,46 @@ describe('SessionStore', () => {
     expect(store.getSnapshot().modeChoices).toEqual({});
   });
 
+  it('sends a mode chosen while the chat was starting once the session is there', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { store, calls } = fakeSidecar({
+      'session.start': () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      'session.setPermissionMode': () => ({}),
+    });
+    const starting = store.startConversation(START.cwd, () =>
+      store.start({ ...START, permissionMode: 'ask-before-shell' }),
+    );
+    await store.chooseMode(START.cwd, 'dont-ask');
+    expect(calls.some(([method]) => method === 'session.setPermissionMode')).toBe(false);
+    answer({ sessionId: 's-new' });
+    const id = await starting;
+    expect(calls.filter(([method]) => method === 'session.setPermissionMode')).toEqual([
+      ['session.setPermissionMode', { sessionId: id, mode: 'dont-ask' }],
+    ]);
+    expect(store.getSnapshot().modeChoices).toEqual({ [START.cwd]: 'dont-ask' });
+  });
+
+  it('drops a mode chosen during the start when the new session refuses it', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { store } = fakeSidecar({
+      'session.start': () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      'session.setPermissionMode': () => {
+        throw new Error('no open session');
+      },
+    });
+    const starting = store.startConversation(START.cwd, () => store.start(START));
+    await store.chooseMode(START.cwd, 'dont-ask');
+    answer({ sessionId: 's-new' });
+    await starting;
+    expect(store.getSnapshot().modeChoices).toEqual({});
+  });
+
   it('keeps no mode choice when the open session refused the switch', async () => {
     const { store } = fakeSidecar({
       'session.setPermissionMode': () => {
