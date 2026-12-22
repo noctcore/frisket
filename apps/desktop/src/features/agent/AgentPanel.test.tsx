@@ -532,7 +532,7 @@ describe('AgentPanel', () => {
     });
     await ask('Hello');
     expect(model.disabled).toBe(true);
-    expect(screen.getByText('Fixed for this chat').id).toBe('model-note');
+    expect(screen.getByText('This provider keeps one model per chat').id).toBe('model-note');
     expect(model.getAttribute('aria-describedby')).toBe('model-note');
   });
 

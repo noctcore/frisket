@@ -74,7 +74,7 @@ export function ModelPicker({
         />
       </label>
       {note === null ? null : (
-        <span id={NOTE_ID} className="text-xs text-ink-3">
+        <span id={NOTE_ID} className="order-last basis-full text-xs leading-snug text-ink-3">
           {note}
         </span>
       )}
