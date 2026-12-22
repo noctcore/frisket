@@ -793,8 +793,8 @@ writes it from `.frisket/tokens/`. `src/styles/index.css` maps them into Tailwin
 `@theme inline` and clears the default palette, so only token utilities exist and a token change
 restyles the page without a rebuild.
 
-**Source stamps.** `app/frisket/plugins.ts` returns the Vite plugins Frisket adds, run before the
-React plugin, so no component file carries a stamp by hand. Its `sourceStamps` plugin runs on the
+**Source stamps.** `app/frisket/plugins.ts` returns the Vite plugins Frisket adds (the stylesheet
+guard first, see the permission modes), run before the React plugin, so no component file carries a stamp by hand. Its `sourceStamps` plugin runs on the
 dev server only (`apply: 'serve'`; a production build has none). It parses each of the app's own
 `.jsx` and `.tsx` modules with the parser Vite already ships (no Babel or SWC dependency; its one
 extra package, `magic-string`, keeps the source map right) and adds to the opening tag of every
@@ -922,12 +922,25 @@ in the site's source; a `url()`, a query, another package or a file of any other
 because Tailwind reads whatever it imports as CSS, so a text file in the source could carry a
 plugin. The broker then follows each such file through links, and it must still be a stylesheet
 in the site's source. A page is not parsed: site styles belong in stylesheets, so an edit to a
-page asks when the text it leaves behind has any `<style>` (an `<svg>` or `<math>` one decodes
+page asks when the text it leaves behind has a `<base>` (it moves where every link resolves), any
+`<style>` (an `<svg>` or `<math>` one decodes
 character references), a `style` attribute whose value holds `@`, `&` or a backslash, a `<link>`
 not written plainly (quoted values without `<` or `>`), or a stylesheet link (`rel` or `as` naming
 a style) whose one `href` is not a relative `.css` file in the site's source, followed the same
-way (`pageIsPlain`). For `Edit` and `MultiEdit` the broker reads the file (through one handle,
-at most 1 MiB) and applies the replacements first. This allowlist assumes
+way (`pageIsPlain`). Every edit in the source, whatever the file's kind, also asks when its
+resulting text contains `@plugin` or `@config` (also with comments, escapes or spaces after the
+`@`) or a URL that makes the dev server compile any file as CSS (`lang.css`, `index=N.css`, a
+stylesheet extension in a query), because Tailwind compiles `notes.md?x&lang.css` like a
+stylesheet (`sourceTextIsPlain`). The language is not parsed, so text that only looks like either
+asks too; the template's own files pass, and a test keeps them so. For `Edit` and `MultiEdit` the
+broker reads the file (through one handle, at most 1 MiB) and applies the replacements first.
+Behind the broker, the template's `cssGuard` plugin (`app/frisket/plugins.ts`, first of all
+plugins, dev server and build) refuses any module asked for as a stylesheet whose file is not one
+(Vite's proxies for a page's inline styles excepted) and any stylesheet holding `@plugin` or
+`@config` once comments are removed, so the dev server itself never lets Tailwind load a module,
+whatever wrote the file. Tailwind reads the files a stylesheet `@import`s on its own, so those pass
+only through the broker's import rule. Projects created before the guard keep their old
+`plugins.ts` (a tooling file, so changing it asks); the broker's checks cover them. This allowlist assumes
 the project's Vite config imports nothing from `app/src` (the template imports only
 `./frisket/plugins.ts`), and config edits always ask, so the agent cannot add such an import
 unasked. `trust-project` also runs `Read`, `Glob` and `Grep` on paths that stay inside the project
