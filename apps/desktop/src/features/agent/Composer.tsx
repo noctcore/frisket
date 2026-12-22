@@ -4,6 +4,7 @@ import type { KeyboardEvent, RefObject } from 'react';
 import { IconButton } from '../../components/index.ts';
 import { AttachButton } from '../attachments/AttachButton.tsx';
 import { AttachmentNotice } from '../attachments/AttachmentNotice.tsx';
+import { PROMPT_MAX_CHARS, tooLongNote } from '../attachments/limits.ts';
 import { AttachmentRow } from '../attachments/AttachmentRow.tsx';
 import type { AttachmentControls } from '../attachments/Attachments.hooks.ts';
 import { type ModelPickerProps, ModelPicker } from './ModelPicker.tsx';
@@ -58,7 +59,8 @@ export function Composer({
   describedBy,
 }: ComposerProps) {
   const { running, blocked, sending } = status;
-  const canSend = !running && !blocked && !attach.busy && draft.trim().length > 0;
+  const tooLong = draft.length > PROMPT_MAX_CHARS;
+  const canSend = !running && !blocked && !attach.busy && !tooLong && draft.trim().length > 0;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -73,6 +75,9 @@ export function Composer({
         items={attach.items}
         busy={attach.busy}
         onRemove={attach.remove}
+        onEmpty={() => {
+          fieldRef.current?.focus();
+        }}
         className="px-2.5 pt-2.5"
       />
       <label htmlFor="agent-composer" className="sr-only">
@@ -96,8 +101,7 @@ export function Composer({
         className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 text-md text-ink outline-none placeholder:text-ink-3"
       />
       <AttachmentNotice
-        message={attach.notice}
-
+        message={tooLong ? tooLongNote(draft.length) : attach.notice}
         className="px-3.5 pb-2"
       />
       <div className="flex items-end gap-2 px-2.5 pb-2.5">

@@ -44,7 +44,8 @@ export interface AttachmentControls {
   readonly clear: () => void;
   /** Puts back pictures a refused message took along, or those `clear` last held. */
   readonly restore: (items?: readonly Attachment[]) => void;
-  readonly dismissNotice: () => void;
+  /** Keeps `items` for a later `restore()` (a message sent for the person, say). */
+  readonly remember: (items: readonly Attachment[]) => void;
   readonly pasteTarget: PasteTarget;
   readonly dropTarget: DropTarget;
 }
@@ -69,6 +70,7 @@ export function useAttachments(reserved = 0): AttachmentControls {
   const [dragging, setDragging] = useState(false);
   // What is attached or being read, kept in a ref so several files in one go count together.
   const taken = useRef(0);
+  const reading = useRef(0);
   const last = useRef<readonly Attachment[]>([]);
 
   const add = useCallback(
@@ -77,14 +79,16 @@ export function useAttachments(reserved = 0): AttachmentControls {
       const room = imageRoom(taken.current, reserved);
       const accepted = files.slice(0, room);
       taken.current += accepted.length;
+      reading.current += accepted.length;
       const skipped = files.length - accepted.length;
       setNotice(skipped > 0 ? tooManyNote(skipped, reserved) : null);
       setPending((count) => count + accepted.length);
-      for (const file of accepted) {
+      const notes: string[] = skipped > 0 ? [tooManyNote(skipped, reserved)] : [];
+      const reads = accepted.map((file) => {
         // The id is taken now, so pictures show in the order they came, whichever is read first.
         lastId += 1;
         const id = `${ID_PREFIX}${String(lastId)}`;
-        convertImageFile(file)
+        return convertImageFile(file)
           .then((converted) => {
             setItems((current) =>
               [...current, { id, ...converted }].sort((a, b) => orderOf(a) - orderOf(b)),
@@ -92,14 +96,19 @@ export function useAttachments(reserved = 0): AttachmentControls {
           })
           .catch((error: unknown) => {
             taken.current -= 1;
-            setNotice(
+            notes.push(
               error instanceof AttachRefused ? error.message : unreadableNote(file.name || 'Image'),
             );
           })
           .finally(() => {
+            reading.current -= 1;
             setPending((count) => count - 1);
           });
-      }
+      });
+      // One notice for the whole batch, naming every file that was left out.
+      void Promise.all(reads).then(() => {
+        if (notes.length > 0) setNotice(notes.join(' '));
+      });
     },
     [reserved],
   );
@@ -115,8 +124,13 @@ export function useAttachments(reserved = 0): AttachmentControls {
       last.current = current;
       return [];
     });
-    taken.current = 0;
+    // Pictures still being read stay counted: they will land in the row after this.
+    taken.current = reading.current;
     setNotice(null);
+  }, []);
+
+  const remember = useCallback((list: readonly Attachment[]) => {
+    last.current = list;
   }, []);
 
   const restore = useCallback(
@@ -125,7 +139,7 @@ export function useAttachments(reserved = 0): AttachmentControls {
       if (list.length === 0) return;
       setItems((current) => {
         const merged = [...list, ...current].slice(0, TURN_IMAGES_MAX - reserved);
-        taken.current = merged.length;
+        taken.current = merged.length + reading.current;
         return merged;
       });
     },
@@ -170,9 +184,7 @@ export function useAttachments(reserved = 0): AttachmentControls {
     remove,
     clear,
     restore,
-    dismissNotice: () => {
-      setNotice(null);
-    },
+    remember,
     pasteTarget,
     dropTarget,
   };

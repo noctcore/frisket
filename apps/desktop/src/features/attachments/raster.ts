@@ -36,23 +36,29 @@ function blobOf(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+/** A decoded picture that can be drawn again at any size, until it is closed. */
+export interface OpenImage {
+  /** The picture as a PNG at most `maxEdge` pixels on a side, with its preview. */
+  readonly render: (maxEdge: number) => Promise<Rasterized>;
+  readonly close: () => void;
+}
+
 /**
- * Decodes the bytes of a picture of a known kind (a GIF or an animated picture gives its first
- * frame) and draws it again at most `maxEdge` pixels on a side. The result is a PNG the
+ * Decodes the bytes of a picture of a known kind once (a GIF or an animated picture gives its
+ * first frame). Each `render` draws it again at most `maxEdge` pixels on a side as a PNG the
  * browser's own encoder wrote, so nothing of the original file (metadata, a trailing payload)
- * goes on. Rejects when the bytes do not decode.
+ * goes on. The caller checks the declared size first (image-size.ts), because decoding allocates
+ * the whole picture. Rejects when the bytes do not decode.
  */
-export async function rasterizeImage(
-  bytes: Uint8Array,
-  kind: ImageKind,
-  maxEdge: number,
-): Promise<Rasterized> {
+export async function openImage(bytes: Uint8Array, kind: ImageKind): Promise<OpenImage> {
   const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: IMAGE_MIME[kind] }));
-  try {
-    const png = new Uint8Array(await (await blobOf(draw(bitmap, maxEdge))).arrayBuffer());
-    const thumbnail = draw(bitmap, THUMBNAIL_EDGE).toDataURL('image/png');
-    return { png, thumbnail };
-  } finally {
-    bitmap.close();
-  }
+  return {
+    render: async (maxEdge) => {
+      const png = new Uint8Array(await (await blobOf(draw(bitmap, maxEdge))).arrayBuffer());
+      return { png, thumbnail: draw(bitmap, THUMBNAIL_EDGE).toDataURL('image/png') };
+    },
+    close: () => {
+      bitmap.close();
+    },
+  };
 }

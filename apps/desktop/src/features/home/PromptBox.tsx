@@ -8,6 +8,7 @@ import { AttachButton } from '../attachments/AttachButton.tsx';
 import { AttachmentNotice } from '../attachments/AttachmentNotice.tsx';
 import { AttachmentRow } from '../attachments/AttachmentRow.tsx';
 import { type Attachment, useAttachments } from '../attachments/Attachments.hooks.ts';
+import { PROMPT_MAX_CHARS, tooLongNote } from '../attachments/limits.ts';
 import { PROJECT_TYPES, type ProjectTypeId } from './copy.ts';
 import { usePromptForm } from './PromptBox.hooks.ts';
 
@@ -34,7 +35,7 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
   const errorId = useId();
 
   const submit = () => {
-    if (busy || attach.busy) return;
+    if (busy || attach.busy || prompt.length > PROMPT_MAX_CHARS) return;
     form.submit(() => {
       onStart(prompt, type, attach.items);
     });
@@ -65,7 +66,14 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
       <p id={questionId} className="text-center text-lg font-semibold leading-snug text-ink">
         What do you want to make?
       </p>
-      <AttachmentRow items={attach.items} busy={attach.busy} onRemove={attach.remove} />
+      <AttachmentRow
+        items={attach.items}
+        busy={attach.busy}
+        onRemove={attach.remove}
+        onEmpty={() => {
+          fieldRef.current?.focus();
+        }}
+      />
       <Textarea
         label="What do you want to make?"
         hideLabel
@@ -115,14 +123,22 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
           className="min-w-36"
         />
       </div>
-      <AttachmentNotice message={attach.notice} />
+      <AttachmentNotice
+        message={prompt.length > PROMPT_MAX_CHARS ? tooLongNote(prompt.length) : attach.notice}
+      />
       {error === null ? null : (
         <p id={errorId} role="alert" className="text-sm text-fail">
           The project could not be started: {error}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3">
-        <Button type="submit" variant="primary" icon={<ArrowRight />} busy={busy}>
+        <Button
+          type="submit"
+          variant="primary"
+          icon={<ArrowRight />}
+          busy={busy}
+          disabled={attach.busy}
+        >
           Start the project
         </Button>
         <span className="hidden text-sm text-ink-3 sm:inline">Ctrl or Cmd + Enter</span>

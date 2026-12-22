@@ -31,6 +31,13 @@ const ONE_LINE = /^[^\p{Cc}]*$/u;
  */
 export const TURN_IMAGES_MAX = 3;
 
+/**
+ * The most characters of text one turn carries. With three images of the longest data, the
+ * selection context and JSON escaping at its worst, it keeps a `session.send` line under the
+ * 4 MiB the transport reads.
+ */
+export const TURN_TEXT_MAX_CHARS = 100_000;
+
 /** The longest side of an image a turn carries, in pixels (the UI scales attachments to it). */
 export const TURN_IMAGE_MAX_EDGE = 1024;
 

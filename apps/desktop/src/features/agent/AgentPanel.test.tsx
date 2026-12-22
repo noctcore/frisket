@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {
   DEFAULT_SETTINGS,
+  TURN_TEXT_MAX_CHARS,
   type MethodName,
   type SessionEvent,
   type Settings,
@@ -23,8 +24,11 @@ import { AgentPanel } from './AgentPanel.tsx';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
 vi.mock('../attachments/raster.ts', () => ({
-  rasterizeImage: () =>
-    Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+  openImage: () =>
+    Promise.resolve({
+      render: () => Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+      close: () => undefined,
+    }),
 }));
 
 const CWD = '/Users/ada/ledgerly';
@@ -1067,5 +1071,90 @@ describe('AgentPanel attachments', () => {
     });
     expect(peekFirstImages('with-images')).toEqual([]);
     expect(await screen.findByRole('img', { name: 'Attached image: home.png' })).toBeTruthy();
+  });
+
+  it('gives the pictures back with the text when the first session cannot start', async () => {
+    const attachment = {
+      id: 'attachment-900',
+      name: 'home.png',
+      thumbnail: 'data:image/png;base64,AAAA',
+      image: IMAGE,
+    } as const;
+    setFirstMessage('start-fails', 'A bakery site', null, [attachment]);
+    const { sent } = setup(CWD, null, null, false, [1], 'start-fails');
+    await waitFor(() => {
+      expect(field().value).toBe('A bakery site');
+    });
+    expect(await screen.findByRole('button', { name: 'Remove home.png' })).toBeTruthy();
+    expect(sent('session.send')).toEqual([]);
+  });
+
+  it('tries a failed turn again with its own pictures and leaves the composer alone', async () => {
+    const { user, push, sent } = setup();
+    fireEvent.paste(field(), { clipboardData: { files: [shot()], getData: () => '' } });
+    await screen.findByRole('button', { name: 'Remove shot.jpg' });
+    await user.type(field(), 'Match this look');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(1);
+    });
+    push(RECORDINGS.errored);
+    // Something else is typed and attached while the failed turn waits.
+    await user.type(field(), 'Next idea');
+    await user.upload(
+      screen.getByTestId('attach-input'),
+      fileOf(SIGNATURES.png, 'staged.png', 'image/png'),
+    );
+    await screen.findByRole('button', { name: 'Remove staged.png' });
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(sent('session.send')).toHaveLength(2);
+    });
+    expect(sent('session.send')[1]).toEqual([
+      'session.send',
+      { sessionId: RECORDED_SESSION, text: 'Match this look', images: [IMAGE] },
+    ]);
+    expect(field().value).toBe('Next idea');
+    expect(screen.getByRole('button', { name: 'Remove staged.png' })).toBeTruthy();
+  });
+
+  it('moves focus on after a picture is removed, and to the field after the last one', async () => {
+    const { user } = setup();
+    await user.upload(screen.getByTestId('attach-input'), [
+      fileOf(SIGNATURES.png, 'a.png', 'image/png'),
+      fileOf(SIGNATURES.png, 'b.png', 'image/png'),
+    ]);
+    const first = await screen.findByRole('button', { name: 'Remove a.png' });
+    await screen.findByRole('button', { name: 'Remove b.png' });
+    first.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove b.png' }));
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('names every refused file in one notice', async () => {
+    setup();
+    fireEvent.paste(field(), {
+      clipboardData: {
+        files: [fileOf(SVG, 'logo.svg', 'image/svg+xml'), fileOf('text', 'fake.png', 'image/png')],
+        getData: () => '',
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe(
+        'logo.svg is not a PNG, JPEG, WebP or GIF image. fake.png is not a PNG, JPEG, WebP or GIF image.',
+      );
+    });
+  });
+
+  it('will not send a message longer than a turn takes, and says so', async () => {
+    const { user } = setup();
+    fireEvent.change(field(), { target: { value: 'a'.repeat(TURN_TEXT_MAX_CHARS) } });
+    expect(screen.getByRole('status').textContent).toContain('shorten it to send');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
+    await user.keyboard('{Enter}');
+    fireEvent.change(field(), { target: { value: 'short' } });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
   });
 });

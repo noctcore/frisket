@@ -200,6 +200,32 @@ describe('sending a prompt', () => {
     expect(session(done).turns[0]?.attachments).toEqual([{ ...attachments[0], image: null }]);
   });
 
+  it('lets go of the full images of an older turn when a new one starts', () => {
+    const pic = {
+      name: 'a.png',
+      thumbnail: 'data:image/png;base64,AAAA',
+      image: { mediaType: 'image/png' as const, data: 'x' },
+    };
+    const turn = (turnId: number): SessionAction => ({
+      type: 'send-accepted',
+      sessionId: RECORDED_SESSION,
+      turnId,
+      text: 'Hi',
+      attachments: [pic],
+    });
+    const state = run([
+      opened,
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      turn(1),
+      ...events(RECORDINGS.errored),
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      turn(2),
+    ]);
+    const [older, newer] = session(state).turns;
+    expect(older?.attachments).toEqual([{ ...pic, image: null }]);
+    expect(newer?.attachments).toEqual([pic]);
+  });
+
   it('shows a refused prompt and clears it on the next send', () => {
     const refused = run([
       opened,
