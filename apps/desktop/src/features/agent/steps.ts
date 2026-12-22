@@ -27,6 +27,13 @@ const HIDDEN_CONTROLS =
   // eslint-disable-next-line no-control-regex
   /[\u0000-\u0008\u000B-\u001F\u007F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
+/** Plain text as a step shows it: hidden controls removed, trimmed, cut to `max` characters. */
+function cleanText(text: string, max: number): string {
+  const clean = text.replace(HIDDEN_CONTROLS, '').trim();
+  const characters = Array.from(clean);
+  return characters.length > max ? `${characters.slice(0, max).join('')}\n[more not shown]` : clean;
+}
+
 /**
  * Why a step failed: the tool's own error text with hidden controls removed, trimmed and cut to
  * 2048 characters (never inside a character), or null when the step did not fail or said
@@ -34,12 +41,34 @@ const HIDDEN_CONTROLS =
  */
 export function stepError(step: ToolBlock): string | null {
   if (step.result?.isError !== true) return null;
-  const text = step.result.content.replace(HIDDEN_CONTROLS, '').trim();
-  if (text.length === 0) return null;
-  const characters = Array.from(text);
-  return characters.length > MAX_STEP_ERROR
-    ? `${characters.slice(0, MAX_STEP_ERROR).join('')}\n[more not shown]`
-    : text;
+  const text = cleanText(step.result.content, MAX_STEP_ERROR);
+  return text.length === 0 ? null : text;
+}
+
+/** The most characters of a step's input or result its details show. */
+export const MAX_STEP_DETAIL = 4000;
+
+/**
+ * What a step was given, for its details: a shell command as the command itself, anything else
+ * as indented JSON. Empty when there was nothing to show.
+ */
+export function stepInput(step: ToolBlock): string {
+  const { input } = step;
+  if (typeof input !== 'object' || input === null) return '';
+  const fields = input as Record<string, unknown>;
+  const command = fields.command;
+  if (step.toolName === 'Bash' && typeof command === 'string') {
+    return cleanText(command, MAX_STEP_DETAIL);
+  }
+  if (Object.keys(fields).length === 0) return '';
+  return cleanText(JSON.stringify(fields, null, 2), MAX_STEP_DETAIL);
+}
+
+/** What a step that worked gave back, for its details; null while running, failed or silent. */
+export function stepOutput(step: ToolBlock): string | null {
+  if (step.result === null || step.result.isError) return null;
+  const text = cleanText(step.result.content, MAX_STEP_DETAIL);
+  return text.length === 0 ? null : text;
 }
 
 /** A turn's blocks with consecutive tool calls grouped, so each run of steps collapses as one. */
