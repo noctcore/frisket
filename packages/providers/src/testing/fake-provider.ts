@@ -54,6 +54,8 @@ export interface FakeProviderOptions {
    * a CLI that does not answer an interrupt. Pair it with a short `timeouts.interruptMs`.
    */
   readonly ignoreAbort?: boolean;
+  /** Whether sessions take a model change (default true); false makes `setModel` refuse. */
+  readonly switchModel?: boolean;
   /** Passed to every session, so tests can shorten the interrupt and dispose bounds. */
   readonly timeouts?: SessionTimeouts;
 }
@@ -242,6 +244,7 @@ export class FakeProvider extends AgentProvider {
       costReporting: true,
       images: true,
       permissions: true,
+      switchModel: this.options.switchModel ?? true,
     };
   }
 
@@ -258,6 +261,7 @@ export class FakeProvider extends AgentProvider {
       stepDelayMs: this.options.stepDelayMs ?? 1,
       ignoreAbort: this.options.ignoreAbort ?? false,
       work: this.work,
+      canSwitchModel: this.options.switchModel ?? true,
       ...(this.options.timeouts === undefined ? {} : { timeouts: this.options.timeouts }),
     });
   }

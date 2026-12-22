@@ -93,6 +93,7 @@ pub struct ProviderCapabilities {
     pub cost_reporting: bool,
     pub images: bool,
     pub permissions: bool,
+    pub switch_model: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -348,6 +349,8 @@ pub enum MethodName {
     SessionClose,
     #[serde(rename = "session.setPermissionMode")]
     SessionSetPermissionMode,
+    #[serde(rename = "session.setModel")]
+    SessionSetModel,
     #[serde(rename = "toolchain.detect")]
     ToolchainDetect,
     #[serde(rename = "settings.get")]
@@ -651,6 +654,13 @@ pub struct SessionPermissionReplyParams {
     pub decision: PermissionDecision,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSetModelParams {
+    pub session_id: String,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

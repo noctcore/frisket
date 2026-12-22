@@ -253,6 +253,72 @@ describe('ClaudeSession', () => {
     expect(answers.map((answer) => answer?.behavior)).toEqual(['allow', 'allow', 'allow', 'allow']);
   });
 
+  it('runs each turn on the model it started with and the next one on the new model', async () => {
+    const holder: { session: ClaudeSession | null } = { session: null };
+    const models: (string | undefined)[] = [];
+    let turns = 0;
+    const query = ((params: { options?: Options }) => {
+      models.push(params.options?.model);
+      turns += 1;
+      const first = turns === 1;
+      return (async function* () {
+        await Promise.resolve();
+        yield sdk.init();
+        // Switched while the first turn runs: that turn's query was built already.
+        if (first) holder.session?.setModel('opus');
+        yield sdk.success('done');
+      })();
+    }) as unknown as QueryFn;
+    const session = new ClaudeSession({
+      id: 'model-claude',
+      providerId: 'claude',
+      options: { cwd: '/work', model: 'sonnet' },
+      launch: { path: '/bin/claude', runtime: null },
+      query,
+      env: {},
+    });
+    holder.session = session;
+    const started: (string | undefined)[] = [];
+    session.onEvent((event) => {
+      if (event.type === 'started') started.push(event.model);
+    });
+    await session.send({ text: 'one' }).finished;
+    await session.send({ text: 'two' }).finished;
+    await session.close();
+    expect(models).toEqual(['sonnet', 'opus']);
+    expect(started).toEqual(['sonnet', 'opus']);
+  });
+
+  it('keeps the turn model when a failed resume starts the conversation again', async () => {
+    const holder: { session: ClaudeSession | null } = { session: null };
+    const models: (string | undefined)[] = [];
+    const query = ((params: { options?: Options }) => {
+      models.push(params.options?.model);
+      const retry = models.length === 2;
+      return (async function* () {
+        await Promise.resolve();
+        if (models.length === 1) {
+          holder.session?.setModel('opus');
+          throw new Error('No conversation found with session ID: old');
+        }
+        yield sdk.init();
+        yield sdk.success(retry ? 'fresh' : 'done');
+      })();
+    }) as unknown as QueryFn;
+    const session = new ClaudeSession({
+      id: 'resume-model',
+      providerId: 'claude',
+      options: { cwd: '/work', model: 'sonnet', resumeSessionId: 'old' },
+      launch: { path: '/bin/claude', runtime: null },
+      query,
+      env: {},
+    });
+    holder.session = session;
+    await session.send({ text: 'one' }).finished;
+    await session.close();
+    expect(models).toEqual(['sonnet', 'sonnet']);
+  });
+
   it('hands the broker the replacements of Edit and MultiEdit in order', () => {
     expect(toolEdits('Edit', { old_string: 'a', new_string: 'b', replace_all: true })).toEqual([
       { before: 'a', after: 'b', all: true },

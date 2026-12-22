@@ -19,6 +19,7 @@ export {
   ProvidersModelsResultSchema,
   SessionPermissionReplyParamsSchema,
   SessionRefParamsSchema,
+  SessionSetModelParamsSchema,
   SessionSetPermissionModeParamsSchema,
   SessionSendParamsSchema,
   SessionSendResultSchema,

@@ -255,3 +255,52 @@ describe('ProviderSession', () => {
     await started.close();
   });
 });
+
+describe('ProviderSession.setModel', () => {
+  const startedModels = (events: SessionEvent[]) =>
+    events.flatMap((event) => (event.type === 'started' ? [event.model] : []));
+
+  it('applies from the next turn, and a running turn keeps the model it started with', async () => {
+    const provider = new FakeProvider({ stepDelayMs: 20 });
+    const session = await provider.startSession({ cwd: '/tmp', model: 'sonnet' });
+    const events: SessionEvent[] = [];
+    session.onEvent((event) => events.push(event));
+    const running = session.send({ text: 'one two three' });
+    session.setModel('opus');
+    expect(session.model).toBe('opus');
+    await running.finished;
+    await session.send({ text: 'again' }).finished;
+    expect(startedModels(events)).toEqual(['sonnet', 'opus']);
+    await session.close();
+  });
+
+  it('hands each turn the model it starts with in its context', async () => {
+    const seen: (string | undefined)[] = [];
+    class Spy extends ProviderSession {
+      protected override runTurn(_input: TurnInput, context: TurnContext): Promise<TurnOutcome> {
+        seen.push(context.model);
+        if (seen.length === 1) this.setModel('opus');
+        return Promise.resolve({ reason: 'completed' });
+      }
+    }
+    const session = new Spy({ ...stuckInit, options: { cwd: '/tmp', model: 'sonnet' } });
+    await session.send({ text: 'a' }).finished;
+    await session.send({ text: 'b' }).finished;
+    session.setModel(undefined);
+    await session.send({ text: 'c' }).finished;
+    expect(seen).toEqual(['sonnet', 'opus', undefined]);
+  });
+
+  it('refuses with unsupported when the provider cannot switch, and after close', async () => {
+    const fixed = await new FakeProvider({ switchModel: false }).startSession({ cwd: '/tmp' });
+    expect(() => {
+      fixed.setModel('opus');
+    }).toThrow(expect.objectContaining({ code: 'unsupported' }) as Error);
+    expect(fixed.model).toBeUndefined();
+    const closed = await new FakeProvider().startSession({ cwd: '/tmp' });
+    await closed.close();
+    expect(() => {
+      closed.setModel('opus');
+    }).toThrow(expect.objectContaining({ code: 'session-closed' }) as Error);
+  });
+});

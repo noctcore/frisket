@@ -140,6 +140,7 @@ export class ClaudeProvider extends AgentProvider {
       costReporting: true,
       images: true,
       permissions: true,
+      switchModel: true,
     };
   }
 

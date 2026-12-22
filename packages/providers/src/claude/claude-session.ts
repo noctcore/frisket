@@ -433,7 +433,9 @@ export class ClaudeSession extends ProviderSession {
     abortController: AbortController,
     context: TurnContext,
   ): Promise<Options> {
-    const { cwd, model, systemPrompt } = this.options;
+    const { cwd, systemPrompt } = this.options;
+    // The model the turn started with, also for the retry of a resume that failed.
+    const { model } = context;
     const skills = await this.userSkills();
     return {
       cwd,

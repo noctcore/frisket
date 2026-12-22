@@ -58,6 +58,8 @@ export const ProviderCapabilitiesSchema = z.object({
   images: z.boolean(),
   /** Asks the shell before tool use that needs approval (`permission-request` events). */
   permissions: z.boolean(),
+  /** Changes the model of an open session; it applies from the next turn (`session.setModel`). */
+  switchModel: z.boolean(),
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 
