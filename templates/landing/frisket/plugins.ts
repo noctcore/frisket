@@ -7,7 +7,7 @@ import { normalizePath, parseSync, type PluginOption } from 'vite';
  * where the selection overlay joins the page on the dev server.
  */
 export function frisketPlugins(): PluginOption[] {
-  return [sourceStamps(), selectionOverlay()];
+  return [cssGuard(), sourceStamps(), selectionOverlay()];
 }
 
 /** The module the dev server adds to the page: `frisket/overlay.ts`, served from the app root. */
@@ -96,6 +96,57 @@ export function selectionOverlay(values: Values = processValues()): PluginOption
         injectTo: 'body',
       },
     ],
+  };
+}
+
+/** Files Vite compiles as stylesheets by their name. */
+const STYLESHEET_PATH = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|sss)$/i;
+
+/** A query that makes Vite or Tailwind compile a module as a stylesheet whatever its file. */
+const STYLESHEET_QUERY =
+  /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|sss)(?![a-z0-9])|lang\./i;
+
+/** `@plugin` or `@config`, also with spaces or escapes after the `@`. */
+const LOADS_MODULE = /@(?:\s|\\)*(?:plugin|config)(?![\w-])/i;
+
+/** CSS comments, one left open included. */
+const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
+
+/**
+ * Why the dev server refuses to compile module `id` holding `code`, or null when it may. A
+ * stylesheet that names a module for Tailwind to load (`@plugin`, `@config`) would run that code
+ * in Node, outside the browser, so it is refused whatever wrote it; so is a file of another kind
+ * asked for as a stylesheet (`notes.md?x&lang.css`), which Tailwind would compile all the same.
+ * Vite's own proxies for a page's inline styles stay allowed, and are checked like stylesheets.
+ */
+export function stylesheetRefusal(id: string, code: string): string | null {
+  const at = id.indexOf('?');
+  const path = at === -1 ? id : id.slice(0, at);
+  const query = at === -1 ? '' : id.slice(at + 1);
+  const pageProxy = /\.html?$/i.test(path) && /(?:^|&)html-proxy(?:&|$)/.test(query);
+  const styled = STYLESHEET_PATH.test(path) || STYLESHEET_QUERY.test(query);
+  if (!styled) return null;
+  if (!STYLESHEET_PATH.test(path) && !pageProxy) {
+    return `Frisket refused ${id}: only stylesheet files are compiled as CSS.`;
+  }
+  if (LOADS_MODULE.test(code) || LOADS_MODULE.test(code.replace(CSS_COMMENT, ''))) {
+    return `Frisket refused ${id}: @plugin and @config load code in Node, so the dev server does not compile them.`;
+  }
+  return null;
+}
+
+/**
+ * Refuses, before any other plugin sees it, a stylesheet that would make Tailwind load a module
+ * in Node, and any other file asked for as a stylesheet (see {@link stylesheetRefusal}).
+ */
+export function cssGuard(): PluginOption {
+  return {
+    name: 'frisket:css-guard',
+    enforce: 'pre',
+    transform(code, id) {
+      const refusal = stylesheetRefusal(id, code);
+      if (refusal !== null) this.error(refusal);
+    },
   };
 }
 
