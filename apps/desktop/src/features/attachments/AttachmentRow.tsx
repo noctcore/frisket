@@ -35,7 +35,7 @@ export function AttachmentRow({ items, onRemove, busy = false, className }: Atta
         onClick={() => {
           onRemove(item.id);
         }}
-        className="press focus-ring flex size-6 shrink-0 items-center justify-center rounded-ctl text-ink-3 hover:text-ink"
+        className="press focus-ring flex size-7 shrink-0 items-center justify-center rounded-ctl text-ink-3 hover:text-ink"
       >
         <X aria-hidden="true" className="size-3.5" />
       </button>

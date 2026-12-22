@@ -95,14 +95,18 @@ export function Composer({
         {...attach.pasteTarget}
         className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 text-md text-ink outline-none placeholder:text-ink-3"
       />
-      <AttachmentNotice message={attach.notice} className="px-3.5 pb-2" />
+      <AttachmentNotice
+        message={attach.notice}
+
+        className="px-3.5 pb-2"
+      />
       <div className="flex items-end gap-2 px-2.5 pb-2.5">
         {/* The chips wrap among themselves; Send stays at the end of the row. */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <AttachButton onFiles={attach.add} room={attach.room} />
           <ModelPicker {...modelChoice} className="min-w-0 truncate [field-sizing:content]" />
           <ModeMenu choice={modeChoice} />
         </div>
+        <AttachButton onFiles={attach.add} room={attach.room} />
         {running ? (
           <IconButton
             label="Stop"

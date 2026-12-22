@@ -55,7 +55,7 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
   return (
     <form
       aria-label="Start a project"
-      className={`flex w-full flex-col gap-4 rounded-node ${attach.dragging ? 'bg-surface-2 outline outline-1 outline-ink' : ''}`}
+      className={`flex w-full flex-col gap-4 rounded-node ${attach.dragging ? 'outline outline-1 outline-offset-[14px] outline-ink' : ''}`}
       {...attach.dropTarget}
       onSubmit={(event) => {
         event.preventDefault();
@@ -87,6 +87,12 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
         }}
       />
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-3">
+        <AttachButton onFiles={attach.add} room={attach.room} disabled={busy} labelled />
+        <span className={`text-sm ${attach.dragging ? 'text-ink' : 'text-ink-3'}`}>
+          {attach.dragging ? 'Drop images to attach them' : 'or paste or drop pictures'}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-3">
         <span id={typesId} className="text-sm text-ink-2">
           It is a
         </span>
@@ -116,7 +122,6 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
         </p>
       )}
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3">
-        <AttachButton onFiles={attach.add} room={attach.room} disabled={busy} />
         <Button type="submit" variant="primary" icon={<ArrowRight />} busy={busy}>
           Start the project
         </Button>
