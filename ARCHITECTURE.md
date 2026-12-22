@@ -915,7 +915,9 @@ code (`styledTextIsPlain`), because Tailwind loads a module on the host for `@pl
 (one left open asks), an at-rule name with an escape or a comment in or right after it asks, and
 every at-rule must be on an allowlist (`@theme`, `@layer`, `@media`, `@supports`, `@keyframes`,
 `@font-face`, `@utility`, `@variant`, `@custom-variant`, `@apply`, `@container`, `@property`,
-`@charset`, `@namespace`, `@page`, `@tailwind`, plus `@import` and `@reference`). Anything else
+`@charset`, `@namespace`, `@page`, `@tailwind`, `@starting-style`, `@scope`, `@counter-style`,
+`@font-feature-values` with its nested rules, `@view-transition`, `@font-palette-values` and
+`@position-try`, plus `@import` and `@reference`). Anything else
 asks, `@plugin`, `@config`, `@source` and unknown at-rules included. An `@import` or `@reference`
 must name a quoted `tailwindcss` (or one of its `.css` files) or a relative `.css` path that stays
 in the site's source; a `url()`, a query, another package or a file of any other kind asks,
@@ -929,7 +931,8 @@ not written plainly (quoted values without `<` or `>`), or a stylesheet link (`r
 a style) whose one `href` is not a relative `.css` file in the site's source, followed the same
 way (`pageIsPlain`). Every edit in the source, whatever the file's kind, also asks when its
 resulting text contains `@plugin` or `@config` (also with comments, escapes or spaces after the
-`@`) or a URL that makes the dev server compile any file as CSS (`lang.css`, `index=N.css`, a
+`@`; comments are removed by a scanner that keeps strings and an unquoted `url()` whole, and an
+at-word cut by a comment or an escape asks whatever follows it) or a URL that makes the dev server compile any file as CSS (`lang.css`, `index=N.css`, a
 stylesheet extension in a query), because Tailwind compiles `notes.md?x&lang.css` like a
 stylesheet (`sourceTextIsPlain`). The language is not parsed, so text that only looks like either
 asks too; the template's own files pass, and a test keeps them so. For `Edit` and `MultiEdit` the
@@ -937,7 +940,7 @@ broker reads the file (through one handle, at most 1 MiB) and applies the replac
 Behind the broker, the template's `cssGuard` plugin (`app/frisket/plugins.ts`, first of all
 plugins, dev server and build) refuses any module asked for as a stylesheet whose file is not one
 (Vite's proxies for a page's inline styles excepted) and any stylesheet holding `@plugin` or
-`@config` once comments are removed, so the dev server itself never lets Tailwind load a module,
+`@config` once comments are removed the same way (a cut at-word or a comment left open refuses), so the dev server itself never lets Tailwind load a module,
 whatever wrote the file. Tailwind reads the files a stylesheet `@import`s on its own, so those pass
 only through the broker's import rule. Projects created before the guard keep their old
 `plugins.ts` (a tooling file, so changing it asks); the broker's checks cover them. This allowlist assumes
