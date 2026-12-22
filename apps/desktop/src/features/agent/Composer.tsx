@@ -9,6 +9,7 @@ import { AttachmentRow } from '../attachments/AttachmentRow.tsx';
 import type { AttachmentControls } from '../attachments/Attachments.hooks.ts';
 import { type ModelPickerProps, ModelPicker } from './ModelPicker.tsx';
 import { ModeMenu, type ModeChoice } from './ModeMenu.tsx';
+import { PromptField } from './PromptField.tsx';
 
 /** What the conversation is doing, as far as the composer cares. */
 export interface ComposerStatus {
@@ -86,10 +87,9 @@ export function Composer({
       <span id={HINT_ID} className="sr-only">
         Enter sends, Shift+Enter adds a line.
       </span>
-      <textarea
+      <PromptField
         id="agent-composer"
-        ref={fieldRef}
-        rows={3}
+        fieldRef={fieldRef}
         value={draft}
         placeholder={placeholder}
         aria-describedby={describedBy === undefined ? HINT_ID : `${HINT_ID} ${describedBy}`}
@@ -98,8 +98,7 @@ export function Composer({
         }}
         onKeyDown={onKeyDown}
         {...attach.pasteTarget}
-        // Grows with what is typed, from three lines up to the cap, then scrolls.
-        className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-md text-ink outline-none [field-sizing:content] placeholder:text-ink-3"
+        className="px-3.5 pt-3 pb-1"
       />
       <AttachmentNotice
         message={tooLong ? tooLongNote(draft.length) : attach.notice}
