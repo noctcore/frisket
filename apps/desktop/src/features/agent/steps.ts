@@ -27,6 +27,11 @@ const HIDDEN_CONTROLS =
   // eslint-disable-next-line no-control-regex
   /[\u0000-\u0008\u000B-\u001F\u007F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
+/** A character that still shows once hidden controls are stripped and the text is trimmed. */
+const VISIBLE =
+  // eslint-disable-next-line no-control-regex
+  /[^\s\u0000-\u0008\u000B-\u001F\u007F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+
 /**
  * Plain text as a step shows it: hidden controls removed, trimmed, cut to `max` characters. Only
  * the head of a long text is read (twice the limit in code units covers every character).
@@ -74,10 +79,10 @@ export function stepInput(step: ToolBlock): string {
 /** Whether a step has details to open, without reading them (they are read only when shown). */
 export function stepHasDetails(step: ToolBlock): boolean {
   const { input, result } = step;
-  if (result !== null && !result.isError && /\S/.test(result.content)) return true;
+  if (result !== null && !result.isError && VISIBLE.test(result.content)) return true;
   if (typeof input !== 'object' || input === null) return false;
   const command = (input as Record<string, unknown>).command;
-  if (step.toolName === 'Bash' && typeof command === 'string') return /\S/.test(command);
+  if (step.toolName === 'Bash' && typeof command === 'string') return VISIBLE.test(command);
   return Object.keys(input).length > 0;
 }
 
