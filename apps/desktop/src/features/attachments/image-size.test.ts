@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   gifHeader as gif,
+  gifWithExtensions,
   jpegHeader as jpeg,
   pngHeader as png,
   webpLHeader as webpL,
@@ -38,13 +39,37 @@ describe('declaredSize', () => {
     const cut = [
       declaredSize(png(1, 1).subarray(0, 20), 'png'),
       declaredSize(gif(1, 1).subarray(0, 8), 'gif'),
+      declaredSize(gif(1, 1).subarray(0, 20), 'gif'),
+      declaredSize(gifWithExtensions(5, 5).subarray(0, 40), 'gif'),
+      declaredSize(Uint8Array.from([...gif(1, 1).subarray(0, 13), 0x3b]), 'gif'),
       declaredSize(jpeg(10, 10).subarray(0, 18), 'jpeg'),
       declaredSize(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0]), 'jpeg'),
       declaredSize(webpX(10, 10).subarray(0, 28), 'webp'),
       declaredSize(webpL(10, 10).subarray(0, 24), 'webp'),
       declaredSize(png(0, 5), 'png'),
     ];
-    expect(cut).toEqual([null, null, null, null, null, null, null]);
+    expect(cut).toEqual([null, null, null, null, null, null, null, null, null, null]);
+  });
+});
+
+describe('declaredSize of a GIF', () => {
+  it('counts a first frame that reaches past the logical screen', () => {
+    const size = declaredSize(gif(1, 1, { w: 65535, h: 65535 }), 'gif');
+    expect(size).toEqual({ width: 65535, height: 65535 });
+    expect(withinBudget(size ?? { width: 0, height: 0 })).toBe(false);
+  });
+
+  it('counts the frame offset, and gives nothing for a block it does not know', () => {
+    const shifted = gif(10, 10, { w: 10, h: 10 });
+    shifted.set([0x00, 0x40, 0x00, 0x20], 14);
+    expect(declaredSize(shifted, 'gif')).toEqual({ width: 16394, height: 8202 });
+    const plain = gif(10, 10);
+    const unknown = Uint8Array.from([...plain.subarray(0, 13), 0x99, 0, 0, ...plain.subarray(13)]);
+    expect(declaredSize(unknown, 'gif')).toBeNull();
+  });
+
+  it('walks past the colour table and the usual extension blocks', () => {
+    expect(declaredSize(gifWithExtensions(320, 200), 'gif')).toEqual({ width: 320, height: 200 });
   });
 });
 

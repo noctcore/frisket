@@ -31,8 +31,16 @@ export function guardFileDrops(target: Document = document): () => void {
     if (carriesFiles(event)) event.preventDefault();
   };
   const leave = (event: DragEvent) => {
-    // Leaving the window sends no target to go to.
-    if (event.relatedTarget === null) end();
+    // Only a drag that has left the window ends here: a leave inside it (onto a frame, which
+    // sends no related target) must keep the frames out of the way.
+    const view = target.defaultView;
+    if (view === null) return;
+    const outside =
+      event.clientX <= 0 ||
+      event.clientY <= 0 ||
+      event.clientX >= view.innerWidth ||
+      event.clientY >= view.innerHeight;
+    if (outside) end();
   };
   target.addEventListener('dragenter', over);
   target.addEventListener('dragover', over);

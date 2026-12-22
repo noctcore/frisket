@@ -24,10 +24,43 @@ function pngSizeOf(bytes: Uint8Array): PixelSize | null {
   return { width: u32be(bytes, 16), height: u32be(bytes, 20) };
 }
 
-/** The logical screen of a GIF: the canvas every frame is drawn on, so what a decoder allocates. */
+/** Skips the sub-blocks of an extension, from `at`; the position after them, or null if cut. */
+function skipSubBlocks(bytes: Uint8Array, start: number): number | null {
+  let at = start;
+  while (at < bytes.length) {
+    const length = bytes[at] ?? 0;
+    at += 1 + length;
+    if (length === 0) return at;
+  }
+  return null;
+}
+
+/**
+ * The canvas a GIF decoder allocates: the logical screen, grown to the first frame when that
+ * frame reaches past it (a 1x1 screen can hold a frame of 65535 px a side). The walk steps over
+ * the colour table and the extension blocks to the first image descriptor and is bounded by the
+ * file: no descriptor, or a file that ends first, gives nothing.
+ */
 function gifSizeOf(bytes: Uint8Array): PixelSize | null {
-  if (bytes.length < 10) return null;
-  return { width: u16le(bytes, 6), height: u16le(bytes, 8) };
+  if (bytes.length < 13) return null;
+  const screen = { width: u16le(bytes, 6), height: u16le(bytes, 8) };
+  const flags = bytes[10] ?? 0;
+  let at = 13 + ((flags & 0x80) === 0 ? 0 : 3 * 2 ** ((flags & 7) + 1));
+  while (at < bytes.length) {
+    const block = bytes[at];
+    if (block === 0x2c) {
+      if (at + 10 > bytes.length) return null;
+      return {
+        width: Math.max(screen.width, u16le(bytes, at + 1) + u16le(bytes, at + 5)),
+        height: Math.max(screen.height, u16le(bytes, at + 3) + u16le(bytes, at + 7)),
+      };
+    }
+    if (block !== 0x21) return null;
+    const next = skipSubBlocks(bytes, at + 2);
+    if (next === null) return null;
+    at = next;
+  }
+  return null;
 }
 
 /** Frame headers that carry a size: every start of frame except the table markers. */

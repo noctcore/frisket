@@ -38,8 +38,32 @@ export const pngHeader = (w: number, h: number) =>
     0,
     0,
   ]);
-export const gifHeader = (w: number, h: number) =>
-  Uint8Array.from([...ascii('GIF89a'), ...le16(w), ...le16(h), 0, 0, 0]);
+/** A GIF header with its first image descriptor (frame size defaults to the screen's). */
+export const gifHeader = (w: number, h: number, frame: { w: number; h: number } = { w, h }) =>
+  Uint8Array.from([
+    ...ascii('GIF89a'),
+    ...le16(w),
+    ...le16(h),
+    0,
+    0,
+    0,
+    ...[0x2c, ...le16(0), ...le16(0), ...le16(frame.w), ...le16(frame.h), 0],
+  ]);
+/** A GIF with a colour table and the usual extension blocks before its first frame. */
+export const gifWithExtensions = (w: number, h: number) =>
+  Uint8Array.from([
+    ...ascii('GIF89a'),
+    ...le16(w),
+    ...le16(h),
+    0x80,
+    0,
+    0,
+    ...[0, 0, 0, 255, 255, 255],
+    ...[0x21, 0xff, 11, ...ascii('NETSCAPE2.0'), 3, 1, 0, 0, 0],
+    ...[0x21, 0xfe, 5, ...ascii('hello'), 0],
+    ...[0x21, 0xf9, 4, 0, 0, 0, 0, 0],
+    ...[0x2c, ...le16(0), ...le16(0), ...le16(w), ...le16(h), 0],
+  ]);
 export const jpegHeader = (w: number, h: number) =>
   Uint8Array.from([
     0xff,
