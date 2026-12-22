@@ -253,29 +253,32 @@ describe('ClaudeSession', () => {
     expect(answers.map((answer) => answer?.behavior)).toEqual(['allow', 'allow', 'allow', 'allow']);
   });
 
-  it('runs each turn on the model it started with and the next one on the new model', async () => {
+  it('runs each turn on the model it started with, also on the retry of a failed resume', async () => {
     const holder: { session: ClaudeSession | null } = { session: null };
     const models: (string | undefined)[] = [];
-    let turns = 0;
     const query = ((params: { options?: Options }) => {
       models.push(params.options?.model);
-      turns += 1;
-      const first = turns === 1;
+      const attempt = models.length;
       return (async function* () {
         await Promise.resolve();
+        if (attempt === 1) {
+          // Switched while the first turn runs: its first query was built already, and the
+          // retry after the missing session must not pick the new model up either.
+          holder.session?.setModel('opus');
+          throw new Error('No conversation found with session ID: old');
+        }
         yield sdk.init();
-        // Switched while the first turn runs: that turn's query was built already.
-        if (first) holder.session?.setModel('opus');
         yield sdk.success('done');
       })();
     }) as unknown as QueryFn;
     const session = new ClaudeSession({
       id: 'model-claude',
       providerId: 'claude',
-      options: { cwd: '/work', model: 'sonnet' },
+      options: { cwd: '/work', model: 'sonnet', resumeSessionId: 'old' },
       launch: { path: '/bin/claude', runtime: null },
       query,
       env: {},
+      canSwitchModel: true,
     });
     holder.session = session;
     const started: (string | undefined)[] = [];
@@ -285,7 +288,7 @@ describe('ClaudeSession', () => {
     await session.send({ text: 'one' }).finished;
     await session.send({ text: 'two' }).finished;
     await session.close();
-    expect(models).toEqual(['sonnet', 'opus']);
+    expect(models).toEqual(['sonnet', 'sonnet', 'opus']);
     expect(started).toEqual(['sonnet', 'opus']);
   });
 
@@ -298,7 +301,7 @@ describe('ClaudeSession', () => {
       return (async function* () {
         await Promise.resolve();
         if (models.length === 1) {
-          holder.session?.setModel('opus');
+          holder.session?.setModel('haiku');
           throw new Error('No conversation found with session ID: old');
         }
         yield sdk.init();
@@ -312,11 +315,28 @@ describe('ClaudeSession', () => {
       launch: { path: '/bin/claude', runtime: null },
       query,
       env: {},
+      canSwitchModel: true,
     });
     holder.session = session;
+    // Changed before the turn starts: the turn runs on it, and not on the model the session began with.
+    session.setModel('opus');
     await session.send({ text: 'one' }).finished;
     await session.close();
-    expect(models).toEqual(['sonnet', 'sonnet']);
+    expect(models).toEqual(['opus', 'opus']);
+  });
+
+  it('takes a model change because the provider declares switchModel', async () => {
+    const provider = new ClaudeProvider({
+      query: scriptedQuery([]).query,
+      locate: () => '/bin/claude',
+      runner: readyRunner,
+      env: { PATH: '/bin' },
+    });
+    expect(provider.capabilities().switchModel).toBe(true);
+    const session = await provider.startSession({ cwd: '/work', model: 'sonnet' });
+    session.setModel('opus');
+    expect(session.model).toBe('opus');
+    await session.close();
   });
 
   it('hands the broker the replacements of Edit and MultiEdit in order', () => {

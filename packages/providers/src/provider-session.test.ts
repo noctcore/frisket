@@ -283,12 +283,39 @@ describe('ProviderSession.setModel', () => {
         return Promise.resolve({ reason: 'completed' });
       }
     }
-    const session = new Spy({ ...stuckInit, options: { cwd: '/tmp', model: 'sonnet' } });
+    const session = new Spy({
+      ...stuckInit,
+      options: { cwd: '/tmp', model: 'sonnet' },
+      canSwitchModel: true,
+    });
     await session.send({ text: 'a' }).finished;
     await session.send({ text: 'b' }).finished;
     session.setModel(undefined);
     await session.send({ text: 'c' }).finished;
     expect(seen).toEqual(['sonnet', 'opus', undefined]);
+  });
+
+  it('opts in through the capability: setModel works exactly when switchModel is declared', async () => {
+    for (const switchModel of [true, false]) {
+      const provider = new FakeProvider({ switchModel });
+      const session = await provider.startSession({ cwd: '/tmp' });
+      let accepted = true;
+      try {
+        session.setModel('opus');
+      } catch {
+        accepted = false;
+      }
+      expect([switchModel, accepted]).toEqual([switchModel, switchModel]);
+      expect(provider.capabilities().switchModel).toBe(switchModel);
+    }
+    class Bare extends ProviderSession {
+      protected override runTurn(): Promise<TurnOutcome> {
+        return Promise.resolve({ reason: 'completed' });
+      }
+    }
+    expect(() => {
+      new Bare(stuckInit).setModel('opus');
+    }).toThrow(expect.objectContaining({ code: 'unsupported' }) as Error);
   });
 
   it('refuses with unsupported when the provider cannot switch, and after close', async () => {

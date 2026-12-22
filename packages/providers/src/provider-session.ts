@@ -117,7 +117,10 @@ export interface SessionInit {
   readonly timeouts?: SessionTimeouts;
   /** Receives what an event listener threw. A throwing listener never affects the turn. */
   readonly onListenerError?: (error: unknown) => void;
-  /** False for a provider that cannot change model mid-chat: `setModel` then refuses. Default true. */
+  /**
+   * Whether `setModel` is accepted: a provider passes its `switchModel` capability (one source of
+   * truth) and reads `TurnContext.model` in `runTurn`. Default false, so a provider opts in.
+   */
   readonly canSwitchModel?: boolean;
 }
 
@@ -173,7 +176,7 @@ export abstract class ProviderSession {
     this.providerId = init.providerId;
     this.options = init.options;
     this.nextModel = init.options.model;
-    this.canSwitchModel = init.canSwitchModel ?? true;
+    this.canSwitchModel = init.canSwitchModel ?? false;
     this.now = init.now ?? (() => performance.now());
     this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...init.timeouts };
     this.permissions = new PermissionBroker(

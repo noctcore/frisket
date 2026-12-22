@@ -649,6 +649,9 @@ onboarding picks one), `defaultProviderId`, `defaultModel` (null for the provide
   the mode new chats start in; `session.start` takes a chat's own mode and
   `session.setPermissionMode` changes it for one open session. Adding `dont-ask` needed no
   version bump: every older file reads as it is.
+- **Model** of a chat: `session.start` takes it and `session.setModel` changes it for one open
+  session from its next turn (a running turn keeps its model); see Provider abstraction. The desktop
+  keeps the choice per project.
 - **Proposal modes** decide what happens when a turn changed files: `propose-first` (the
   default, version 3 of the file) leaves a pending proposal for review; `apply-directly` applies
   it as soon as the capture ends, and when that Apply is refused the proposal simply waits, with
@@ -877,6 +880,8 @@ abstract class ProviderSession {
   close(): Promise<void>;
   events(): AsyncIterable<SessionEvent>;
   onEvent(listener): () => void;
+  readonly model: string | undefined; // the model the next turn starts with
+  setModel(model: string | undefined): void; // from the next turn; `unsupported` unless declared
   protected abstract runTurn(input: TurnInput, context: TurnContext): Promise<TurnOutcome>;
   protected dispose(): Promise<void>;
 }
@@ -892,6 +897,16 @@ session idle and closable; anything a provider throws becomes a typed `error` ev
 `ProviderError` and its `ProviderErrorCode`. A provider implements detection, capabilities, models
 and `runTurn`. Session events are `started`, `text`, `tool-use`, `tool-result`, `file-edit`,
 `usage`, `permission-request`, `done` and `error`.
+
+**Model switching.** `session.setModel` (the composer's model picker) changes the model of one open
+session from its next turn on; `null` goes back to the provider's default. Each turn reads its model
+once when it starts (`TurnContext.model`), so a change during a running turn never reaches it, also
+not through the retry of a failed resume. The Claude session runs one SDK `query` per turn, so the
+new model is simply the next query's `model` option and no `Query.setModel` call is needed. A
+provider that declares the `switchModel` capability must read `context.model`, not
+`this.options.model`; one that does not keeps the model fixed for the chat and the composer says
+so. The desktop keeps the choice per project, so a new chat and the inspector's first command start
+with it.
 
 **Tool permissions.** The Claude CLI runs in permission mode `default`: it runs its built-in
 read-only tools inside the project without asking, and asks for everything else. Frisket's own
