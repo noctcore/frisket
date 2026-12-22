@@ -15,7 +15,7 @@ import { cx } from '../../components/cx.ts';
 import type { ToolBlock } from '../../lib/session-state.ts';
 import { CODE_TEXT, CodeFrame } from './CodeFrame.tsx';
 import { useExpanded } from './PermissionPreview.hooks.ts';
-import { stepError, stepInput, stepOutput, stepTarget } from './steps.ts';
+import { stepError, stepHasDetails, stepInput, stepOutput, stepTarget } from './steps.ts';
 
 const TOOL_ICONS: Record<string, LucideIcon> = {
   Read: FileText,
@@ -67,16 +67,14 @@ function Detail({
   );
 }
 
-/** A step's input and what it gave back, each in a code frame; plain text, never markup. */
-function StepDetails({
-  tool,
-  input,
-  output,
-}: {
-  readonly tool: string;
-  readonly input: string;
-  readonly output: string | null;
-}) {
+/**
+ * A step's input and what it gave back, each in a code frame; plain text, never markup. Read
+ * only while the row is open, so a closed list of long results costs nothing.
+ */
+function StepDetails({ step }: { readonly step: ToolBlock }) {
+  const tool = step.toolName;
+  const input = stepInput(step);
+  const output = stepOutput(step);
   return (
     <div className="flex flex-col gap-2 pt-1 pb-2">
       {input.length === 0 ? null : <Detail label="Input" name={`${tool} input`} text={input} />}
@@ -102,9 +100,7 @@ function StepRow({
   const Icon = failed ? CircleX : working ? LoaderCircle : (TOOL_ICONS[step.toolName] ?? Wrench);
   const target = stepTarget(step.input, cwd);
   const reason = stepError(step);
-  const input = stepInput(step);
-  const output = stepOutput(step);
-  const expandable = input.length > 0 || output !== null;
+  const expandable = stepHasDetails(step);
   const line = (
     <>
       <Icon
@@ -163,7 +159,7 @@ function StepRow({
       )}
       {expandable ? (
         <div id={detailsId} hidden={!open} className="mr-2 ml-[30px]">
-          {open ? <StepDetails tool={step.toolName} input={input} output={output} /> : null}
+          {open ? <StepDetails step={step} /> : null}
         </div>
       ) : null}
     </li>
