@@ -271,6 +271,26 @@ describe('SessionStore', () => {
     });
   });
 
+  it('shows the pending choice at once and rolls it back when the session refuses', async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const { store } = fakeSidecar({
+      'session.setModel': () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject;
+        }),
+    });
+    const id = await store.start({ ...START, model: 'sonnet' });
+    store.setConversation(START.cwd, id);
+    store.chooseModel(START.cwd, 'haiku').catch(() => undefined);
+    const pending = store.chooseModel(START.cwd, 'opus');
+    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
+    expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'opus' });
+    refuse(new Error('cannot change the model'));
+    await expect(pending).rejects.toThrow(/cannot change/);
+    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('haiku');
+    expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'haiku' });
+  });
+
   it('keeps the old model when the open session refused the change', async () => {
     const { store } = fakeSidecar({
       'session.setModel': () => {

@@ -1,5 +1,6 @@
 import type { ModelDescriptor } from '@frisket/contracts';
 import { ChevronDown } from 'lucide-react';
+import { useId } from 'react';
 
 /** The model chip's inputs: the provider's models, the one in use, and whether it can still change. */
 export interface ModelPickerProps {
@@ -19,8 +20,6 @@ export interface ModelPickerProps {
   readonly note?: string | null;
 }
 
-const NOTE_ID = 'model-note';
-
 /**
  * The model chip, shared by the composer and the Home prompt. With no list (still loading, or it
  * failed) it offers only the model in use, or the provider's default, so sending always works.
@@ -36,6 +35,7 @@ export function ModelPicker({
   labelledBy,
   note = null,
 }: ModelPickerProps) {
+  const noteId = useId();
   const options =
     models.length > 0
       ? models
@@ -59,7 +59,7 @@ export function ModelPicker({
           disabled={disabled}
           aria-busy={loading || undefined}
           aria-labelledby={labelledBy}
-          aria-describedby={note === null ? undefined : NOTE_ID}
+          aria-describedby={note === null ? undefined : noteId}
           title={locked ? lockedHint : undefined}
           onChange={(event) => {
             onChange(event.target.value);
@@ -74,7 +74,7 @@ export function ModelPicker({
         />
       </label>
       {note === null ? null : (
-        <span id={NOTE_ID} className="order-last basis-full text-xs leading-snug text-ink-3">
+        <span id={noteId} className="order-last basis-full text-xs leading-snug text-ink-3">
           {note}
         </span>
       )}

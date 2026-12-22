@@ -240,9 +240,14 @@ export type SessionAction =
    * A session's model changed (the composer's picker): from its next turn on, and in the params a
    * restarted session resumes with.
    */
-  | { readonly type: 'session-model-set'; readonly sessionId: string; readonly model: string }
+  | {
+      readonly type: 'session-model-set';
+      readonly sessionId: string;
+      /** Null forgets the model, so the session is back on the provider's default. */
+      readonly model: string | null;
+    }
   /** The model chosen for a place's next conversation. */
-  | { readonly type: 'model-chosen'; readonly key: string; readonly model: string }
+  | { readonly type: 'model-chosen'; readonly key: string; readonly model: string | null }
   /** The permission mode chosen for a place's chat; null forgets it (New chat). */
   | { readonly type: 'mode-chosen'; readonly key: string; readonly mode: PermissionMode | null };
 
@@ -572,15 +577,23 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
         ? state
         : { ...state, startedOver: { ...state.startedOver, [action.key]: true } };
     case 'session-model-set':
-      return updateSession(state, action.sessionId, (session) =>
-        session.startParams.model === action.model
-          ? session
-          : { ...session, startParams: { ...session.startParams, model: action.model } },
-      );
-    case 'model-chosen':
-      return state.modelChoices[action.key] === action.model
-        ? state
-        : { ...state, modelChoices: { ...state.modelChoices, [action.key]: action.model } };
+      return updateSession(state, action.sessionId, (session) => {
+        if ((session.startParams.model ?? null) === action.model) return session;
+        const rest = Object.fromEntries(
+          Object.entries(session.startParams).filter(([name]) => name !== 'model'),
+        ) as SessionStartParams;
+        return {
+          ...session,
+          startParams: action.model === null ? rest : { ...rest, model: action.model },
+        };
+      });
+    case 'model-chosen': {
+      if ((state.modelChoices[action.key] ?? null) === action.model) return state;
+      const others = Object.entries(state.modelChoices).filter(([place]) => place !== action.key);
+      const kept =
+        action.model === null ? others : [...others, [action.key, action.model] as const];
+      return { ...state, modelChoices: Object.fromEntries(kept) };
+    }
     case 'mode-chosen':
       return setModeChoice(state, action.key, action.mode);
   }

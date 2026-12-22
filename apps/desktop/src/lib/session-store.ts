@@ -105,18 +105,32 @@ export class SessionStore {
 
   /**
    * Choose the model of the chat at `key`: the next conversation starts with it, and an open
-   * session switches to it from its next turn (a running turn keeps its model). The open session
-   * changes first; the choice is kept only once it did, so a provider that refuses shows nothing
-   * new and the error reaches the caller. A closed session only takes it as its resume params.
+   * session switches to it from its next turn (a running turn keeps its model). The picker shows
+   * the choice at once; when the open session refuses, both the choice and the session's model go
+   * back to what they were and the error reaches the caller. A closed session only takes it as
+   * its resume params.
    */
   async chooseModel(key: string, model: string): Promise<void> {
     const sessionId = this.state.conversations[key];
     const session = sessionId === undefined ? undefined : this.state.sessions[sessionId];
+    const previousChoice = this.state.modelChoices[key] ?? null;
+    const previousModel = session?.startParams.model ?? null;
     if (session !== undefined) {
-      if (session.status !== 'closed') await this.client.setModel(session.sessionId, model);
       this.dispatch({ type: 'session-model-set', sessionId: session.sessionId, model });
     }
     this.dispatch({ type: 'model-chosen', key, model });
+    if (session === undefined || session.status === 'closed') return;
+    try {
+      await this.client.setModel(session.sessionId, model);
+    } catch (error) {
+      this.dispatch({
+        type: 'session-model-set',
+        sessionId: session.sessionId,
+        model: previousModel,
+      });
+      this.dispatch({ type: 'model-chosen', key, model: previousChoice });
+      throw error;
+    }
   }
 
   /**

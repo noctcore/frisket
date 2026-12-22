@@ -1,4 +1,3 @@
-import type { ModelDescriptor } from '@frisket/contracts';
 import { ArrowUpRight, CircleAlert, Plus, RotateCw } from 'lucide-react';
 
 import { Button, IconButton, Panel } from '../../components/index.ts';
@@ -6,6 +5,7 @@ import type { CommandRequest, Turn } from '../../lib/session-state.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import {
   type ChatSegment,
+  MODEL_NEXT_NOTE,
   useAgentChat,
   useComposerDraft,
   useOpenSet,
@@ -17,6 +17,7 @@ import { announcementFor } from './announce.ts';
 import { Composer } from './Composer.tsx';
 import { useLastCall } from './PermissionCard.hooks.ts';
 import { folderName } from './permission-copy.ts';
+import { switchedModels } from './model-switches.ts';
 import { TurnView, type TurnViewProps } from './TurnView.tsx';
 import { type PlacedNotes, placeNotes } from '../proposals/notes.ts';
 import { PendingProposal, ProposalNotes } from '../proposals/ProposalChat.tsx';
@@ -70,9 +71,9 @@ function SegmentView({
   index,
   turnProps,
   notes,
-  models,
+  switches,
 }: {
-  readonly models: readonly ModelDescriptor[];
+  readonly switches: ReadonlyMap<string, string>;
   readonly segment: ChatSegment;
   readonly index: number;
   readonly turnProps: SegmentTurnProps;
@@ -86,13 +87,9 @@ function SegmentView({
         ? 'Started again'
         : 'Started again, without the earlier messages'
       : null);
-  const turns = segment.turns.map((turn, position) => {
+  const turns = segment.turns.map((turn) => {
     const turnKey = `${String(index)}:${String(turn.turnId)}`;
-    const before = segment.turns[position - 1]?.model;
-    const switched =
-      before != null && turn.model !== null && turn.model !== before
-        ? (models.find((entry) => entry.id === turn.model)?.displayName ?? turn.model)
-        : null;
+    const switched = switches.get(turnKey) ?? null;
     return (
       <div key={turn.turnId} className="flex flex-col gap-3">
         {switched === null ? null : <Divider text={`Switched to ${switched}`} />}
@@ -171,13 +168,14 @@ export function AgentPanel({
     else void chat.send(text, resendable(request));
   };
 
+  const switches = switchedModels(chat.segments, chat.models);
   const conversation = chat.segments.map((segment, segmentIndex) => (
     <SegmentView
       key={segment.sessionId}
       segment={segment}
       index={segmentIndex}
       notes={placedNotes.byTurn}
-      models={chat.models}
+      switches={switches}
       turnProps={{
         cwd,
         latestTurn,
@@ -209,10 +207,15 @@ export function AgentPanel({
   ));
 
   // Even turns get a trailing no-break space, so the same words twice are still read twice.
-  const announcement =
+  const turnAnnouncement =
     latestTurn === null
       ? ''
       : `${announcementFor(latestTurn, lastCall)}${latestTurn.turnId % 2 === 0 ? ' ' : ''}`;
+  // A model picked during a turn is read once, here, since the note beside the chip is not live.
+  const announcement =
+    chat.modelState.note === MODEL_NEXT_NOTE
+      ? `${MODEL_NEXT_NOTE}. ${turnAnnouncement}`
+      : turnAnnouncement;
 
   return (
     <Panel
