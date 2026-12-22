@@ -20,6 +20,7 @@ import {
   useCanSwitchModel,
   useModelList,
 } from './ModelPicker.hooks.ts';
+import { modelOfTurn } from './model-switches.ts';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
 /** Shown next to a picker that cannot change in a started chat. */
@@ -39,6 +40,8 @@ export interface ChatSegment {
   readonly resumed: boolean;
   /** The agent remembers the earlier messages of the conversation. */
   readonly continued?: boolean;
+  /** False for a stored conversation, whose turns carry no record of the model they ran on. */
+  readonly modelKnown?: boolean;
   /** Text shown where the segment begins, instead of the resumed line. */
   readonly divider?: string | null;
 }
@@ -206,7 +209,9 @@ export function useAgentChat(
   const current = chain.at(-1) ?? null;
   const segments = useMemo(
     () => [
-      ...(startedOver ? [] : storedHistory.map((segment) => ({ ...segment, resumed: false }))),
+      ...(startedOver
+        ? []
+        : storedHistory.map((segment) => ({ ...segment, resumed: false, modelKnown: false }))),
       ...chain.map((session) => ({
         sessionId: session.sessionId,
         turns: session.turns,
@@ -224,10 +229,11 @@ export function useAgentChat(
   );
   const model = current?.startParams.model ?? chosenModel ?? defaultModel;
   const modelLocked = current !== null && !canSwitchModel;
-  const runningModel = current?.status === 'running' ? current.turns.at(-1)?.model : null;
+  const runningTurn = current?.status === 'running' ? current.turns.at(-1) : undefined;
+  const runningModel = runningTurn === undefined ? null : modelOfTurn(runningTurn, models);
   const modelNote = modelLocked
     ? MODEL_FIXED_NOTE
-    : runningModel != null && model !== null && runningModel !== model
+    : runningModel !== null && model !== null && runningModel !== model
       ? MODEL_NEXT_NOTE
       : null;
   const modelState = useMemo(

@@ -490,8 +490,11 @@ describe('AgentPanel', () => {
       ['session.setModel', { sessionId: RECORDED_SESSION, model: 'opus' }],
     ]);
     expect(model.value).toBe('opus');
-    expect((await screen.findByText('Used from your next message')).id).toBe('model-note');
-    expect(model.getAttribute('aria-describedby')).toBe('model-note');
+    const note = await screen.findByText('Used from your next message', { selector: 'span' });
+    expect(model.getAttribute('aria-describedby')).toBe(note.id);
+    expect(screen.getByTestId('agent-announcer').textContent).toContain(
+      'Used from your next message',
+    );
     // The running turn is untouched and ends normally; the note goes with it.
     push(turn(RECORDINGS.completed, 1).slice(1));
     await waitFor(() => {
@@ -525,15 +528,21 @@ describe('AgentPanel', () => {
   });
 
   it('holds the model with a visible reason when the provider cannot switch', async () => {
-    const { ask } = setup(CWD, null, null, false, [], undefined, DEFAULT_SETTINGS, false);
+    const { ask, user } = setup(CWD, null, null, false, [], undefined, DEFAULT_SETTINGS, false);
     const model = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
     await waitFor(() => {
       expect(model.disabled).toBe(false);
     });
     await ask('Hello');
     expect(model.disabled).toBe(true);
-    expect(screen.getByText('This provider keeps one model per chat').id).toBe('model-note');
-    expect(model.getAttribute('aria-describedby')).toBe('model-note');
+    const reason = screen.getByText('This provider keeps one model per chat');
+    expect(model.getAttribute('aria-describedby')).toBe(reason.id);
+    expect(screen.getByTestId('agent-announcer').textContent).not.toContain('one model');
+    // New chat starts over: the picker is free again and the reason is gone.
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(model.disabled).toBe(false);
+    expect(screen.queryByText('This provider keeps one model per chat')).toBeNull();
+    expect(screen.getByText('Ask for a change to this site.')).toBeTruthy();
   });
 
   it('says in the transcript where a turn switched to another model', async () => {
