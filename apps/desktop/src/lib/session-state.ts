@@ -433,6 +433,24 @@ function foldTurn(turn: Turn, event: SessionEvent, receivedAt?: number): Turn {
   }
 }
 
+/**
+ * Lets go of the full images of every turn but `keepId`. Only the newest turn offers Try again,
+ * so once a new turn starts, older failed or cut-off turns keep their previews and nothing more.
+ */
+function releaseOlderImages(turns: readonly Turn[], keepId: number): readonly Turn[] {
+  return turns.map((turn) => {
+    const holds =
+      turn.attachments.some((attachment) => attachment.image !== null) ||
+      (turn.request !== null && turn.request.images.length > 0);
+    if (turn.turnId === keepId || !holds) return turn;
+    return {
+      ...turn,
+      request: turn.request === null ? null : { ...turn.request, images: [] },
+      attachments: turn.attachments.map((attachment) => ({ ...attachment, image: null })),
+    };
+  });
+}
+
 /** Apply `change` to the turn `turnId`, creating it when this is the first word of it. */
 function updateTurn(
   turns: readonly Turn[],
@@ -536,7 +554,7 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       return updateSession(state, action.sessionId, (session) =>
         withTurns(
           session,
-          updateTurn(session.turns, action.turnId, (turn) => ({
+          updateTurn(releaseOlderImages(session.turns, action.turnId), action.turnId, (turn) => ({
             ...turn,
             prompt: action.text,
             request: action.request ?? null,

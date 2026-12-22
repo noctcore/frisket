@@ -1,6 +1,7 @@
 import { useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
+import { guardFileDrops } from './file-drop-guard.ts';
 import { focusScreen, isScreenChange } from './route-focus.ts';
 
 /** The gap between clearing the live region and setting it, so a screen reader sees a change. */
@@ -45,4 +46,9 @@ export function useRouteAnnouncement(): string {
     return undefined;
   }, [resolved]);
   return message;
+}
+
+/** For the life of the app, a dragged file never opens in the window (see `guardFileDrops`). */
+export function useFileDropGuard(): void {
+  useEffect(() => guardFileDrops(), []);
 }

@@ -6,8 +6,15 @@ import {
 } from '@frisket/contracts';
 
 import { imageKind, SNIFF_BYTES } from './image-kind.ts';
-import { IMAGE_FILE_MAX_BYTES, notImageNote, tooBigNote, unreadableNote } from './limits.ts';
-import { rasterizeImage } from './raster.ts';
+import {
+  IMAGE_FILE_MAX_BYTES,
+  notImageNote,
+  tooBigNote,
+  tooManyPixelsNote,
+  unreadableNote,
+} from './limits.ts';
+import { declaredSize, withinBudget } from './image-size.ts';
+import { openImage, type OpenImage } from './raster.ts';
 
 /** A picture ready to send: the PNG the wire takes, and a small preview of it. */
 export interface Converted {
@@ -44,12 +51,41 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** One picture is decoded at a time: a decode allocates the whole picture, so they queue. */
+let queue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+  const run = queue.then(job, job);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+/** Draws the decoded picture smaller until its PNG fits what a turn takes. */
+async function fitToTurn(open: OpenImage, name: string): Promise<Omit<Converted, 'name'>> {
+  for (let edge = TURN_IMAGE_MAX_EDGE; edge >= MIN_EDGE; edge = Math.floor(edge * SHRINK)) {
+    let drawn;
+    try {
+      drawn = await open.render(edge);
+    } catch {
+      throw new AttachRefused(unreadableNote(name));
+    }
+    const data = toBase64(drawn.png);
+    const size = pngSize(data);
+    if (size === null) throw new AttachRefused(unreadableNote(name));
+    if (data.length <= TURN_IMAGE_MAX_CHARS && Math.max(size.width, size.height) <= edge) {
+      return { thumbnail: drawn.thumbnail, image: { mediaType: 'image/png', data } };
+    }
+  }
+  throw new AttachRefused(`${name} is too detailed to send, even scaled down.`);
+}
+
 /**
  * Turns a picture file into what a turn carries. The file is told apart by its first bytes (PNG,
- * JPEG, WebP or GIF; SVG and anything else is refused whatever its name or type says), decoded,
- * and drawn again as a PNG at most `TURN_IMAGE_MAX_EDGE` pixels on a side, smaller still until
- * its data fits what a turn takes. The result is checked by the same PNG header test the wire
- * applies. Rejects with `AttachRefused`.
+ * JPEG, WebP or GIF; SVG and anything else is refused whatever its name or type says), its
+ * declared size is checked against the side and pixel budget before anything decodes it, then it
+ * is decoded once (one picture at a time) and drawn again as a PNG at most
+ * `TURN_IMAGE_MAX_EDGE` pixels on a side, smaller still until its data fits what a turn takes.
+ * The result is checked by the same PNG header test the wire applies. Rejects with
+ * `AttachRefused`.
  */
 export async function convertImageFile(file: File): Promise<Converted> {
   const name = displayName(file);
@@ -58,19 +94,22 @@ export async function convertImageFile(file: File): Promise<Converted> {
   const kind = imageKind(head);
   if (kind === null) throw new AttachRefused(notImageNote(name));
   const bytes = new Uint8Array(await file.arrayBuffer());
-  for (let edge = TURN_IMAGE_MAX_EDGE; edge >= MIN_EDGE; edge = Math.floor(edge * SHRINK)) {
-    let drawn;
+  const size = declaredSize(bytes, kind);
+  if (size === null) throw new AttachRefused(unreadableNote(name));
+  if (!withinBudget(size)) {
+    throw new AttachRefused(tooManyPixelsNote(name, size.width, size.height));
+  }
+  return oneAtATime(async () => {
+    let open;
     try {
-      drawn = await rasterizeImage(bytes, kind, edge);
+      open = await openImage(bytes, kind);
     } catch {
       throw new AttachRefused(unreadableNote(name));
     }
-    const data = toBase64(drawn.png);
-    const size = pngSize(data);
-    if (size === null) throw new AttachRefused(unreadableNote(name));
-    if (data.length <= TURN_IMAGE_MAX_CHARS && Math.max(size.width, size.height) <= edge) {
-      return { name, thumbnail: drawn.thumbnail, image: { mediaType: 'image/png', data } };
+    try {
+      return { name, ...(await fitToTurn(open, name)) };
+    } finally {
+      open.close();
     }
-  }
-  throw new AttachRefused(`${name} is too detailed to send, even scaled down.`);
+  });
 }

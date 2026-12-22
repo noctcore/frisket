@@ -1,4 +1,6 @@
-import { TURN_IMAGES_MAX } from '@frisket/contracts';
+import { TURN_IMAGES_MAX, TURN_TEXT_MAX_CHARS } from '@frisket/contracts';
+
+import { IMAGE_MAX_PIXELS, IMAGE_MAX_SIDE } from './image-size.ts';
 
 /** The largest picture file taken in, before it is read and scaled down. */
 export const IMAGE_FILE_MAX_BYTES = 10 * 1024 * 1024;
@@ -29,3 +31,13 @@ export const tooBigNote = (name: string): string =>
   `${name} is larger than ${String(IMAGE_FILE_MAX_BYTES / 1024 / 1024)} MB.`;
 
 export const unreadableNote = (name: string): string => `${name} could not be read as an image.`;
+
+export const tooManyPixelsNote = (name: string, width: number, height: number): string =>
+  `${name} is ${String(width)} by ${String(height)} pixels. The limit is ${String(IMAGE_MAX_SIDE)} pixels a side and ${String(IMAGE_MAX_PIXELS / 1_000_000)} megapixels in all.`;
+
+/** The most a message may say: the contract's cap, less room for what Home adds before it. */
+export const PROMPT_MAX_CHARS = TURN_TEXT_MAX_CHARS - 500;
+
+/** Said when a message is longer than a turn takes. */
+export const tooLongNote = (length: number): string =>
+  `This message is ${String(length)} characters long. A message takes up to ${String(PROMPT_MAX_CHARS)}; shorten it to send.`;

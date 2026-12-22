@@ -8,8 +8,11 @@ import { fileOf, pngBytes, SIGNATURES } from './fixtures.ts';
 import { imageRoom } from './limits.ts';
 
 vi.mock('./raster.ts', () => ({
-  rasterizeImage: () =>
-    Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+  openImage: () =>
+    Promise.resolve({
+      render: () => Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+      close: () => undefined,
+    }),
 }));
 
 const pictures = (count: number) =>
@@ -54,5 +57,24 @@ describe('the turn image limit', () => {
       expect(result.current.items).toHaveLength(TURN_IMAGES_MAX);
     });
     expect(result.current.notice).toContain('1 image was left out');
+  });
+
+  it('keeps counting a picture that is still being read when the row is cleared', async () => {
+    const { result } = renderHook(() => useAttachments());
+    act(() => {
+      result.current.add(pictures(2));
+    });
+    act(() => {
+      result.current.clear();
+    });
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(2);
+    });
+    act(() => {
+      result.current.add(pictures(2));
+    });
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(TURN_IMAGES_MAX);
+    });
   });
 });

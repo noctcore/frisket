@@ -1,6 +1,6 @@
 import { Outlet } from '@tanstack/react-router';
 
-import { useRouteAnnouncement } from './AppRoot.hooks.ts';
+import { useFileDropGuard, useRouteAnnouncement } from './AppRoot.hooks.ts';
 
 /**
  * Every screen, plus the one polite live region that names a screen after navigation. It is not
@@ -8,6 +8,7 @@ import { useRouteAnnouncement } from './AppRoot.hooks.ts';
  */
 export function AppRoot() {
   const announcement = useRouteAnnouncement();
+  useFileDropGuard();
   return (
     <>
       <Outlet />

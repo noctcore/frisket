@@ -251,6 +251,7 @@ export {
   TURN_IMAGE_MAX_CHARS,
   TURN_IMAGE_MAX_EDGE,
   TURN_IMAGES_MAX,
+  TURN_TEXT_MAX_CHARS,
   type TurnImage,
   TurnImageSchema,
 } from './selection-request.ts';

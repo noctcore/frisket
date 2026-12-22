@@ -13,6 +13,7 @@ import {
   CommentRequestsSchema,
   SelectionContextSchema,
   TURN_IMAGES_MAX,
+  TURN_TEXT_MAX_CHARS,
   TurnImageSchema,
 } from './selection-request.ts';
 import {
@@ -119,7 +120,7 @@ export const SessionSendParamsSchema = z
   .object({
     sessionId: z.string(),
     /** What the person asked. With `selection`, the sidecar builds the prompt around it. */
-    text: z.string().min(1),
+    text: z.string().min(1).max(TURN_TEXT_MAX_CHARS),
     /** The element the request is about, from the inspector's command field. */
     selection: SelectionContextSchema.optional(),
     /** Images sent with the turn: a selection's crop and the pictures the person attached. */

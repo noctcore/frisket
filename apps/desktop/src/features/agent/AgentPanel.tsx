@@ -144,7 +144,7 @@ export function AgentPanel({
   const attach = useAttachments();
   const { restore: restoreAttachments } = attach;
   // A first message Home sent that the agent refused comes back with its pictures.
-  useFirstMessage(projectId, cwd, chat.send, setDraft, restoreAttachments);
+  useFirstMessage(projectId, cwd, chat.send, setDraft, restoreAttachments, attach.remember);
   const { isOpen, toggle } = useOpenSet();
   const scrollRef = useStickToBottom(chat.segments);
   // A proposal note (an Apply directly, say) counts as conversation, so it is never hidden.
@@ -158,7 +158,7 @@ export function AgentPanel({
 
   const submit = (text: string) => {
     const prompt = text.trim();
-    if (prompt.length === 0) return;
+    if (prompt.length === 0 || attach.busy) return;
     const pictures = attach.items;
     setDraft('');
     attach.clear();
@@ -170,16 +170,15 @@ export function AgentPanel({
     });
   };
 
-  // Try again sends a command about a selection with that selection; the composer stays as it is.
+  // Try again sends the failed turn again, with its selection and pictures. The composer is not
+  // touched: what is typed or attached there stays, and is not part of the resend.
   const retry = (
     text: string,
     request: CommandRequest | null,
     attachments: readonly TurnAttachment[],
   ) => {
-    // The pictures of the turn that failed go again; without any, it is the plain prompt again.
     const again = attachments.filter((attachment) => attachment.image !== null);
-    if (request === null && again.length === 0) submit(text);
-    else void chat.send(text, request === null ? undefined : resendable(request), undefined, again);
+    void chat.send(text, request === null ? undefined : resendable(request), undefined, again);
   };
 
   const switches = switchedModels(chat.segments, chat.models);

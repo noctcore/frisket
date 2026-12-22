@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod contracts;
 pub mod grants;
+pub mod navigation;
 pub mod sidecar;
 
 use std::sync::Arc;
@@ -32,6 +33,9 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
+        // The window never leaves the app: see `navigation`. Dropped files and stray links do not
+        // navigate it.
+        .plugin(navigation::guard())
         // Native pickers for the grant commands. The webview gets no dialog permission: it opens
         // dialogs only through `grants::pick_*`, which turn a pick into a grant.
         .plugin(tauri_plugin_dialog::init())

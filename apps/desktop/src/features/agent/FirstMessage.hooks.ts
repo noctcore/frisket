@@ -26,6 +26,8 @@ export function useFirstMessage(
   ) => Promise<boolean>,
   restore: (text: string) => void,
   restoreImages: (images: readonly Attachment[]) => void,
+  /** Keeps the pictures for the composer in case the session fails to start. */
+  rememberImages: (images: readonly Attachment[]) => void,
 ): void {
   const sent = useRef(false);
   const mounted = useRef(false);
@@ -43,6 +45,8 @@ export function useFirstMessage(
     const model = peekFirstModel(projectId);
     const images = peekFirstImages(projectId);
     clearFirstMessage(projectId);
+    // A session that cannot start hands the text back; the pictures come back with it.
+    rememberImages(images);
     void send(text, undefined, model ?? undefined, images).then((accepted) => {
       if (accepted) return;
       // The composer owns a refused message while this panel is open (it can be edited, sent or
@@ -52,5 +56,5 @@ export function useFirstMessage(
         restoreImages(images);
       } else setFirstMessage(projectId, text, model, images);
     });
-  }, [projectId, cwd, send, restore, restoreImages]);
+  }, [projectId, cwd, send, restore, restoreImages, rememberImages]);
 }

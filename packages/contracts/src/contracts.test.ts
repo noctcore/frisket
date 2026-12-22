@@ -12,6 +12,7 @@ import {
   SidecarOutboundSchema,
   TURN_IMAGE_MAX_CHARS,
   TURN_IMAGES_MAX,
+  TURN_TEXT_MAX_CHARS,
 } from './index.ts';
 import { WIRE_SAMPLES } from './samples.ts';
 
@@ -87,6 +88,10 @@ describe('wire samples', () => {
       ]).success,
     ];
     expect(outcomes).toEqual([true, false, false, false, false, false]);
+    expect(send([]).success).toBe(true);
+    const text = (length: number) =>
+      schema.safeParse({ sessionId: 's1', text: 'a'.repeat(length) }).success;
+    expect([text(TURN_TEXT_MAX_CHARS), text(TURN_TEXT_MAX_CHARS + 1)]).toEqual([true, false]);
   });
 
   it('validates every sample response against its method result schema', () => {

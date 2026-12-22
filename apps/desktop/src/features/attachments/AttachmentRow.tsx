@@ -8,6 +8,8 @@ export interface AttachmentRowProps {
   readonly onRemove: (id: string) => void;
   /** Reading pictures: the row says so, so a slow one is not mistaken for nothing happening. */
   readonly busy?: boolean;
+  /** Called when the last picture was removed from the keyboard or mouse: where focus goes next. */
+  readonly onEmpty?: () => void;
   readonly className?: string;
 }
 
@@ -16,8 +18,24 @@ export interface AttachmentRowProps {
  * button each. Nothing in it is positioned over anything else, so it wraps with the width and
  * the buttons are plain, named tab stops.
  */
-export function AttachmentRow({ items, onRemove, busy = false, className }: AttachmentRowProps) {
+export function AttachmentRow({
+  items,
+  onRemove,
+  busy = false,
+  onEmpty,
+  className,
+}: AttachmentRowProps) {
   if (items.length === 0 && !busy) return null;
+  // Focus moves to a neighbouring remove button first (or out to the field when none is left), so
+  // a keyboard user is not dropped onto the page when the button they pressed goes away.
+  const removeFrom = (button: HTMLButtonElement, id: string) => {
+    const all = Array.from(button.closest('ul')?.querySelectorAll('button') ?? []);
+    const at = all.indexOf(button);
+    const next = all[at + 1] ?? all[at - 1];
+    if (next === undefined) onEmpty?.();
+    else next.focus();
+    onRemove(id);
+  };
   const entries = items.map((item) => (
     <li
       key={item.id}
@@ -32,8 +50,8 @@ export function AttachmentRow({ items, onRemove, busy = false, className }: Atta
       <button
         type="button"
         aria-label={`Remove ${item.name}`}
-        onClick={() => {
-          onRemove(item.id);
+        onClick={(event) => {
+          removeFrom(event.currentTarget, item.id);
         }}
         className="press focus-ring flex size-7 shrink-0 items-center justify-center rounded-ctl text-ink-3 hover:text-ink"
       >

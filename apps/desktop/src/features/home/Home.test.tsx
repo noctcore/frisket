@@ -12,10 +12,15 @@ import type { SidecarTransport } from '../../lib/transport.ts';
 import { SidecarRequestError } from '../../lib/transport.ts';
 import { peekFirstImages, peekFirstMessage, peekFirstModel } from '../agent/first-message.ts';
 import { fileOf, PNG_1X1, pngBytes, SIGNATURES, SVG } from '../attachments/fixtures.ts';
+import { openImage } from '../attachments/raster.ts';
 
 vi.mock('../attachments/raster.ts', () => ({
-  rasterizeImage: () =>
-    Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+  openImage: vi.fn(() =>
+    Promise.resolve({
+      render: () => Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+      close: () => undefined,
+    }),
+  ),
 }));
 
 const NOW = new Date().toISOString();
@@ -203,6 +208,39 @@ describe('Home', () => {
       ['pasted.png', PNG_1X1],
       ['picked.webp', PNG_1X1],
     ]);
+  });
+
+  it('keeps Start off while a picture is still being read', async () => {
+    const user = userEvent.setup();
+    await setup({ projects: [] });
+    let finish: () => void = () => undefined;
+    vi.mocked(openImage).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => {
+            resolve({
+              render: () =>
+                Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+              close: () => undefined,
+            });
+          };
+        }),
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: 'What do you want to make?' }),
+      'a bakery',
+    );
+    await user.upload(
+      screen.getByTestId('attach-input'),
+      fileOf(SIGNATURES.png, 'slow.png', 'image/png'),
+    );
+    const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start the project' });
+    await waitFor(() => {
+      expect(start.disabled).toBe(true);
+    });
+    finish();
+    await screen.findByRole('button', { name: 'Remove slow.png' });
+    expect(start.disabled).toBe(false);
   });
 
   it('refuses an SVG and a fake PNG on Home with a message', async () => {
