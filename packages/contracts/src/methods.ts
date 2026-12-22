@@ -122,7 +122,7 @@ export const SessionSendParamsSchema = z
     text: z.string().min(1),
     /** The element the request is about, from the inspector's command field. */
     selection: SelectionContextSchema.optional(),
-    /** Images sent with the turn; today only a selection's crop. */
+    /** Images sent with the turn: a selection's crop and the pictures the person attached. */
     images: z.array(TurnImageSchema).max(TURN_IMAGES_MAX).optional(),
     /**
      * Comments pinned to elements, sent together as one request (Send to agent). The sidecar

@@ -6,6 +6,7 @@ import {
   type SelectionContextWire,
   type SidecarOutbound,
   SidecarOutboundSchema,
+  TURN_IMAGES_MAX,
   type TurnImage,
 } from '@frisket/contracts';
 import { SELECTION_CONTEXT_LIMITS, type SelectionContext } from '@frisket/core';
@@ -47,9 +48,9 @@ describe('the selection context type', () => {
 });
 
 describe('selectionTurn', () => {
-  it('sends a plain command as it is', () => {
+  it('sends a plain command as it is, with the pictures it carries', () => {
     expect(selectionTurn('Make it blue', undefined, [IMAGE], true)).toEqual({
-      input: { text: 'Make it blue' },
+      input: { text: 'Make it blue', images: [IMAGE] },
       selection: null,
       comments: null,
     });
@@ -72,14 +73,34 @@ describe('selectionTurn', () => {
     expect(turn.selection).toMatchObject({ crop: null, cropNote: NO_IMAGES_NOTE });
   });
 
-  it('sends no image without a crop, and applies the caps again', () => {
+  it('sends the crop and the attached pictures together, in the order they came', () => {
+    const attached: TurnImage = { mediaType: 'image/png', data: PNG };
+    const turn = selectionTurn('Make this bolder', SELECTION, [IMAGE, attached], true);
+    expect(turn.input.images).toEqual([IMAGE, attached]);
+    const noImages = selectionTurn('Make this bolder', SELECTION, [IMAGE, attached], false);
+    expect(noImages.input.images).toBeUndefined();
+    expect(noImages.input.text).toContain('The person attached 1 image, but this agent cannot');
+  });
+
+  it('sends a plain message with its attached pictures, or says the agent cannot see them', () => {
+    const turn = selectionTurn('What is this?', undefined, [IMAGE, IMAGE], true);
+    expect(turn.input).toEqual({ text: 'What is this?', images: [IMAGE, IMAGE] });
+    const blind = selectionTurn('What is this?', undefined, [IMAGE, IMAGE], false);
+    expect(blind.input.images).toBeUndefined();
+    expect(blind.input.text).toBe(
+      'What is this?\n\nThe person attached 2 images, but this agent cannot take images.',
+    );
+    expect(selectionTurn('Hi', undefined, [], true).input).toEqual({ text: 'Hi' });
+  });
+
+  it('keeps pictures without a crop, and applies the caps again', () => {
     const turn = selectionTurn(
       'Fix it',
       { ...SELECTION, crop: null, html: 'h'.repeat(SELECTION_CONTEXT_LIMITS.html + 10) },
       [IMAGE],
       true,
     );
-    expect(turn.input.images).toBeUndefined();
+    expect(turn.input.images).toEqual([IMAGE]);
     expect(turn.selection?.html).toHaveLength(SELECTION_CONTEXT_LIMITS.html);
     expect(turn.selection?.trimmed).toEqual(['html']);
     expect(turn.input.text).toContain('(trimmed to the first');
@@ -273,11 +294,43 @@ describe('session.send with a selection, through the sidecar', () => {
     expect(inputs[1]?.text).toContain('> Two bars read as a pause icon.');
     expect(inputs[1]?.images).toBeUndefined();
 
+    // A plain message carries the pictures the person attached; more than a turn may hold is
+    // refused before any turn, and the stored prompt keeps no picture.
+    await expect
+      .poll(
+        () =>
+          out.filter(
+            (message) =>
+              message.kind === 'event' &&
+              message.event.type === 'session.event' &&
+              message.event.event.type === 'done',
+          ).length,
+      )
+      .toBe(2);
+    const attached = await request('i', 'session.send', {
+      sessionId,
+      text: 'What is in these?',
+      images: [IMAGE, IMAGE],
+    });
+    expect(attached).toMatchObject({ kind: 'response', result: { turnId: 3 } });
+    await expect.poll(() => inputs.length).toBe(3);
+    expect(inputs[2]).toEqual({ text: 'What is in these?', images: [IMAGE, IMAGE] });
+    const tooMany = await request('j', 'session.send', {
+      sessionId,
+      text: 'Too many',
+      images: Array.from({ length: TURN_IMAGES_MAX + 1 }, () => IMAGE),
+    });
+    expect(tooMany).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
+    expect(inputs).toHaveLength(3);
+
     await request('d', 'session.close', { sessionId });
     await sidecar.shutdown();
     const read = await store.read(root);
     const prompt = read.lines.find((line) => line.kind === 'prompt');
     expect(prompt).toMatchObject({ text: 'Make this bolder', selection: SELECTION });
+    const stored = read.lines.filter((line) => line.kind === 'prompt').at(-1);
+    expect(stored).toMatchObject({ text: 'What is in these?' });
+    expect(JSON.stringify(stored)).not.toContain(IMAGE.data);
     const commentPrompt = read.lines.filter((line) => line.kind === 'prompt').at(1);
     expect(commentPrompt).toMatchObject({ text: 'Do these', comments: COMMENTS });
     expect(read.skippedLines).toBe(0);

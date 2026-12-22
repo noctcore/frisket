@@ -248,6 +248,8 @@ export {
   type SelectionContextWire,
   SelectionCropSchema,
   SelectionTrimPartSchema,
+  TURN_IMAGE_MAX_CHARS,
+  TURN_IMAGE_MAX_EDGE,
   TURN_IMAGES_MAX,
   type TurnImage,
   TurnImageSchema,

@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { COMMENTS_PER_TURN_MAX, CommentTextSchema } from './comments.ts';
 import { pngDataUrlData, pngSize } from './png.ts';
 import {
-  PROOF_CROP_MAX_CHARS,
   PROOF_CROP_MAX_EDGE,
   PROOF_MESSAGE_MAX_DETAIL_TEXT,
   PROOF_MESSAGE_MAX_FAILURE,
@@ -26,8 +25,17 @@ const position = z.number().int().min(1).max(999_999_999);
 /** No control characters (newlines included): these values go into the prompt as one line. */
 const ONE_LINE = /^[^\p{Cc}]*$/u;
 
-/** The most images one turn may carry. */
-export const TURN_IMAGES_MAX = 1;
+/**
+ * The most images one turn may carry: a selection's crop and the pictures the person attached
+ * share it. Three of the largest size stay under the 4 MiB line the transport reads.
+ */
+export const TURN_IMAGES_MAX = 3;
+
+/** The longest side of an image a turn carries, in pixels (the UI scales attachments to it). */
+export const TURN_IMAGE_MAX_EDGE = 1024;
+
+/** The longest base64 data of one image a turn carries (about 650 KB of PNG). */
+export const TURN_IMAGE_MAX_CHARS = 900_000;
 
 export const SelectionCropSchema = z.strictObject({
   /** Which image of the turn holds the crop, counting from 1. */
@@ -94,15 +102,15 @@ export const CommentRequestsSchema = z
 export const TurnImageSchema = z
   .strictObject({
     mediaType: z.literal('image/png'),
-    data: z.string().max(PROOF_CROP_MAX_CHARS),
+    data: z.string().max(TURN_IMAGE_MAX_CHARS),
   })
   .refine(
     (image) => {
       const size = pngSize(image.data);
       return (
-        size !== null && size.width <= PROOF_CROP_MAX_EDGE && size.height <= PROOF_CROP_MAX_EDGE
+        size !== null && size.width <= TURN_IMAGE_MAX_EDGE && size.height <= TURN_IMAGE_MAX_EDGE
       );
     },
-    `must be PNG data of at most ${String(PROOF_CROP_MAX_EDGE)} pixels a side`,
+    `must be PNG data of at most ${String(TURN_IMAGE_MAX_EDGE)} pixels a side`,
   );
 export type TurnImage = z.infer<typeof TurnImageSchema>;
