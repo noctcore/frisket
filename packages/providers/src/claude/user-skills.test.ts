@@ -281,6 +281,44 @@ describe('prepareUserSkills', () => {
     expect(Math.abs(statSync(plugin ?? '').mtimeMs - (t0 + 1000)) < 2000).toBe(true);
   });
 
+  it('uses the copy where it was built when the move keeps failing, once, and keeps it for 24 h', async () => {
+    skill('a');
+    let moves = 0;
+    const rename = (): Promise<void> => {
+      moves += 1;
+      return Promise.reject(Object.assign(new Error('busy'), { code: 'EPERM' }));
+    };
+    const messages: string[] = [];
+    const t0 = Date.now();
+    const options = {
+      rename: rename as never,
+      renameBackoffMs: [1, 1],
+      log: (m: string) => messages.push(m),
+    };
+    const first = await prepare({ ...options, now: () => t0 });
+    const triedOnce = moves;
+    const second = await prepare({ ...options, now: () => t0 + 1000 });
+    const movesAfterSecond = moves;
+    const old = new Date(t0 - 3 * 60 * 60 * 1000);
+    utimesSync(first ?? '', old, old);
+    mkdirSync(join(cache, 'building-orphan'), { recursive: true });
+    utimesSync(join(cache, 'building-orphan'), old, old);
+    // A changed skill makes a new copy (also in place), so the first is no longer in the reuse map.
+    skill('a', { 'SKILL.md': '# a changed and longer\n' });
+    const third = await prepare({ ...options, now: () => t0 + 2000 });
+    expect([
+      first?.includes('building-'),
+      readdirSync(join(first ?? '', 'skills')),
+      triedOnce,
+      second === first,
+      movesAfterSecond === triedOnce,
+      messages.some((m) => m.includes('where it was built')),
+      third !== first,
+      existsSync(first ?? ''),
+      existsSync(join(cache, 'building-orphan')),
+    ]).toEqual([true, ['a'], 3, true, true, true, true, true, false]);
+  });
+
   it('drops a skill whose frontmatter cannot be reduced and keeps the others', async () => {
     skill('bad', { 'SKILL.md': '---\nname: bad\n' });
     skill('good');

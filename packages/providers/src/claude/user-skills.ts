@@ -57,6 +57,8 @@ const SKIPPED_FOLDERS: ReadonlySet<string> = new Set(['node_modules']);
 const STALE_MS = 24 * 60 * 60 * 1000;
 /** A half-built copy older than this was left by a crash. */
 const STALE_BUILD_MS = 60 * 60 * 1000;
+/** Written into a copy used where it was built (the move failed): it then ages like a finished copy. */
+const IN_PLACE_MARKER = '.in-place';
 /** How long a scan is reused when the skills folder looks unchanged. */
 const REUSE_MS = 5 * 60 * 1000;
 
@@ -71,6 +73,9 @@ export interface UserSkillsInput {
   readonly limits?: Partial<SkillLimits>;
   /** Told why a load gave no skills when something failed (not when there are none). */
   readonly log?: (message: string) => void;
+  /** Moves the built copy into place, and the waits between tries. For tests. */
+  readonly rename?: typeof rename;
+  readonly renameBackoffMs?: readonly number[];
   /** Counts the entries a scan looked at. For tests. */
   readonly stats?: { visited: number };
 }
@@ -319,7 +324,9 @@ async function removeStale(
       const path = join(cache, entry);
       if (inUse.has(path)) continue;
       const info = await stat(path);
-      if (now - info.mtimeMs > (isPlugin ? STALE_MS : STALE_BUILD_MS)) {
+      // A building-* folder that holds the in-place marker is a copy a turn uses: the 24 h rule.
+      const inPlace = !isPlugin && (await statOrNull(join(path, IN_PLACE_MARKER))) !== null;
+      if (now - info.mtimeMs > (isPlugin || inPlace ? STALE_MS : STALE_BUILD_MS)) {
         await rm(path, { recursive: true, force: true });
       }
     } catch {
@@ -334,15 +341,20 @@ const delay = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 const RENAME_BACKOFF_MS = [100, 200, 400, 800, 1500, 2000];
 
 /** Renames, backing off where Windows holds a folder open (antivirus, indexers). */
-async function renameWithRetry(from: string, to: string): Promise<void> {
+async function renameWithRetry(
+  from: string,
+  to: string,
+  move: typeof rename,
+  backoff: readonly number[],
+): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await rename(from, to);
+      await move(from, to);
       return;
     } catch (error) {
       const code = (error as { code?: unknown }).code;
       const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
-      const wait = RENAME_BACKOFF_MS[attempt];
+      const wait = backoff[attempt];
       if (!busy || wait === undefined) throw error;
       await delay(wait);
     }
@@ -353,15 +365,18 @@ const isMarkdown = (path: string): boolean => path.toLowerCase().endsWith('.md')
 
 /**
  * Builds the copy in a temp folder and moves it to `finalDir`. Returns the folder to use: that
- * one, or the temp folder itself when the move keeps failing (it is then used in place and kept
- * in the reuse map, so later turns neither rebuild it nor wait through the backoff again; it is
- * touched on reuse and never removed while in the map), or null when no skill came through.
+ * one, or the temp folder itself when the move keeps failing (it is then used in place, marked with a
+ * file so the age rules give it 24 h like a finished copy, and kept in the reuse map, so later
+ * turns neither rebuild it nor wait through the backoff again; it is touched on every turn that
+ * uses it and never removed while in the map), or null when no skill came through.
  */
 async function build(
   files: Planned[],
   cache: string,
   finalDir: string,
   log: (m: string) => void,
+  move: typeof rename,
+  backoff: readonly number[],
 ): Promise<string | null> {
   await mkdir(cache, { recursive: true });
   const temp = join(cache, `building-${randomBytes(6).toString('hex')}`);
@@ -416,7 +431,7 @@ async function build(
       return null;
     }
     try {
-      await renameWithRetry(temp, finalDir);
+      await renameWithRetry(temp, finalDir, move, backoff);
       return finalDir;
     } catch (error) {
       if (await statOrNull(finalDir)) {
@@ -427,6 +442,8 @@ async function build(
       log(
         `skills copy could not be moved into place (${error instanceof Error ? error.message : 'unknown'}); using it where it was built until the folder changes or ${String(REUSE_MS / 60_000)} minutes pass`,
       );
+      // Marked so the age rules treat it like a finished copy while turns keep using it.
+      await writeFile(join(temp, IN_PLACE_MARKER), '').catch(() => undefined);
       return temp;
     }
   } catch (error) {
@@ -493,7 +510,14 @@ async function load(input: UserSkillsInput): Promise<string | null> {
   if (await statOrNull(finalDir)) {
     await utimes(finalDir, new Date(now), new Date(now));
   } else {
-    plugin = await build(files, cache, finalDir, input.log ?? (() => undefined));
+    plugin = await build(
+      files,
+      cache,
+      finalDir,
+      input.log ?? (() => undefined),
+      input.rename ?? rename,
+      input.renameBackoffMs ?? RENAME_BACKOFF_MS,
+    );
   }
   if (plugin === null) return null;
   reuse.set(`${cache}\0${root}`, { fingerprint, plugin, at: now });
