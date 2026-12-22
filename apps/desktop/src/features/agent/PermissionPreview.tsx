@@ -3,6 +3,7 @@ import { ChevronDown, Info, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cx } from '../../components/cx.ts';
+import { CODE_TEXT, CodeFrame } from './CodeFrame.tsx';
 import { Marked } from './Marked.tsx';
 import { useExpanded } from './PermissionPreview.hooks.ts';
 import { clipLine, lineLength, type RevealedLine, revealLines } from './reveal.ts';
@@ -87,17 +88,21 @@ function Collapsible({
   const collapsed = long && !open;
   return (
     <div className="flex flex-col items-start gap-1">
-      <div
-        id={id}
-        {...(long && open ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}
-        className={cx(
-          'focus-ring w-full overflow-auto rounded-ctl border border-line bg-surface-2',
-          // Collapsed, the last line fades out so the cut reads as "more below", not as an end.
-          collapsed ? '[mask-image:linear-gradient(to_bottom,black_75%,transparent)]' : 'max-h-96',
-        )}
-      >
-        {children(collapsed)}
-      </div>
+      <CodeFrame label={label} className="w-full">
+        <div
+          id={id}
+          {...(long && open ? { tabIndex: 0, role: 'region', 'aria-label': label } : {})}
+          className={cx(
+            'focus-ring focus-inset w-full overflow-y-auto',
+            // Collapsed, the last line fades out so the cut reads as "more below", not as an end.
+            collapsed
+              ? '[mask-image:linear-gradient(to_bottom,black_75%,transparent)]'
+              : 'max-h-96',
+          )}
+        >
+          {children(collapsed)}
+        </div>
+      </CodeFrame>
       {long ? (
         <button
           type="button"
@@ -118,7 +123,7 @@ function Collapsible({
 }
 
 // Left to right and isolated, so bidi characters inside cannot reorder what is around them.
-const PRE = 'mono whitespace-pre-wrap break-words p-2.5 text-ink [unicode-bidi:isolate]';
+const PRE = CODE_TEXT;
 
 /** Lines of a diff side, each marked with its sign so the change reads without colour. */
 function DiffLines({ lines: shown, sign }: { readonly lines: Shown; readonly sign: '-' | '+' }) {

@@ -1,21 +1,16 @@
-import { ArrowUpRight, LoaderCircle, RotateCcw, Square, TriangleAlert, Unplug } from 'lucide-react';
+import { ArrowUpRight, RotateCcw, Square, TriangleAlert, Unplug } from 'lucide-react';
 
 import type { PermissionDecision } from '@frisket/contracts';
 
 import { Button, StatusPill } from '../../components/index.ts';
-import {
-  type CommandRequest,
-  isCommentsRequest,
-  type Turn,
-  type TurnAttachment,
-} from '../../lib/session-state.ts';
-import { SentImages } from '../attachments/SentImages.tsx';
+import type { CommandRequest, Turn, TurnAttachment } from '../../lib/session-state.ts';
 import { failureText } from './announce.ts';
 import { ChangesPill } from './ChangesPill.tsx';
+import { Markdown } from './Markdown.tsx';
+import { UserMessage, WorkingLine } from './Message.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
-import { CommentChips, SelectionChip } from './SelectionChip.tsx';
 import { splitReply } from './next-prompts.ts';
-import { groupBlocks } from './steps.ts';
+import { groupBlocks, type TurnPart } from './steps.ts';
 import { StepsGroup } from './StepsGroup.tsx';
 
 /** What a turn's permission cards need from the panel. */
@@ -96,6 +91,20 @@ function Ending({
   }
 }
 
+/**
+ * Whether the working line shows: the turn runs and its newest part says nothing of what it is
+ * doing (streaming text has its caret, a step in progress names itself, and an open question
+ * waits for the person).
+ */
+function showsWorking(live: boolean, parts: readonly TurnPart[]): boolean {
+  if (!live) return false;
+  const last = parts.at(-1);
+  if (last === undefined) return true;
+  if (last.kind === 'text') return false;
+  if (last.kind === 'permission') return last.block.status !== 'open';
+  return last.steps.every((step) => step.result !== null);
+}
+
 /** One exchange: what the person asked, then the agent's text, steps, changes and ending. */
 export function TurnView({
   turn,
@@ -146,9 +155,7 @@ export function TurnView({
     }
     const text = part.last ? splitReply(part.text).body : part.text;
     return text.trim().length === 0 ? null : (
-      <p key={key} className="max-w-[72ch] wrap-anywhere whitespace-pre-wrap text-md text-ink">
-        {text.trim()}
-      </p>
+      <Markdown key={key} text={text.trim()} streaming={live && index === parts.length - 1} />
     );
   });
   const suggestions = prompts.map((prompt) => (
@@ -166,35 +173,10 @@ export function TurnView({
   ));
   return (
     <article aria-label={`Turn ${String(turn.turnId)}`} className="flex flex-col gap-3">
-      {turn.prompt === null ? null : (
-        <div
-          className={
-            // A command about an element takes the full width, so its chip never pushes it out.
-            turn.request === null
-              ? 'ml-6 max-w-[72ch] self-end rounded-node bg-surface-3 px-3.5 py-2.5'
-              : 'ml-6 min-w-0 self-stretch rounded-node bg-surface-3 px-3.5 py-2.5'
-          }
-        >
-          <h3 className="sr-only">You</h3>
-          {turn.request === null ? null : isCommentsRequest(turn.request) ? (
-            <CommentChips comments={turn.request.comments} />
-          ) : (
-            <SelectionChip context={turn.request.selection} />
-          )}
-          <SentImages attachments={turn.attachments} />
-          <p className="max-w-[72ch] wrap-anywhere whitespace-pre-wrap text-md text-ink">
-            {turn.prompt}
-          </p>
-        </div>
-      )}
+      <UserMessage turn={turn} />
       <h3 className="sr-only">Agent</h3>
       {body}
-      {live && turn.blocks.length === 0 ? (
-        <p className="flex items-center gap-2 text-sm text-ink-3">
-          <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
-          Working
-        </p>
-      ) : null}
+      {showsWorking(live, parts) ? <WorkingLine /> : null}
       <ChangesPill
         edits={turn.fileEdits}
         cwd={cwd}

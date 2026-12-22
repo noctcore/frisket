@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ToolBlock } from '../../lib/session-state.ts';
-import { groupBlocks, MAX_STEP_ERROR, stepError, stepTarget, touchedFiles } from './steps.ts';
+import {
+  groupBlocks,
+  MAX_STEP_DETAIL,
+  MAX_STEP_ERROR,
+  stepError,
+  stepInput,
+  stepOutput,
+  stepTarget,
+  touchedFiles,
+} from './steps.ts';
 
 const tool = (toolUseId: string): ToolBlock => ({
   kind: 'tool',
@@ -91,5 +100,34 @@ describe('stepError', () => {
       null,
       MAX_STEP_ERROR + '\n[more not shown]'.length,
     ]);
+  });
+});
+
+describe('stepInput and stepOutput', () => {
+  const step = (toolName: string, input: unknown, result: ToolBlock['result']): ToolBlock => ({
+    kind: 'tool',
+    toolUseId: 'd1',
+    toolName,
+    input,
+    result,
+  });
+
+  it('shows a shell command as itself and any other input as indented JSON', () => {
+    expect([
+      stepInput(step('Bash', { command: 'ls\u202E -la' }, null)),
+      stepInput(step('Read', { file_path: 'a.txt' }, null)),
+      stepInput(step('Read', {}, null)),
+      stepInput(step('Read', 'odd', null)),
+    ]).toEqual(['ls -la', '{\n  "file_path": "a.txt"\n}', '', '']);
+  });
+
+  it('gives back only what a finished step returned, cut to the detail limit', () => {
+    const long = 'y'.repeat(MAX_STEP_DETAIL + 10);
+    expect([
+      stepOutput(step('Read', {}, null)),
+      stepOutput(step('Read', {}, { isError: true, content: 'no' })),
+      stepOutput(step('Read', {}, { isError: false, content: '  ' })),
+      stepOutput(step('Read', {}, { isError: false, content: long }))?.endsWith('[more not shown]'),
+    ]).toEqual([null, null, null, true]);
   });
 });
