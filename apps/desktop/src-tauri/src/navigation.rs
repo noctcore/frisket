@@ -6,8 +6,10 @@
 //! of a webview on macOS (frames, `srcdoc`, `data:` and `blob:` frames and redirects included),
 //! so an allowlist would also break a proof that embeds a map or a video. The main window cannot
 //! be taken elsewhere by the sandboxed proof (its frames lack `allow-top-navigation`) and it
-//! renders no agent-written links; a top-level `data:` or `javascript:` navigation is already
-//! refused by the browser engines.
+//! renders no agent-written links: a link in an agent reply is a button with no address, which
+//! hands its https target to the system browser, so no click or context menu can navigate the
+//! window to it; a top-level `data:` or `javascript:` navigation is already refused by the
+//! browser engines.
 
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Runtime, Url};

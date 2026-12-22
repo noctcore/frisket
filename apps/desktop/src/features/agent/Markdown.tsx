@@ -1,11 +1,11 @@
 import { ArrowUpRight } from 'lucide-react';
-import type { MouseEvent, ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import { cx } from '../../components/cx.ts';
 import { openExternal } from '../../lib/open-external.ts';
 import { CodeBlock } from './CodeBlock.tsx';
 import { useMarkdown } from './Markdown.hooks.ts';
-import type { Align, Block, Inline } from './markdown-parse.ts';
+import { type Align, type Block, type Inline, inlineText } from './markdown-parse.ts';
 
 /** The caret at the end of text still streaming in; decorative, the live region reads the turn. */
 function Caret() {
@@ -13,36 +13,40 @@ function Caret() {
 }
 
 /**
- * A link from a reply. Only an https address opens, in the system browser and only on a click
- * or Enter: the webview itself never follows it. Any other target (a relative path, mailto,
- * javascript and the like) shows its words as plain text.
+ * A link from a reply. It is a button with no address, so neither a click, a middle click nor
+ * the webview's own context menu can take the app window to it: only an https address opens,
+ * in the system browser, on a click or Enter. The host shows beside the words (unless they
+ * already name it) and the full address is in the title, so it is plain where it goes. Any other
+ * target (a relative path, mailto, javascript and the like) shows its words as plain text.
  */
 function ReplyLink({
   href,
+  label,
   children,
 }: {
   readonly href: string | null;
+  readonly label: string;
   readonly children: ReactNode;
 }) {
   if (href === null) return <span>{children}</span>;
-  const open = (event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault();
-    // The native side refuses anything but https; a refusal leaves the page as it is.
-    openExternal(href).catch(() => undefined);
-  };
+  const host = new URL(href).host;
   return (
-    <a
-      href={href}
+    <button
+      type="button"
       title={href}
-      onClick={open}
-      onAuxClick={(event) => {
-        event.preventDefault();
+      onClick={() => {
+        // The native side refuses anything but https; a refusal leaves the page as it is.
+        openExternal(href).catch(() => undefined);
       }}
-      className="focus-ring rounded-sm wrap-anywhere text-ink underline decoration-ctl underline-offset-2 hover:decoration-ink"
+      className="focus-ring inline rounded-sm text-left wrap-anywhere text-ink"
     >
-      {children}
+      <span className="underline decoration-ctl underline-offset-2 hover:decoration-ink">
+        {children}
+      </span>
+      {label.includes(host) ? null : <span className="ml-1 text-sm text-ink-3">{host}</span>}
       <ArrowUpRight aria-hidden="true" className="ml-px inline size-3 align-[-1px] text-ink-3" />
-    </a>
+      <span className="sr-only"> (opens in your browser)</span>
+    </button>
   );
 }
 
@@ -83,7 +87,7 @@ function InlineNodes({ nodes }: { readonly nodes: readonly Inline[] }) {
         );
       case 'link':
         return (
-          <ReplyLink key={index} href={node.href}>
+          <ReplyLink key={index} href={node.href} label={inlineText(node.children)}>
             <InlineNodes nodes={node.children} />
           </ReplyLink>
         );
@@ -140,7 +144,14 @@ function Table({ block }: { readonly block: Extract<Block, { kind: 'table' }> })
 const PROSE = 'max-w-[72ch] wrap-anywhere text-md text-ink';
 const HEADING_CLASS = 'max-w-[72ch] wrap-anywhere text-ink';
 
-function BlockNode({ block, trailing }: { readonly block: Block; readonly trailing: ReactNode }) {
+/** One block; memoised, so a block that did not change while a reply streams is not redrawn. */
+const BlockNode = memo(function BlockNode({
+  block,
+  trailing,
+}: {
+  readonly block: Block;
+  readonly trailing: ReactNode;
+}) {
   switch (block.kind) {
     case 'paragraph':
       return (
@@ -190,7 +201,7 @@ function BlockNode({ block, trailing }: { readonly block: Block; readonly traili
     case 'table':
       return <Table block={block} />;
   }
-}
+});
 
 function Blocks({
   blocks,
