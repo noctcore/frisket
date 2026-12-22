@@ -13,7 +13,7 @@ export function SentImages({ attachments }: { readonly attachments: readonly Tur
     </li>
   ));
   return (
-    <ul aria-label="Attached images" className="mb-2 flex flex-wrap gap-2">
+    <ul aria-label="Attached images" className="flex flex-wrap gap-2">
       {pictures}
     </ul>
   );
