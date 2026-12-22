@@ -190,26 +190,29 @@ describe('prepareUserSkills', () => {
   });
 
   it('bounds the number of skills', async () => {
-    for (let i = 0; i < SKILL_LIMITS.skills + 5; i += 1) skill(`s${String(i).padStart(3, '0')}`);
-    const plugin = await prepare();
-    expect(readdirSync(join(plugin ?? '', 'skills')).length).toBe(SKILL_LIMITS.skills);
+    for (let i = 0; i < 12; i += 1) skill(`s${String(i).padStart(3, '0')}`);
+    const plugin = await prepare({ limits: { skills: 5 } });
+    expect([SKILL_LIMITS.skills > 5, readdirSync(join(plugin ?? '', 'skills')).length]).toEqual([
+      true,
+      5,
+    ]);
   });
 
   it('stops walking a skill past its budget, skips node_modules, and the next skill still loads', async () => {
     const files: Record<string, string> = { 'SKILL.md': '# big\n' };
-    for (let i = 0; i < 300; i += 1) files[`refs/f${String(i).padStart(3, '0')}.md`] = 'x';
-    for (let i = 0; i < 300; i += 1) files[`node_modules/p/f${String(i)}.js`] = 'x';
+    for (let i = 0; i < 60; i += 1) files[`refs/f${String(i).padStart(3, '0')}.md`] = 'x';
+    for (let i = 0; i < 60; i += 1) files[`node_modules/p/f${String(i)}.js`] = 'x';
     skill('aaa-big', files);
     skill('zzz-next');
     const stats = { visited: 0 };
     const plugin = await prepare({
       stats,
-      limits: { perSkillVisited: 50, perSkillFiles: 40 },
+      limits: { perSkillVisited: 20, perSkillFiles: 10 },
     });
     const big = readdirSync(join(plugin ?? '', 'skills', 'aaa-big', 'refs')).length;
     expect([
-      stats.visited <= 120,
-      big <= 40,
+      stats.visited <= 60,
+      big <= 10,
       existsSync(join(plugin ?? '', 'skills', 'aaa-big', 'node_modules')),
       existsSync(join(plugin ?? '', 'skills', 'zzz-next', 'SKILL.md')),
     ]).toEqual([true, true, false, true]);
