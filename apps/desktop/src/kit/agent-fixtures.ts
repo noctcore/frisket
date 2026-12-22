@@ -77,13 +77,20 @@ const base = {
   result: null,
   durationMs: null,
   request: null,
+  attachments: [],
 } as const;
+
+/** A sent screenshot's thumbnail: a plain two-tone tile, enough to show where pictures sit. */
+const THUMBNAIL = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#cfd4da"/><rect y="40" width="64" height="24" fill="#7a838e"/></svg>',
+)}`;
 
 /** A finished turn with Markdown, steps (one failed), changes and next prompts. */
 export const KIT_DONE: Turn = {
   ...base,
   turnId: 1,
   prompt: 'Make the hero work better on phones, and check the button contrast',
+  attachments: [{ name: 'hero-phone.png', thumbnail: THUMBNAIL, image: null }],
   status: 'completed',
   blocks: [
     {

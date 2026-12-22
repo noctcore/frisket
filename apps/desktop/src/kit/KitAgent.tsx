@@ -18,7 +18,7 @@ const reply = () => Promise.resolve();
 function AgentPreview({ className }: { readonly className: string }) {
   const { draft, setDraft, fieldRef } = useComposerDraft();
   const { isOpen, toggle } = useOpenSet();
-  const { model, setModel, mode, setMode } = useKitAgentChoices();
+  const { model, setModel, mode, setMode, attach } = useKitAgentChoices();
   const shared = {
     cwd: KIT_CWD,
     // The finished turn's steps start open, so the preview shows the rows.
@@ -51,9 +51,8 @@ function AgentPreview({ className }: { readonly className: string }) {
           fieldRef={fieldRef}
           onSend={noop}
           onStop={noop}
-          running
-          blocked={false}
-          sending={false}
+          status={{ running: true, blocked: false, sending: false }}
+          attach={attach}
           placeholder="Draft your next request"
           modelChoice={{ models: MODELS, model, locked: false, note: null, onChange: setModel }}
           modeChoice={{ mode, onChange: setMode }}
