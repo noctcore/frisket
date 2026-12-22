@@ -9,6 +9,7 @@ import {
   type SessionAction,
   sessionsReducer,
   type SessionsState,
+  type SessionView,
   type TurnAttachment,
 } from './session-state.ts';
 import type { SidecarClient } from './sidecar-client.ts';
@@ -31,16 +32,28 @@ export class SessionStore {
   private readonly resuming = new Map<string, Promise<string>>();
   /** Conversation starts in flight, by place, so a second prompt joins the first. */
   private readonly starting = new Map<string, Promise<string>>();
-  /** Model picks in flight per place, with the model and choice the sidecar last confirmed. */
-  private readonly modelBursts = new Map<
+  /**
+   * The model picks in flight on a session: what the sidecar last accepted for it (from its start
+   * params, then the highest-numbered accepted pick) and how many picks wait for an answer. It
+   * lives only while a pick is in flight, so a pick made on a closed session is never stale.
+   */
+  private readonly modelRecords = new Map<
     string,
     {
-      pending: number;
-      confirmed: { model: string | null; choice: string | null };
-      /** A later pick skipped the burst (the session closed or was left), so it stays the answer. */
-      frozen: boolean;
+      confirmed: string | null;
+      confirmedSeq: number;
+      inFlight: number;
+      /** The place's choice before the first pick in flight, for a burst that is all refused. */
+      choiceBefore: string | null;
     }
   >();
+  /** The latest model pick per place: its number, the session it went to and the choice before it. */
+  private readonly latestPicks = new Map<
+    string,
+    { seq: number; sessionId: string | null; previous: string | null }
+  >();
+  /** The last pick number taken; every pick, anywhere, takes the next one. */
+  private pickCounter = 0;
   /** Bumped each time the sidecar process goes away, to spot a start that raced a restart. */
   private generation = 0;
 
@@ -129,74 +142,119 @@ export class SessionStore {
   /**
    * Choose the model of the chat at `key`: the next conversation starts with it, and an open
    * session switches to it from its next turn (a running turn keeps its model). The picker shows
-   * the choice at once. The sidecar takes the picks in the order they were sent, so what the
-   * session really runs is the last accepted one: the first pick of a burst remembers what was
-   * confirmed before it, every accepted pick moves that mark, and once no pick is in flight any
-   * more the choice and the session's model are set to the mark. A refused pick therefore never
-   * undoes a later accepted one, and a burst that is all refused ends on the confirmed model.
-   * The error of a refused pick reaches its caller. A closed session only takes the model as its
+   * the pick at once. Every pick takes the next number. Each session keeps the model the sidecar
+   * last accepted for it: an accepted pick sets it only if its number is higher than the one that
+   * set it, a refused pick changes nothing, and once no pick is in flight on the session its model
+   * is its own accepted one, never another session's. The place's choice is its latest pick; a
+   * refusal of that pick rolls it back to the session's accepted model, or to the choice before
+   * the picks when none was accepted (the session on screen, or with none on screen the one the
+   * pick went to); a refusal of an older pick does not touch it. The
+   * error of a refused pick reaches its caller. A closed session only takes the model as its
    * resume params.
    */
   async chooseModel(key: string, model: string): Promise<void> {
     const sessionId = this.state.conversations[key];
     const session = sessionId === undefined ? undefined : this.state.sessions[sessionId];
+    const seq = (this.pickCounter += 1);
+    const previous = this.state.modelChoices[key] ?? null;
     const open = session !== undefined && session.status !== 'closed';
-    const burst = this.modelBursts.get(key) ?? {
-      pending: 0,
-      frozen: false,
-      confirmed: {
-        model: session?.startParams.model ?? null,
-        choice: this.state.modelChoices[key] ?? null,
-      },
-    };
-    if (session !== undefined) {
-      this.dispatch({ type: 'session-model-set', sessionId: session.sessionId, model });
-    }
+    this.latestPicks.set(key, { seq, sessionId: open ? session.sessionId : null, previous });
     this.dispatch({ type: 'model-chosen', key, model });
     if (!open) {
-      // A pick that skips the burst is newer than every pick still in flight: it is the mark the
-      // burst settles on, and no earlier pick that is accepted late may move it back.
-      const earlier = this.modelBursts.get(key);
-      if (earlier !== undefined) {
-        earlier.confirmed = { model, choice: model };
-        earlier.frozen = true;
-      }
+      if (session !== undefined) this.recordForResume(session.sessionId, model, seq);
       return;
     }
-    burst.pending += 1;
-    this.modelBursts.set(key, burst);
+    await this.setSessionModel(key, session, model, seq);
+  }
+
+  /** A closed session takes pick `seq` as its resume params; a pick still in flight on it is older. */
+  private recordForResume(sessionId: string, model: string, seq: number): void {
+    this.dispatch({ type: 'session-model-set', sessionId, model });
+    const record = this.modelRecords.get(sessionId);
+    if (record === undefined) return;
+    record.confirmed = model;
+    record.confirmedSeq = seq;
+  }
+
+  /**
+   * Send pick number `seq` to the open `session` of the place at `key` and settle it by the rules
+   * of `chooseModel`.
+   */
+  private async setSessionModel(
+    key: string,
+    session: SessionView,
+    model: string,
+    seq: number,
+  ): Promise<void> {
+    const id = session.sessionId;
+    const record = this.modelRecords.get(id) ?? {
+      confirmed: session.startParams.model ?? null,
+      confirmedSeq: 0,
+      inFlight: 0,
+      choiceBefore: this.latestPicks.get(key)?.previous ?? null,
+    };
+    this.modelRecords.set(id, record);
+    record.inFlight += 1;
+    this.dispatch({ type: 'session-model-set', sessionId: id, model });
     try {
-      await this.client.setModel(session.sessionId, model);
-      if (!burst.frozen) burst.confirmed = { model, choice: model };
+      await this.client.setModel(id, model);
+      if (seq > record.confirmedSeq) {
+        record.confirmed = model;
+        record.confirmedSeq = seq;
+      }
     } finally {
-      burst.pending -= 1;
-      if (burst.pending === 0) {
-        this.modelBursts.delete(key);
-        // Not on a session the place has left (New chat): its model is no longer on screen.
-        if (this.state.conversations[key] === session.sessionId) {
-          this.dispatch({
-            type: 'session-model-set',
-            sessionId: session.sessionId,
-            model: burst.confirmed.model,
-          });
-        }
-        this.dispatch({ type: 'model-chosen', key, model: burst.confirmed.choice });
+      record.inFlight -= 1;
+      if (record.inFlight === 0) {
+        this.modelRecords.delete(id);
+        this.dispatch({ type: 'session-model-set', sessionId: id, model: record.confirmed });
+        this.settleChoice(key, id, record);
       }
     }
   }
 
   /**
+   * Session `id` has no pick in flight any more. When the place's latest pick went to it and it is
+   * the session on screen, or no session is on screen and that pick was refused, the choice is the
+   * session's accepted model (the pick itself when it was accepted), or the choice before the
+   * picks when none was accepted.
+   */
+  private settleChoice(
+    key: string,
+    id: string,
+    record: { confirmed: string | null; confirmedSeq: number; choiceBefore: string | null },
+  ): void {
+    const latest = this.latestPicks.get(key);
+    if (latest?.sessionId !== id) return;
+    const onScreen = this.state.conversations[key];
+    if (onScreen !== id && (onScreen !== undefined || record.confirmedSeq === latest.seq)) return;
+    // Nothing accepted (number 0) means the session still runs its start model: the choice is
+    // what it was before the picks.
+    const model = record.confirmedSeq === 0 ? record.choiceBefore : record.confirmed;
+    this.dispatch({ type: 'model-chosen', key, model });
+  }
+
+  /**
    * A model chosen while the session was starting never reached it: send it now, so the chip and
    * the session agree. A refusal leaves the session on the model it started with, which the chip
-   * then shows (it reads the session's own model).
+   * then shows (it reads the session's own model). A session that is already closed (lost in a
+   * restart) takes it as its resume params instead.
    */
   private async sendChosenModel(key: string, sessionId: string): Promise<void> {
     const chosen = this.state.modelChoices[key];
-    const started = this.state.sessions[sessionId]?.startParams.model;
-    if (chosen === undefined || chosen === started) return;
+    const session = this.state.sessions[sessionId];
+    if (chosen === undefined || session === undefined || chosen === session.startParams.model) {
+      return;
+    }
+    const seq = (this.pickCounter += 1);
+    if (session.status === 'closed') {
+      this.latestPicks.set(key, { seq, sessionId: null, previous: null });
+      this.recordForResume(sessionId, chosen, seq);
+      return;
+    }
+    // Numbered when it is sent, so every pick made after it is newer.
+    this.latestPicks.set(key, { seq, sessionId, previous: session.startParams.model ?? null });
     try {
-      await this.client.setModel(sessionId, chosen);
-      this.dispatch({ type: 'session-model-set', sessionId, model: chosen });
+      await this.setSessionModel(key, session, chosen, seq);
     } catch {
       // The session keeps the model it started with.
     }
