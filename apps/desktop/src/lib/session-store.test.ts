@@ -271,128 +271,312 @@ describe('SessionStore', () => {
     });
   });
 
-  describe('two quick model picks, sonnet then A then B', () => {
-    type Outcome = 'accept' | 'refuse';
-    /** Settles pick A and pick B in `order`; resolves with the model the chat ends on. */
-    async function burst(first: Outcome, second: Outcome, order: 'A first' | 'B first') {
-      const settle: ((outcome: Outcome) => void)[] = [];
+  describe('model picks across picks, sessions, New chat and starts, as a table', () => {
+    type Verdict = 'accept' | 'refuse';
+    type Step =
+      | { pick: string }
+      | { newChat: true }
+      | { close: string }
+      | { start: string; model: string }
+      | { slowStart: string; model: string }
+      | { release: string }
+      | { settle: string; as: Verdict }
+      | { shows: true };
+    interface View {
+      models: Record<string, string | undefined>;
+      choice: string | undefined;
+    }
+
+    /**
+     * Runs the steps on a place whose session S1 starts on `base`. A pick's name is its model; a
+     * settle answers the pick of that name that is waiting. Resolves with the screen after each
+     * `shows` step, the screen at the end, how many requests are still waiting and how each pick
+     * settled for its caller.
+     */
+    async function run(steps: Step[]) {
+      const waiting: { model: string; answer: (verdict: Verdict) => void }[] = [];
       const { store } = fakeSidecar({
-        'session.setModel': () =>
+        'session.setModel': (params) =>
           new Promise((resolve, reject) => {
-            settle.push((outcome) => {
-              if (outcome === 'accept') resolve({});
-              else reject(new Error('cannot change the model'));
+            waiting.push({
+              model: (params as { model: string }).model,
+              answer: (verdict) => {
+                if (verdict === 'accept') resolve({});
+                else reject(new Error('cannot change the model'));
+              },
             });
           }),
       });
-      const id = await store.start({ ...START, model: 'sonnet' });
-      store.setConversation(START.cwd, id);
-      const picks = [store.chooseModel(START.cwd, 'haiku'), store.chooseModel(START.cwd, 'opus')];
-      const results = picks.map((pick) =>
-        pick.then(
-          () => 'ok',
-          () => 'refused',
+      const ids = new Map<string, string>();
+      const gates = new Map<string, () => void>();
+      const calls: Promise<unknown>[] = [];
+      const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+      const view = (): View => ({
+        models: Object.fromEntries(
+          [...ids].map(([name, id]) => [name, store.getSnapshot().sessions[id]?.startParams.model]),
         ),
-      );
-      // Both picks show at once: the last one is on screen while they are in flight.
-      expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
-      expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'opus' });
-      const outcomes = { A: first, B: second };
-      let settled = 0;
-      let between: string | undefined;
-      for (const name of order === 'A first' ? (['A', 'B'] as const) : (['B', 'A'] as const)) {
-        settle[name === 'A' ? 0 : 1]?.(outcomes[name]);
-        await Promise.resolve();
-        // While the other pick is still in flight the screen keeps showing the last pick.
-        if (settled === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-          between = store.getSnapshot().sessions[id]?.startParams.model;
-        }
-        settled += 1;
-      }
-      expect(await Promise.all(results)).toEqual([
-        first === 'accept' ? 'ok' : 'refused',
-        second === 'accept' ? 'ok' : 'refused',
-      ]);
-      return {
-        between,
-        model: store.getSnapshot().sessions[id]?.startParams.model,
         choice: store.getSnapshot().modelChoices[START.cwd],
-      };
+      });
+      const s1 = await store.start({ ...START, model: 'base' });
+      ids.set('S1', s1);
+      store.setConversation(START.cwd, s1);
+      const seen: View[] = [];
+      const outcomes: Record<string, 'ok' | 'refused'> = {};
+      for (const step of steps) {
+        if ('pick' in step) {
+          const pick = step.pick;
+          calls.push(
+            store.chooseModel(START.cwd, pick).then(
+              () => {
+                outcomes[pick] = 'ok';
+              },
+              () => {
+                outcomes[pick] = 'refused';
+              },
+            ),
+          );
+        } else if ('newChat' in step) {
+          store.setConversation(START.cwd, null);
+        } else if ('close' in step) {
+          await store.close(ids.get(step.close) ?? '');
+        } else if ('start' in step) {
+          ids.set(
+            step.start,
+            await store.startConversation(START.cwd, () =>
+              store.start({ ...START, model: step.model }),
+            ),
+          );
+        } else if ('slowStart' in step) {
+          const gate = new Promise<void>((resolve) => gates.set(step.slowStart, resolve));
+          calls.push(
+            store
+              .startConversation(START.cwd, async () => {
+                await gate;
+                return store.start({ ...START, model: step.model });
+              })
+              .then((id) => ids.set(step.slowStart, id)),
+          );
+        } else if ('release' in step) {
+          gates.get(step.release)?.();
+        } else if ('settle' in step) {
+          const at = waiting.findIndex((request) => request.model === step.settle);
+          waiting.splice(at, 1)[0]?.answer(step.as);
+        } else {
+          seen.push(view());
+        }
+        await flush();
+      }
+      await Promise.all(calls);
+      return { seen, final: view(), left: waiting.length, outcomes };
     }
 
-    it('ends on the confirmed model when both are refused, in either order', async () => {
-      for (const order of ['A first', 'B first'] as const) {
-        expect(await burst('refuse', 'refuse', order)).toEqual({
-          between: 'opus',
-          model: 'sonnet',
-          choice: undefined,
-        });
+    const verdicts: Verdict[] = ['accept', 'refuse'];
+    const finals = async (scenarios: Record<string, Step[]>) => {
+      const out: Record<string, unknown> = {};
+      for (const [name, steps] of Object.entries(scenarios)) {
+        const { final, left } = await run(steps);
+        out[name] = { ...final.models, choice: final.choice, left };
       }
+      return out;
+    };
+    const outcome = (models: Record<string, string>, choice: string | undefined) => ({
+      ...models,
+      choice,
+      left: 0,
     });
 
-    it('ends on B when A is refused and B accepted, in either order', async () => {
-      for (const order of ['A first', 'B first'] as const) {
-        expect(await burst('refuse', 'accept', order)).toEqual({
-          between: 'opus',
-          model: 'opus',
-          choice: 'opus',
-        });
-      }
+    it('shows the latest pick while picks are in flight', async () => {
+      const { seen } = await run([
+        { pick: 'A' },
+        { pick: 'B' },
+        { shows: true },
+        { settle: 'A', as: 'accept' },
+        { shows: true },
+        { settle: 'B', as: 'accept' },
+      ]);
+      expect(seen).toEqual([
+        { models: { S1: 'B' }, choice: 'B' },
+        { models: { S1: 'B' }, choice: 'B' },
+      ]);
     });
 
-    it('ends on A when A is accepted and B refused, in either order', async () => {
-      for (const order of ['A first', 'B first'] as const) {
-        expect(await burst('accept', 'refuse', order)).toEqual({
-          between: 'opus',
-          model: 'haiku',
-          choice: 'haiku',
-        });
+    it('settles two picks on one session by their numbers, in either settle order', async () => {
+      const ends = {
+        'refuse refuse': outcome({ S1: 'base' }, undefined),
+        'refuse accept': outcome({ S1: 'B' }, 'B'),
+        'accept refuse': outcome({ S1: 'A' }, 'A'),
+        'accept accept': outcome({ S1: 'B' }, 'B'),
+      } as const;
+      const got: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+      for (const a of verdicts) {
+        for (const b of verdicts) {
+          for (const order of ['A first', 'B first']) {
+            const shows: Step = { shows: true };
+            const settleA: Step = { settle: 'A', as: a };
+            const settleB: Step = { settle: 'B', as: b };
+            const name = `${a} ${b}, ${order}`;
+            const { final, left, seen, outcomes } = await run([
+              { pick: 'A' },
+              { pick: 'B' },
+              ...(order === 'A first' ? [settleA, shows, settleB] : [settleB, shows, settleA]),
+            ]);
+            got[name] = {
+              ...outcome(final.models as Record<string, string>, final.choice),
+              left,
+              seen,
+              outcomes,
+            };
+            expected[name] = {
+              ...ends[`${a} ${b}`],
+              // While one pick is in flight, the screen keeps showing the latest pick.
+              seen: [{ models: { S1: 'B' }, choice: 'B' }],
+              outcomes: {
+                A: a === 'accept' ? 'ok' : 'refused',
+                B: b === 'accept' ? 'ok' : 'refused',
+              },
+            };
+          }
+        }
       }
+      expect(got).toEqual(expected);
+    });
+
+    it('keeps a pick made on a closed session or with no session over an earlier one that settles late', async () => {
+      const scenarios: Record<string, Step[]> = {};
+      const expected: Record<string, unknown> = {};
+      for (const verdict of verdicts) {
+        scenarios[`closed, ${verdict}`] = [
+          { pick: 'A' },
+          { close: 'S1' },
+          { pick: 'B' },
+          { settle: 'A', as: verdict },
+        ];
+        expected[`closed, ${verdict}`] = outcome({ S1: 'B' }, 'B');
+        // After New chat the old session is reconciled to its own model, never the new pick.
+        scenarios[`new chat, ${verdict}`] = [
+          { pick: 'A' },
+          { newChat: true },
+          { pick: 'B' },
+          { settle: 'A', as: verdict },
+        ];
+        // With no other pick, a refusal after New chat puts the choice back as it was.
+        scenarios[`new chat alone, ${verdict}`] = [
+          { pick: 'A' },
+          { newChat: true },
+          { settle: 'A', as: verdict },
+        ];
+        expected[`new chat alone, ${verdict}`] =
+          verdict === 'accept' ? outcome({ S1: 'A' }, 'A') : outcome({ S1: 'base' }, undefined);
+        expected[`new chat, ${verdict}`] = outcome(
+          { S1: verdict === 'accept' ? 'A' : 'base' },
+          'B',
+        );
+      }
+      expect(await finals(scenarios)).toEqual(expected);
+    });
+
+    it('settles A on S1, New chat, B, S2 started on B, C on S2, whichever settles last', async () => {
+      const scenarios: Record<string, Step[]> = {};
+      const expected: Record<string, unknown> = {};
+      for (const a of verdicts) {
+        for (const c of verdicts) {
+          for (const order of ['A last', 'C last']) {
+            const settles: Step[] = [
+              { settle: 'A', as: a },
+              { settle: 'C', as: c },
+            ];
+            const name = `A ${a}, C ${c}, ${order}`;
+            scenarios[name] = [
+              { pick: 'A' },
+              { newChat: true },
+              { pick: 'B' },
+              { start: 'S2', model: 'B' },
+              { pick: 'C' },
+              ...(order === 'C last' ? settles : settles.reverse()),
+            ];
+            const s2 = c === 'accept' ? 'C' : 'B';
+            expected[name] = outcome({ S1: a === 'accept' ? 'A' : 'base', S2: s2 }, s2);
+          }
+        }
+      }
+      expect(await finals(scenarios)).toEqual(expected);
+    });
+
+    it('settles a session that starts on the shown pick while that pick is in flight', async () => {
+      const scenarios: Record<string, Step[]> = {};
+      const expected: Record<string, unknown> = {};
+      for (const a of verdicts) {
+        for (const c of verdicts) {
+          for (const order of ['A last', 'C last']) {
+            const settles: Step[] = [
+              { settle: 'A', as: a },
+              { settle: 'C', as: c },
+            ];
+            const name = `A ${a}, C ${c}, ${order}`;
+            scenarios[name] = [
+              { pick: 'A' },
+              { newChat: true },
+              { start: 'S2', model: 'A' },
+              { pick: 'C' },
+              ...(order === 'C last' ? settles : settles.reverse()),
+            ];
+            const s2 = c === 'accept' ? 'C' : 'A';
+            expected[name] = outcome({ S1: a === 'accept' ? 'A' : 'base', S2: s2 }, s2);
+          }
+        }
+      }
+      expect(await finals(scenarios)).toEqual(expected);
+    });
+
+    it('sends a pick made while the session was starting, and a newer pick wins over it', async () => {
+      const scenarios: Record<string, Step[]> = {};
+      const expected: Record<string, unknown> = {};
+      const start: Step[] = [
+        { newChat: true },
+        { slowStart: 'S2', model: 'base' },
+        { pick: 'B' },
+        { release: 'S2' },
+      ];
+      for (const b of verdicts) {
+        scenarios[`B ${b}`] = [...start, { settle: 'B', as: b }];
+        expected[`B ${b}`] = outcome(
+          { S1: 'base', S2: b === 'accept' ? 'B' : 'base' },
+          b === 'accept' ? 'B' : 'base',
+        );
+        for (const c of verdicts) {
+          for (const order of ['B last', 'C last']) {
+            const settles: Step[] = [
+              { settle: 'B', as: b },
+              { settle: 'C', as: c },
+            ];
+            const name = `B ${b}, C ${c}, ${order}`;
+            scenarios[name] = [
+              ...start,
+              { pick: 'C' },
+              ...(order === 'C last' ? settles : settles.reverse()),
+            ];
+            const s2 = c === 'accept' ? 'C' : b === 'accept' ? 'B' : 'base';
+            expected[name] = outcome({ S1: 'base', S2: s2 }, s2);
+          }
+        }
+      }
+      expect(await finals(scenarios)).toEqual(expected);
     });
   });
 
-  describe('a pick that skips a burst in flight', () => {
-    /** Pick A is in flight; `leave` closes the session or starts a new chat; then pick B. */
-    async function pickAfterLeaving(leave: 'close' | 'new chat', outcome: 'refuse' | 'accept') {
-      let settle: (outcome: 'refuse' | 'accept') => void = () => undefined;
-      const { store } = fakeSidecar({
-        'session.setModel': () =>
-          new Promise((resolve, reject) => {
-            settle = (result) => {
-              if (result === 'accept') resolve({});
-              else reject(new Error('cannot change the model'));
-            };
-          }),
-      });
+  it('records a model chosen during a start as resume params when the session is already closed', async () => {
+    const { store, calls } = fakeSidecar({ 'session.setModel': () => ({}) });
+    const starting = store.startConversation(START.cwd, async () => {
       const id = await store.start({ ...START, model: 'sonnet' });
-      store.setConversation(START.cwd, id);
-      const inFlight = store.chooseModel(START.cwd, 'haiku').catch(() => undefined);
-      if (leave === 'close') await store.close(id);
-      else store.setConversation(START.cwd, null);
-      await store.chooseModel(START.cwd, 'opus');
-      settle(outcome);
-      await inFlight;
-      return {
-        model: store.getSnapshot().sessions[id]?.startParams.model,
-        choice: store.getSnapshot().modelChoices[START.cwd],
-      };
-    }
-
-    it('keeps the newer pick when the earlier one is refused, after a close or New chat', async () => {
-      expect(await pickAfterLeaving('close', 'refuse')).toEqual({ model: 'opus', choice: 'opus' });
-      // After New chat the old session is left alone; only the place's choice counts.
-      expect((await pickAfterLeaving('new chat', 'refuse')).choice).toBe('opus');
+      await store.close(id);
+      return id;
     });
-
-    it('keeps the newer pick when the earlier one is accepted late', async () => {
-      expect(await pickAfterLeaving('close', 'accept')).toEqual({ model: 'opus', choice: 'opus' });
-      expect((await pickAfterLeaving('new chat', 'accept')).choice).toBe('opus');
-    });
-
-    it('does not touch a session the place has left', async () => {
-      expect((await pickAfterLeaving('new chat', 'refuse')).model).toBe('haiku');
-    });
+    await store.chooseModel(START.cwd, 'opus');
+    const id = await starting;
+    expect(calls.filter(([method]) => method === 'session.setModel')).toEqual([]);
+    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
+    expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'opus' });
   });
 
   it('keeps the old model when the open session refused the change', async () => {
