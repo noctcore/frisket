@@ -1,8 +1,11 @@
 import { useMemo } from 'react';
 
-import { type Block, parseMarkdown } from './markdown-parse.ts';
+import { type Block, parseMarkdownCached } from './markdown-parse.ts';
 
-/** A reply's blocks, read again only when its text changes (each streamed chunk does). */
+/**
+ * A reply's blocks. A streamed chunk reads only the reply's last section again; the blocks of
+ * earlier sections come back as the same objects, so their elements are not drawn again.
+ */
 export function useMarkdown(text: string): readonly Block[] {
-  return useMemo(() => parseMarkdown(text), [text]);
+  return useMemo(() => parseMarkdownCached(text), [text]);
 }
