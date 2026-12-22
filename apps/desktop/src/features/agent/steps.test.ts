@@ -139,7 +139,9 @@ describe('stepInput and stepOutput', () => {
       stepHasDetails(step('Bash', { command: ' ' }, null)),
       stepHasDetails(step('Bash', { command: 'ls' }, null)),
       stepHasDetails(step('Read', {}, { isError: false, content: 'ok' })),
-    ]).toEqual([false, false, false, true, true]);
+      stepHasDetails(step('Read', {}, { isError: false, content: '\u202E\u200F \u0007\u2066' })),
+      stepHasDetails(step('Bash', { command: '\u202E\u0000' }, null)),
+    ]).toEqual([false, false, false, true, true, false, false]);
   });
 
   it('reads only the head of a very long result', () => {
