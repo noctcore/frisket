@@ -109,8 +109,93 @@ const STYLESHEET_QUERY =
 /** `@plugin` or `@config`, also with spaces or escapes after the `@`. */
 const LOADS_MODULE = /@[\s\\]*(?:plugin|config)(?![\w-])/i;
 
-/** CSS comments, one left open included. */
-const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
+/**
+ * An at-word cut by a comment or an escape (`@plu/**\/gin`, `@/**\/plugin`, `@p\lugin`): Tailwind
+ * joins it, so it could read as `@plugin` while no text check sees the name whole. The two classes
+ * share no character, so the match cannot backtrack.
+ */
+const CUT_AT_WORD = /@[\s\\]*[a-z-]*(?:\\|\/\*)/i;
+
+/** Where the string opened at `start` closes; -1 when it does not close on its line. */
+function stringEnd(text: string, start: number): number {
+  const quote = text.charAt(start);
+  for (let index = start + 1; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (char === '\\') index += 1;
+    else if (char === quote) return index;
+    else if (char === '\n' || char === '\r') return -1;
+  }
+  return -1;
+}
+
+/** Where a bad string (one not closed on its line) ends: the tokenizer resumes at the line break. */
+function lineEnd(text: string, from: number): number {
+  for (let index = from; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (char === '\n' || char === '\r') return index;
+  }
+  return text.length;
+}
+
+/** Space, tab, line feed, carriage return or form feed (`NaN` past the end is none of them). */
+function isSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+}
+
+/**
+ * Where an unquoted `url(...)` that starts at `index` ends (just after its `)`), null when none
+ * starts there (a quoted one is read as a string), and -1 when it does not close or holds `/*`
+ * (the CSS toolchain and a comment scan read it differently, so it asks).
+ */
+function urlEnd(text: string, index: number): number | null {
+  if (text.slice(index, index + 4).toLowerCase() !== 'url(') return null;
+  let start = index + 4;
+  while (isSpace(text.charCodeAt(start))) start += 1;
+  if (text.charAt(start) === '"' || text.charAt(start) === "'") return null;
+  const end = text.indexOf(')', start);
+  return end === -1 || text.slice(start, end).includes('/*') ? -1 : end + 1;
+}
+
+/**
+ * The stylesheet with its comments removed, read as Tailwind reads it: a quoted string and an
+ * unquoted `url(...)` hide a `/*` from it. Null when a comment does not close or an unquoted
+ * `url(` holds `/*` or does not close. One pass, so hostile input stays linear.
+ */
+function withoutComments(text: string): string | null {
+  const kept: string[] = [];
+  let from = 0;
+  let index = 0;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '/' && text.charAt(index + 1) === '*') {
+      const end = text.indexOf('*/', index + 2);
+      if (end === -1) return null;
+      kept.push(text.slice(from, index));
+      from = index = end + 2;
+    } else if (char === '"' || char === "'") {
+      const end = stringEnd(text, index);
+      index = end === -1 ? lineEnd(text, index) : end + 1;
+    } else if (char === '\\') {
+      index += 2;
+    } else if (char === 'u' || char === 'U') {
+      const end = urlEnd(text, index);
+      if (end === -1) return null;
+      index = end ?? index + 1;
+    } else {
+      index += 1;
+    }
+  }
+  kept.push(text.slice(from));
+  return kept.join('');
+}
+
+/** True when the stylesheet names a module for Tailwind to load, or cannot be read plainly. */
+function loadsModule(code: string): boolean {
+  const bare = withoutComments(code);
+  return (
+    bare === null || CUT_AT_WORD.test(code) || LOADS_MODULE.test(code) || LOADS_MODULE.test(bare)
+  );
+}
 
 /**
  * Why the dev server refuses to compile module `id` holding `code`, or null when it may. A
@@ -129,7 +214,7 @@ export function stylesheetRefusal(id: string, code: string): string | null {
   if (!STYLESHEET_PATH.test(path) && !pageProxy) {
     return `Frisket refused ${id}: only stylesheet files are compiled as CSS.`;
   }
-  if (LOADS_MODULE.test(code) || LOADS_MODULE.test(code.replace(CSS_COMMENT, ''))) {
+  if (loadsModule(code)) {
     return `Frisket refused ${id}: @plugin and @config load code in Node, so the dev server does not compile them.`;
   }
   return null;

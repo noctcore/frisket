@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest';
 
 import { frisketPlugins, stylesheetRefusal } from '#landing-plugins';
 
+/** A comment opener inside a string or an unquoted url must not hide the at-rule that follows. */
+const STRING_PAYLOADS = [
+  '.a{content:"/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}',
+  '.a{content:"/*"} @/**/plugin "./evil.js";',
+  '.a{content:"/*"} @plu/**/gin "./evil.js";\n.b{content:"*/"}',
+  ".a{content:'/*'}\n@/**/plugin \"./evil.js\";\n.b{content:'*/'}",
+  '.a{content:"\\"/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}',
+  '.a{content:"\n/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}',
+  '.a{background:url(/*)}\n@/**/plugin "./evil.js";\n.b{background:url(*/)}',
+  '.a{background:url(/*)}\n@plugin "./evil.js";\n.b{background:url(*/)}',
+  '.a{content:"/*"}\n@/**/config "./evil.js";\n.b{content:"*/"}',
+  '.a { color: red; } /* never closed',
+];
+
 const PLUGIN = '@import "tailwindcss";\n@plugin "./evil.js";';
 
 describe('the dev server stylesheet guard', () => {
@@ -47,11 +61,37 @@ describe('the dev server stylesheet guard', () => {
       '@plu/**/gin "./evil.js";',
       '@ plugin "./evil.js";',
       '@\\\nconfig "./evil.js";',
+      '@p\\lugin "./evil.js";',
+      '@/* a */plugin "./evil.js";',
+      ...STRING_PAYLOADS,
     ]) {
       expect(stylesheetRefusal('/app/src/styles/a.css', code), code).toMatch(/@plugin and @config/);
     }
     expect(stylesheetRefusal('/app/index.html?html-proxy&direct&index=0.css', PLUGIN)).toMatch(
       /@plugin and @config/,
     );
+  });
+
+  it('compiles a stylesheet whose strings and comments hide no at-rule', () => {
+    for (const code of [
+      '.a { content: "/*"; } .b { content: "*/"; }',
+      '.a { background: url(./x.png); } /* @ plain */ .b { color: red; }',
+      '@scope (.card) { img { border: 0; } } @starting-style { .a { opacity: 0; } }',
+    ]) {
+      expect(stylesheetRefusal('/app/src/styles/a.css', code), code).toBeNull();
+    }
+  });
+
+  it('judges a stylesheet of a megabyte of hostile text quickly', () => {
+    const size = 500_000;
+    const hostile = [
+      '/*'.repeat(size),
+      '"'.repeat(size),
+      'url('.repeat(size),
+      `@${' '.repeat(size)}`,
+    ];
+    const start = performance.now();
+    for (const code of hostile) stylesheetRefusal('/app/src/styles/a.css', code);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
