@@ -286,12 +286,15 @@ export class ClaudeSession extends ProviderSession {
     const done = new Promise<void>((resolve) => {
       ended = resolve;
     });
+    const options = await this.buildOptions(abortController, context);
+    // A stop that came while the skills were being prepared ends the turn before a query starts.
+    if (context.signal.aborted) return { reason: 'completed' };
     const stream = this.queryFn({
       prompt:
         input.images === undefined || input.images.length === 0
           ? input.text
           : promptWithImages(input, done),
-      options: await this.buildOptions(abortController, context),
+      options,
     });
     const running = { turnId: context.turnId, stream };
     this.running = running;

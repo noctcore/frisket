@@ -33,10 +33,13 @@ const session = new ClaudeSession({
   timeouts: { interruptMs: 60_000, disposeMs: 60_000 },
 });
 session.send({ text: 'go' });
-// Shutdown inside the SDK's grace window: the abort has not turned into a signal yet.
-void session.close();
+// Shutdown inside the SDK's grace window: the abort has not turned into a signal yet. The close
+// waits until the query has started (a turn stopped before it starts never spawns a child).
+setTimeout(() => {
+  void session.close();
+}, 100);
 setTimeout(() => {
   // The sidecar's shutdown deadline ends in `process.exit`; that exit is what this fixture tests.
   // eslint-disable-next-line noctcore-code-quality/no-process-exit
   process.exit(0);
-}, 300);
+}, 400);
