@@ -107,7 +107,7 @@ const STYLESHEET_QUERY =
   /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|sss)(?![a-z0-9])|lang\./i;
 
 /** `@plugin` or `@config`, also with spaces or escapes after the `@`. */
-const LOADS_MODULE = /@(?:\s|\\)*(?:plugin|config)(?![\w-])/i;
+const LOADS_MODULE = /@[\s\\]*(?:plugin|config)(?![\w-])/i;
 
 /** CSS comments, one left open included. */
 const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
