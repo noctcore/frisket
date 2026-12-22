@@ -588,28 +588,59 @@ export function splitSections(text: string): string[] {
 /** Sections already read, newest last; old ones fall out so memory stays bounded. */
 const SECTION_CACHE = new Map<string, readonly Block[]>();
 const CACHE_SECTIONS = 256;
-const CACHE_LARGEST = 200_000;
+/** A longer section is read again each time rather than kept. */
+const CACHE_LARGEST = 64_000;
+
+/** How many sections the cache holds (for tests). */
+export function cachedSections(): number {
+  return SECTION_CACHE.size;
+}
+
+function remember(section: string, blocks: readonly Block[]): void {
+  if (section.length > CACHE_LARGEST) return;
+  SECTION_CACHE.set(section, blocks);
+  const oldest = SECTION_CACHE.keys().next();
+  if (SECTION_CACHE.size > CACHE_SECTIONS && oldest.done !== true) {
+    SECTION_CACHE.delete(oldest.value);
+  }
+}
+
+/** Whether the blocks end in a code fence that has not closed: the section cut inside it. */
+function endsOpen(blocks: readonly Block[]): boolean {
+  const last = blocks.at(-1);
+  return last?.kind === 'code' && !last.closed;
+}
 
 /**
  * `parseMarkdown`, reading only sections it has not seen. A section seen before gives back the
- * very same block objects, so the renderer can skip every block that did not change.
+ * very same block objects, so the renderer can skip every block that did not change. Only
+ * sections followed by another are kept: the last one is still growing while a reply streams.
+ * A section that ends inside an open fence (the cut misread a fence the parser reads otherwise)
+ * is read again together with the next one, so the result always equals `parseMarkdown`.
  */
 export function parseMarkdownCached(text: string): readonly Block[] {
-  return splitSections(text).flatMap((section) => {
-    const known = SECTION_CACHE.get(section);
+  const sections = splitSections(text);
+  const out: Block[] = [];
+  let pending = '';
+  sections.forEach((section, index) => {
+    const chunk = pending === '' ? section : `${pending}\n${section}`;
+    const last = index === sections.length - 1;
+    const known = last ? undefined : SECTION_CACHE.get(chunk);
     if (known !== undefined) {
-      SECTION_CACHE.delete(section);
-      SECTION_CACHE.set(section, known);
-      return known;
+      SECTION_CACHE.delete(chunk);
+      SECTION_CACHE.set(chunk, known);
+      out.push(...known);
+      pending = '';
+      return;
     }
-    const blocks = parseMarkdown(section);
-    if (section.length <= CACHE_LARGEST) {
-      SECTION_CACHE.set(section, blocks);
-      const oldest = SECTION_CACHE.keys().next();
-      if (SECTION_CACHE.size > CACHE_SECTIONS && oldest.done !== true) {
-        SECTION_CACHE.delete(oldest.value);
-      }
+    const blocks = parseMarkdown(chunk);
+    if (!last && endsOpen(blocks)) {
+      pending = chunk;
+      return;
     }
-    return blocks;
+    if (!last) remember(chunk, blocks);
+    out.push(...blocks);
+    pending = '';
   });
+  return out;
 }

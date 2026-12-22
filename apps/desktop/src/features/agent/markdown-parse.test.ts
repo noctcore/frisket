@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type Block,
   inlineText,
+  cachedSections,
   MAX_CELLS,
   parseInline,
   parseMarkdown,
@@ -225,5 +226,23 @@ describe('parseMarkdownCached', () => {
       first.slice(0, -1).every((block, index) => block === next[index]),
       first.at(-1) === next.at(-1),
     ]).toEqual([true, false]);
+  });
+
+  it('reads a cut that falls inside a fence the same as the whole reply', () => {
+    const tricky = [
+      'a|b\n-|-\n```x|y\n\nP\n```\ncode\n\nmore code\n```',
+      '- a\n  ```\n\n```\nreal code\n\nstill code\n```',
+    ];
+    expect(tricky.map((text) => parseMarkdownCached(text))).toEqual(
+      tricky.map((text) => parseMarkdown(text)),
+    );
+  });
+
+  it('keeps no copy of the section still streaming, so the cache stays small', () => {
+    const before = cachedSections();
+    const paragraph = 'word '.repeat(40_000);
+    for (let end = 40; end <= paragraph.length; end += 4000)
+      parseMarkdownCached(paragraph.slice(0, end));
+    expect(cachedSections()).toBe(before);
   });
 });
