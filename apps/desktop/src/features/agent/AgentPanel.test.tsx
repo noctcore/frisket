@@ -35,6 +35,7 @@ function setup(
   failStarts: readonly number[] = [],
   projectId?: string,
   settings: Settings | 'loading' = DEFAULT_SETTINGS,
+  switchModel = true,
 ) {
   let startCalls = 0;
   let releaseStart: () => void = () => undefined;
@@ -54,6 +55,24 @@ function setup(
   let refuse = refuseSend;
   const answers: Partial<Record<MethodName, () => unknown>> = {
     'providers.models': () => ({ models: MODELS }),
+    'providers.list': () => ({
+      providers: [
+        {
+          providerId: 'claude',
+          displayName: 'Claude',
+          capabilities: {
+            streaming: true,
+            interrupt: true,
+            resume: true,
+            fileEdits: true,
+            costReporting: true,
+            images: true,
+            permissions: true,
+            switchModel,
+          },
+        },
+      ],
+    }),
     'settings.get': () =>
       settings === 'loading' ? new Promise(() => undefined) : { settings, recovery: null },
     'session.start': async () => {
@@ -73,6 +92,7 @@ function setup(
     'session.close': () => ({}),
     'session.permission-reply': () => ({}),
     'session.setPermissionMode': () => ({}),
+    'session.setModel': () => ({}),
   };
   const transport: SidecarTransport = {
     name: 'test',
@@ -240,7 +260,7 @@ describe('AgentPanel', () => {
     ]);
     const model = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
     expect(model.value).toBe('opus');
-    expect(model.disabled).toBe(true);
+    expect(model.disabled).toBe(false);
     expect(peekFirstModel('picked')).toBeNull();
   });
 
@@ -457,16 +477,74 @@ describe('AgentPanel', () => {
     });
   });
 
-  it('locks the model once a conversation starts and frees it on a new chat', async () => {
-    const { ask, user } = setup();
+  it('changes the model of a running chat from the next message, keeping the choice', async () => {
+    const { ask, user, push, sent, answers } = setup();
     const model = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    await ask('Hello');
+    expect(model.disabled).toBe(false);
+    const started = { ...turn(RECORDINGS.completed, 1)[0], model: 'sonnet' } as SessionEvent;
+    push([started]);
+    // A turn is running on Sonnet: the pick goes to the session at once, the note says when it counts.
     await user.selectOptions(model, 'opus');
+    expect(sent('session.setModel')).toEqual([
+      ['session.setModel', { sessionId: RECORDED_SESSION, model: 'opus' }],
+    ]);
     expect(model.value).toBe('opus');
+    expect((await screen.findByText('Used from your next message')).id).toBe('model-note');
+    expect(model.getAttribute('aria-describedby')).toBe('model-note');
+    // The running turn is untouched and ends normally; the note goes with it.
+    push(turn(RECORDINGS.completed, 1).slice(1));
+    await waitFor(() => {
+      expect(screen.queryByText('Used from your next message')).toBeNull();
+    });
+    expect(model.value).toBe('opus');
+    // The next message does not start another session, and New chat starts with the kept choice.
+    answers['session.start'] = () => ({ sessionId: 'second' });
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(model.value).toBe('opus');
+    await user.type(screen.getByRole('textbox', { name: 'Message the agent' }), 'Again');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.start')).toHaveLength(2);
+    });
+    expect(sent('session.start')[1]?.[1]).toMatchObject({ model: 'opus' });
+  });
+
+  it('keeps the model on a refused change and shows why', async () => {
+    const { ask, user, answers } = setup();
+    const model = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    await ask('Hello');
+    answers['session.setModel'] = () => {
+      throw new Error('claude cannot change the model of a running chat');
+    };
+    await user.selectOptions(model, 'opus');
+    expect(
+      await screen.findByText('claude cannot change the model of a running chat'),
+    ).toBeTruthy();
+    expect(model.value).toBe('sonnet');
+  });
+
+  it('holds the model with a visible reason when the provider cannot switch', async () => {
+    const { ask } = setup(CWD, null, null, false, [], undefined, DEFAULT_SETTINGS, false);
+    const model = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    await waitFor(() => {
+      expect(model.disabled).toBe(false);
+    });
     await ask('Hello');
     expect(model.disabled).toBe(true);
-    await user.click(screen.getByRole('button', { name: 'New chat' }));
-    expect(model.disabled).toBe(false);
-    expect(screen.getByText('Ask for a change to this site.')).toBeTruthy();
+    expect(screen.getByText('Fixed for this chat').id).toBe('model-note');
+    expect(model.getAttribute('aria-describedby')).toBe('model-note');
+  });
+
+  it('says in the transcript where a turn switched to another model', async () => {
+    const { ask, push, conversation } = setup();
+    await screen.findByRole('combobox', { name: 'Model' });
+    await ask('Hello');
+    const first = turn(RECORDINGS.completed, 1);
+    push([{ ...first[0], model: 'sonnet' } as SessionEvent, ...first.slice(1)]);
+    const second = turn(RECORDINGS.completed, 2);
+    push([{ ...second[0], model: 'opus' } as SessionEvent, ...second.slice(1)]);
+    expect(within(conversation()).getByText('Switched to Opus').tagName).toBe('P');
   });
 
   it('starts the chat in the mode its menu shows, the settings default until changed', async () => {

@@ -103,9 +103,37 @@ export class SessionStore {
     this.dispatch({ type: 'conversation-set', key, sessionId });
   }
 
-  /** Choose the model the next conversation at `key` starts with. */
-  chooseModel(key: string, model: string): void {
+  /**
+   * Choose the model of the chat at `key`: the next conversation starts with it, and an open
+   * session switches to it from its next turn (a running turn keeps its model). The open session
+   * changes first; the choice is kept only once it did, so a provider that refuses shows nothing
+   * new and the error reaches the caller. A closed session only takes it as its resume params.
+   */
+  async chooseModel(key: string, model: string): Promise<void> {
+    const sessionId = this.state.conversations[key];
+    const session = sessionId === undefined ? undefined : this.state.sessions[sessionId];
+    if (session !== undefined) {
+      if (session.status !== 'closed') await this.client.setModel(session.sessionId, model);
+      this.dispatch({ type: 'session-model-set', sessionId: session.sessionId, model });
+    }
     this.dispatch({ type: 'model-chosen', key, model });
+  }
+
+  /**
+   * A model chosen while the session was starting never reached it: send it now, so the chip and
+   * the session agree. A refusal leaves the session on the model it started with, which the chip
+   * then shows (it reads the session's own model).
+   */
+  private async sendChosenModel(key: string, sessionId: string): Promise<void> {
+    const chosen = this.state.modelChoices[key];
+    const started = this.state.sessions[sessionId]?.startParams.model;
+    if (chosen === undefined || chosen === started) return;
+    try {
+      await this.client.setModel(sessionId, chosen);
+      this.dispatch({ type: 'session-model-set', sessionId, model: chosen });
+    } catch {
+      // The session keeps the model it started with.
+    }
   }
 
   /**
@@ -159,6 +187,7 @@ export class SessionStore {
         async (sessionId) => {
           this.dispatch({ type: 'conversation-set', key, sessionId });
           await this.sendChosenMode(key, sessionId);
+          await this.sendChosenModel(key, sessionId);
           return sessionId;
         },
         (error: unknown) => {
