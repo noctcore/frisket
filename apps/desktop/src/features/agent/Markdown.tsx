@@ -13,11 +13,12 @@ function Caret() {
 }
 
 /**
- * A link from a reply. It is a button with no address, so neither a click, a middle click nor
- * the webview's own context menu can take the app window to it: only an https address opens,
- * in the system browser, on a click or Enter. The host shows beside the words (unless they
- * already name it) and the full address is in the title, so it is plain where it goes. Any other
- * target (a relative path, mailto, javascript and the like) shows its words as plain text.
+ * A link from a reply. It carries no address in the page (a span with the link role, not an
+ * anchor), so neither a click, a middle click nor the webview's own context menu can take the
+ * app window to it: only an https address opens, in the system browser, on a click or Enter. It
+ * flows with the line like any text. The host shows beside the words (unless they already name
+ * it) and the full address is in the title, so it is plain where it goes. Any other target (a
+ * relative path, mailto, javascript and the like) shows its words as plain text.
  */
 function ReplyLink({
   href,
@@ -30,15 +31,22 @@ function ReplyLink({
 }) {
   if (href === null) return <span>{children}</span>;
   const host = new URL(href).host;
+  const open = () => {
+    // The native side refuses anything but https; a refusal leaves the page as it is.
+    openExternal(href).catch(() => undefined);
+  };
   return (
-    <button
-      type="button"
+    <span
+      role="link"
+      tabIndex={0}
       title={href}
-      onClick={() => {
-        // The native side refuses anything but https; a refusal leaves the page as it is.
-        openExternal(href).catch(() => undefined);
+      onClick={open}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        open();
       }}
-      className="focus-ring inline rounded-sm text-left wrap-anywhere text-ink"
+      className="focus-ring cursor-pointer rounded-sm wrap-anywhere text-ink"
     >
       <span className="underline decoration-ctl underline-offset-2 hover:decoration-ink">
         {children}
@@ -46,7 +54,7 @@ function ReplyLink({
       {label.includes(host) ? null : <span className="ml-1 text-sm text-ink-3">{host}</span>}
       <ArrowUpRight aria-hidden="true" className="ml-px inline size-3 align-[-1px] text-ink-3" />
       <span className="sr-only"> (opens in your browser)</span>
-    </button>
+    </span>
   );
 }
 

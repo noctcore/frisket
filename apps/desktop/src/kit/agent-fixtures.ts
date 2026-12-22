@@ -41,7 +41,7 @@ export function Hero({ site }: { readonly site: Site }) {
 
 > The screenshot you linked (${LONG_URL}) shows the old button.
 
-See the [contrast notes](https://example.com/contrast) and the [local file](src/sections/Hero.tsx). A tag like <script>alert(1)</script> stays text.
+See the [contrast notes](https://example.com/contrast) and the [local file](src/sections/Hero.tsx). A tag like <script>alert(1)</script> stays text. The [guide to contrast ratios, tap target sizes and readable line lengths on small screens](https://docs.example.org/guides/contrast) explains the numbers.
 
 \`\`\`frisket-next
 Check the hero on the phone proof
