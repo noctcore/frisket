@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { useStickToBottom } from './ScrollToLatest.hooks.ts';
 import { ScrollToLatest } from './ScrollToLatest.tsx';
@@ -58,5 +58,43 @@ describe('ScrollToLatest', () => {
       null,
       1400,
     ]);
+  });
+
+  it('lets the person scroll up again with the wheel mid-glide, with no scrollend', async () => {
+    const user = userEvent.setup();
+    render(<List items={3} />);
+    const list = screen.getByRole('region', { name: 'List' });
+    size(list, 1000, 200);
+    list.scrollTop = 100;
+    list.dispatchEvent(new Event('scroll'));
+    await user.click(await screen.findByRole('button', { name: 'Jump to latest' }));
+    list.dispatchEvent(new Event('wheel'));
+    list.scrollTop = 300;
+    list.dispatchEvent(new Event('scroll'));
+    const jump = await screen.findByRole('button', { name: 'Jump to latest' });
+    expect([jump.textContent, list.scrollTop]).toEqual(['Jump to latest', 300]);
+  });
+
+  it('stops ignoring scroll events a second after the glide began', () => {
+    vi.useFakeTimers();
+    try {
+      render(<List items={3} />);
+      const list = screen.getByRole('region', { name: 'List' });
+      size(list, 1000, 200);
+      list.scrollTop = 100;
+      act(() => {
+        list.dispatchEvent(new Event('scroll'));
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }));
+      vi.advanceTimersByTime(1000);
+      list.scrollTop = 300;
+      act(() => {
+        list.dispatchEvent(new Event('scroll'));
+      });
+      const jump = screen.getByRole('button', { name: 'Jump to latest' });
+      expect([jump.textContent, list.scrollTop]).toEqual(['Jump to latest', 300]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
