@@ -300,7 +300,12 @@ async function readPlanned(file: Planned): Promise<Buffer | null> {
   }
 }
 
-async function removeStale(cache: string, keep: string, now: number): Promise<void> {
+async function removeStale(
+  cache: string,
+  keep: string,
+  now: number,
+  inUse: ReadonlySet<string>,
+): Promise<void> {
   let entries: string[];
   try {
     entries = await readdir(cache);
@@ -312,6 +317,7 @@ async function removeStale(cache: string, keep: string, now: number): Promise<vo
     if ((!isPlugin && !entry.startsWith('building-')) || entry === keep) continue;
     try {
       const path = join(cache, entry);
+      if (inUse.has(path)) continue;
       const info = await stat(path);
       if (now - info.mtimeMs > (isPlugin ? STALE_MS : STALE_BUILD_MS)) {
         await rm(path, { recursive: true, force: true });
@@ -347,8 +353,9 @@ const isMarkdown = (path: string): boolean => path.toLowerCase().endsWith('.md')
 
 /**
  * Builds the copy in a temp folder and moves it to `finalDir`. Returns the folder to use: that
- * one, or the temp folder itself when the move keeps failing (it is then used in place for this
- * turn), or null when no skill came through.
+ * one, or the temp folder itself when the move keeps failing (it is then used in place and kept
+ * in the reuse map, so later turns neither rebuild it nor wait through the backoff again; it is
+ * touched on reuse and never removed while in the map), or null when no skill came through.
  */
 async function build(
   files: Planned[],
@@ -394,6 +401,8 @@ async function build(
           log(`skill ${skillName} left out: ${clean.reason}`);
           continue;
         }
+        for (const key of clean.skipped)
+          log(`skill ${skillName}: ${key} left out, it is not well-formed text`);
         out = Buffer.from(clean.text, 'utf8');
       } else if (isMarkdown(file.to)) {
         out = Buffer.from(stripInlineShell(content.toString('utf8')), 'utf8');
@@ -416,7 +425,7 @@ async function build(
         return finalDir;
       }
       log(
-        `skills copy could not be moved into place (${error instanceof Error ? error.message : 'unknown'}); using it where it was built`,
+        `skills copy could not be moved into place (${error instanceof Error ? error.message : 'unknown'}); using it where it was built until the folder changes or ${String(REUSE_MS / 60_000)} minutes pass`,
       );
       return temp;
     }
@@ -463,6 +472,8 @@ async function load(input: UserSkillsInput): Promise<string | null> {
     now - last.at < REUSE_MS &&
     (await statOrNull(last.plugin)) !== null
   ) {
+    // Touched so a copy a long session still uses is never taken for stale.
+    await utimes(last.plugin, new Date(now), new Date(now)).catch(() => undefined);
     return last.plugin;
   }
   const homeReal = await realOrNull(homeOf(input));
@@ -486,7 +497,8 @@ async function load(input: UserSkillsInput): Promise<string | null> {
   }
   if (plugin === null) return null;
   reuse.set(`${cache}\0${root}`, { fingerprint, plugin, at: now });
-  await removeStale(cache, `plugin-${key}`, now);
+  const inUse = new Set([...reuse.values()].map((entry) => entry.plugin));
+  await removeStale(cache, `plugin-${key}`, now, inUse);
   return plugin;
 }
 
