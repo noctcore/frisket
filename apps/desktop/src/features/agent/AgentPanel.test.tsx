@@ -209,7 +209,13 @@ describe('AgentPanel', () => {
     expect(sent('session.start')).toEqual([
       [
         'session.start',
-        { providerId: 'claude', cwd: CWD, systemPrompt: AGENT_SYSTEM_PROMPT, model: 'sonnet' },
+        {
+          providerId: 'claude',
+          cwd: CWD,
+          systemPrompt: AGENT_SYSTEM_PROMPT,
+          model: 'sonnet',
+          permissionMode: 'ask-before-shell',
+        },
       ],
     ]);
   });
