@@ -352,6 +352,49 @@ describe('SessionStore', () => {
     });
   });
 
+  describe('a pick that skips a burst in flight', () => {
+    /** Pick A is in flight; `leave` closes the session or starts a new chat; then pick B. */
+    async function pickAfterLeaving(leave: 'close' | 'new chat', outcome: 'refuse' | 'accept') {
+      let settle: (outcome: 'refuse' | 'accept') => void = () => undefined;
+      const { store } = fakeSidecar({
+        'session.setModel': () =>
+          new Promise((resolve, reject) => {
+            settle = (result) => {
+              if (result === 'accept') resolve({});
+              else reject(new Error('cannot change the model'));
+            };
+          }),
+      });
+      const id = await store.start({ ...START, model: 'sonnet' });
+      store.setConversation(START.cwd, id);
+      const inFlight = store.chooseModel(START.cwd, 'haiku').catch(() => undefined);
+      if (leave === 'close') await store.close(id);
+      else store.setConversation(START.cwd, null);
+      await store.chooseModel(START.cwd, 'opus');
+      settle(outcome);
+      await inFlight;
+      return {
+        model: store.getSnapshot().sessions[id]?.startParams.model,
+        choice: store.getSnapshot().modelChoices[START.cwd],
+      };
+    }
+
+    it('keeps the newer pick when the earlier one is refused, after a close or New chat', async () => {
+      expect(await pickAfterLeaving('close', 'refuse')).toEqual({ model: 'opus', choice: 'opus' });
+      // After New chat the old session is left alone; only the place's choice counts.
+      expect((await pickAfterLeaving('new chat', 'refuse')).choice).toBe('opus');
+    });
+
+    it('keeps the newer pick when the earlier one is accepted late', async () => {
+      expect(await pickAfterLeaving('close', 'accept')).toEqual({ model: 'opus', choice: 'opus' });
+      expect((await pickAfterLeaving('new chat', 'accept')).choice).toBe('opus');
+    });
+
+    it('does not touch a session the place has left', async () => {
+      expect((await pickAfterLeaving('new chat', 'refuse')).model).toBe('haiku');
+    });
+  });
+
   it('keeps the old model when the open session refused the change', async () => {
     const { store } = fakeSidecar({
       'session.setModel': () => {

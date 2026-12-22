@@ -36,6 +36,8 @@ export class SessionStore {
     {
       pending: number;
       confirmed: { model: string | null; choice: string | null };
+      /** A later pick skipped the burst (the session closed or was left), so it stays the answer. */
+      frozen: boolean;
     }
   >();
   /** Bumped each time the sidecar process goes away, to spot a start that raced a restart. */
@@ -128,6 +130,7 @@ export class SessionStore {
     const open = session !== undefined && session.status !== 'closed';
     const burst = this.modelBursts.get(key) ?? {
       pending: 0,
+      frozen: false,
       confirmed: {
         model: session?.startParams.model ?? null,
         choice: this.state.modelChoices[key] ?? null,
@@ -137,21 +140,33 @@ export class SessionStore {
       this.dispatch({ type: 'session-model-set', sessionId: session.sessionId, model });
     }
     this.dispatch({ type: 'model-chosen', key, model });
-    if (!open) return;
+    if (!open) {
+      // A pick that skips the burst is newer than every pick still in flight: it is the mark the
+      // burst settles on, and no earlier pick that is accepted late may move it back.
+      const earlier = this.modelBursts.get(key);
+      if (earlier !== undefined) {
+        earlier.confirmed = { model, choice: model };
+        earlier.frozen = true;
+      }
+      return;
+    }
     burst.pending += 1;
     this.modelBursts.set(key, burst);
     try {
       await this.client.setModel(session.sessionId, model);
-      burst.confirmed = { model, choice: model };
+      if (!burst.frozen) burst.confirmed = { model, choice: model };
     } finally {
       burst.pending -= 1;
       if (burst.pending === 0) {
         this.modelBursts.delete(key);
-        this.dispatch({
-          type: 'session-model-set',
-          sessionId: session.sessionId,
-          model: burst.confirmed.model,
-        });
+        // Not on a session the place has left (New chat): its model is no longer on screen.
+        if (this.state.conversations[key] === session.sessionId) {
+          this.dispatch({
+            type: 'session-model-set',
+            sessionId: session.sessionId,
+            model: burst.confirmed.model,
+          });
+        }
         this.dispatch({ type: 'model-chosen', key, model: burst.confirmed.choice });
       }
     }
