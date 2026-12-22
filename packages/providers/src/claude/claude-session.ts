@@ -198,7 +198,7 @@ export type ClaudeSessionInit = SessionInit & {
    * A plugin folder that holds only the person's installed skills (see `prepareUserSkills`), or
    * null for none. Read at each turn, so skills installed meanwhile reach the next one.
    */
-  readonly userSkills?: () => string | null;
+  readonly userSkills?: () => Promise<string | null>;
 };
 
 /** True for the CLI's answer to a resume of a session it does not have. */
@@ -220,7 +220,7 @@ export class ClaudeSession extends ProviderSession {
   private readonly launch: Launch;
   private readonly queryFn: QueryFn;
   private readonly env: Readonly<Record<string, string>>;
-  private readonly userSkills: () => string | null;
+  private readonly userSkills: () => Promise<string | null>;
   private sdkSessionId: string | null;
   /** True until a turn that resumed `resumeSessionId` got an answer, so a stale id is caught. */
   private resumeUnconfirmed: boolean;
@@ -240,7 +240,7 @@ export class ClaudeSession extends ProviderSession {
     this.launch = init.launch;
     this.queryFn = init.query;
     this.env = init.env;
-    this.userSkills = init.userSkills ?? (() => null);
+    this.userSkills = init.userSkills ?? (() => Promise.resolve(null));
     this.sdkSessionId = init.options.resumeSessionId ?? null;
     this.resumeUnconfirmed = this.sdkSessionId !== null;
   }
@@ -291,7 +291,7 @@ export class ClaudeSession extends ProviderSession {
         input.images === undefined || input.images.length === 0
           ? input.text
           : promptWithImages(input, done),
-      options: this.buildOptions(abortController, context),
+      options: await this.buildOptions(abortController, context),
     });
     const running = { turnId: context.turnId, stream };
     this.running = running;
@@ -426,9 +426,12 @@ export class ClaudeSession extends ProviderSession {
     return child;
   };
 
-  private buildOptions(abortController: AbortController, context: TurnContext): Options {
+  private async buildOptions(
+    abortController: AbortController,
+    context: TurnContext,
+  ): Promise<Options> {
     const { cwd, model, systemPrompt } = this.options;
-    const skills = this.userSkills();
+    const skills = await this.userSkills();
     return {
       cwd,
       abortController,
@@ -446,6 +449,8 @@ export class ClaudeSession extends ProviderSession {
       spawnClaudeCodeProcess: this.spawnCli,
       includePartialMessages: true,
       settingSources: [],
+      // Inline `!` commands in a skill's text are never run; the CLI replaces them with a note.
+      settings: { disableSkillShellExecution: true },
       // Only skills: the plugin is a Frisket-owned copy with no hooks, agents or MCP files.
       ...(skills === null
         ? {}

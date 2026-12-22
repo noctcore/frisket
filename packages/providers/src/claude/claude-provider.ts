@@ -42,6 +42,8 @@ export interface ClaudeProviderDeps {
    * skills. The person's `~/.claude/skills` (or under `CLAUDE_CONFIG_DIR`) is only read.
    */
   readonly userSkillsCacheDir?: string;
+  /** Told why a turn got no skills when loading them failed. */
+  readonly log?: (message: string) => void;
   /** Validates an override before use. For tests; the real check reads the file system. */
   readonly checkExecutable?: typeof checkExecutable;
 }
@@ -92,6 +94,7 @@ export class ClaudeProvider extends AgentProvider {
   private readonly claudePath: () => string | null;
   private readonly check: typeof checkExecutable;
   private readonly userSkillsCacheDir: string | null;
+  private readonly log: ((message: string) => void) | undefined;
   private executablePath: string | null = null;
 
   constructor(deps: ClaudeProviderDeps = {}) {
@@ -105,6 +108,7 @@ export class ClaudeProvider extends AgentProvider {
     this.claudePath = deps.claudePath ?? (() => null);
     this.check = deps.checkExecutable ?? checkExecutable;
     this.userSkillsCacheDir = deps.userSkillsCacheDir ?? null;
+    this.log = deps.log;
   }
 
   /**
@@ -170,9 +174,14 @@ export class ClaudeProvider extends AgentProvider {
     });
   }
 
-  private userSkillsPlugin(): string | null {
+  private userSkillsPlugin(): Promise<string | null> {
     const cacheDir = this.userSkillsCacheDir;
-    return cacheDir === null ? null : prepareUserSkills({ env: this.env, cacheDir });
+    if (cacheDir === null) return Promise.resolve(null);
+    return prepareUserSkills({
+      env: this.env,
+      cacheDir,
+      ...(this.log === undefined ? {} : { log: this.log }),
+    });
   }
 
   private subprocessEnv(): Record<string, string> {

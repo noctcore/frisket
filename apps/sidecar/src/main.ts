@@ -59,7 +59,7 @@ const projects = createProjectsHost({
 });
 
 const sidecar = createSidecar(
-  createDefaultRegistry(settings, { userSkillsCacheDir: join(configDir, 'user-skills') }),
+  createDefaultRegistry(settings, { userSkillsCacheDir: join(configDir, 'user-skills'), log }),
   {
     write: createLineWriter(process.stdout, {
       onDrop: (chars) => {
