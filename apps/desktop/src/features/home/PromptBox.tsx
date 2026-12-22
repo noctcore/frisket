@@ -4,6 +4,10 @@ import { useId } from 'react';
 import { Button, Chip, Textarea } from '../../components/index.ts';
 import { ModelPicker } from '../agent/ModelPicker.tsx';
 import type { HomeModelChoice } from '../agent/ModelPicker.hooks.ts';
+import { AttachButton } from '../attachments/AttachButton.tsx';
+import { AttachmentNotice } from '../attachments/AttachmentNotice.tsx';
+import { AttachmentRow } from '../attachments/AttachmentRow.tsx';
+import { type Attachment, useAttachments } from '../attachments/Attachments.hooks.ts';
 import { PROJECT_TYPES, type ProjectTypeId } from './copy.ts';
 import { usePromptForm } from './PromptBox.hooks.ts';
 
@@ -11,12 +15,18 @@ export interface PromptBoxProps {
   readonly busy: boolean;
   readonly error: string | null;
   readonly modelChoice: HomeModelChoice;
-  readonly onStart: (prompt: string, type: ProjectTypeId | null) => void;
+  /** `images` are the pictures attached; they go with the project's first message. */
+  readonly onStart: (
+    prompt: string,
+    type: ProjectTypeId | null,
+    images: readonly Attachment[],
+  ) => void;
 }
 
 /** The centred prompt: what to make, what kind of site, and the one primary action. */
 export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps) {
   const form = usePromptForm();
+  const attach = useAttachments();
   const { prompt, setPrompt, type, toggleType, missing, fieldRef } = form;
   const questionId = useId();
   const typesId = useId();
@@ -24,9 +34,9 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
   const errorId = useId();
 
   const submit = () => {
-    if (busy) return;
+    if (busy || attach.busy) return;
     form.submit(() => {
-      onStart(prompt, type);
+      onStart(prompt, type, attach.items);
     });
   };
 
@@ -45,7 +55,8 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
   return (
     <form
       aria-label="Start a project"
-      className="flex w-full flex-col gap-4"
+      className={`flex w-full flex-col gap-4 rounded-node ${attach.dragging ? 'bg-surface-2 outline outline-1 outline-ink' : ''}`}
+      {...attach.dropTarget}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -54,6 +65,7 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
       <p id={questionId} className="text-center text-lg font-semibold leading-snug text-ink">
         What do you want to make?
       </p>
+      <AttachmentRow items={attach.items} busy={attach.busy} onRemove={attach.remove} />
       <Textarea
         label="What do you want to make?"
         hideLabel
@@ -67,6 +79,7 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
         onChange={(event) => {
           setPrompt(event.target.value);
         }}
+        {...attach.pasteTarget}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
           event.preventDefault();
@@ -96,12 +109,14 @@ export function PromptBox({ busy, error, modelChoice, onStart }: PromptBoxProps)
           className="min-w-36"
         />
       </div>
+      <AttachmentNotice message={attach.notice} />
       {error === null ? null : (
         <p id={errorId} role="alert" className="text-sm text-fail">
           The project could not be started: {error}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3">
+        <AttachButton onFiles={attach.add} room={attach.room} disabled={busy} />
         <Button type="submit" variant="primary" icon={<ArrowRight />} busy={busy}>
           Start the project
         </Button>

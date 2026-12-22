@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { DEFAULT_PANEL } from '../../app/stages.ts';
 import { nowMs } from '../../lib/clock.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
+import type { Attachment } from '../attachments/Attachments.hooks.ts';
 import { setFirstMessage } from '../agent/first-message.ts';
 import {
   firstMessage,
@@ -65,6 +66,7 @@ export interface StartProject {
     prompt: string,
     type: ProjectTypeId | null,
     model: string | null,
+    images?: readonly Attachment[],
   ) => Promise<void>;
   /** Creates the sample project from the bundled template and opens it at the design stage. */
   readonly openSample: () => Promise<void>;
@@ -90,14 +92,20 @@ export function useStartProject(client: SidecarClient): StartProject {
   }, []);
 
   const start = useCallback(
-    (prompt: string, type: ProjectTypeId | null, model: string | null) =>
+    (
+      prompt: string,
+      type: ProjectTypeId | null,
+      model: string | null,
+      images: readonly Attachment[] = [],
+    ) =>
       run('start', async () => {
         const { project } = await client.request('projects.create', {
           name: nameFromPrompt(prompt),
           templateId: START_TEMPLATE,
         });
-        // The model rides with the first message: the agent panel starts that session on it.
-        setFirstMessage(project.id, firstMessage(prompt, type), model);
+        // The model and the pictures ride with the first message: the agent panel starts that
+        // session on the model and sends the pictures in that first turn.
+        setFirstMessage(project.id, firstMessage(prompt, type), model, images);
         await navigate({
           to: '/projects/$projectId/$stage',
           params: { projectId: project.id, stage: project.stage },

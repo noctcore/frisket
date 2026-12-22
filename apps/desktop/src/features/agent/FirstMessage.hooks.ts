@@ -3,19 +3,29 @@ import { useEffect, useRef } from 'react';
 import {
   clearFirstMessage,
   peekFirstMessage,
+  peekFirstImages,
   peekFirstModel,
   setFirstMessage,
 } from './first-message.ts';
+import type { Attachment } from '../attachments/Attachments.hooks.ts';
+import type { TurnAttachment } from '../../lib/session-state.ts';
 
 /**
  * Sends the first message waiting for this project (a prompt from Home) once its folder is open.
- * Sent once; a refused message goes back to the composer so nothing typed is lost.
+ * Sent once, with the pictures attached on Home; a refused message goes back to the composer
+ * (pictures included) so nothing typed is lost.
  */
 export function useFirstMessage(
   projectId: string | undefined,
   cwd: string | null,
-  send: (text: string, request?: undefined, startModel?: string) => Promise<boolean>,
+  send: (
+    text: string,
+    request?: undefined,
+    startModel?: string,
+    attachments?: readonly TurnAttachment[],
+  ) => Promise<boolean>,
   restore: (text: string) => void,
+  restoreImages: (images: readonly Attachment[]) => void,
 ): void {
   const sent = useRef(false);
   const mounted = useRef(false);
@@ -31,13 +41,16 @@ export function useFirstMessage(
     if (text === null) return;
     sent.current = true;
     const model = peekFirstModel(projectId);
+    const images = peekFirstImages(projectId);
     clearFirstMessage(projectId);
-    void send(text, undefined, model ?? undefined).then((accepted) => {
+    void send(text, undefined, model ?? undefined, images).then((accepted) => {
       if (accepted) return;
       // The composer owns a refused message while this panel is open (it can be edited, sent or
       // deleted there); only a panel that is already gone leaves it for the project's next one.
-      if (mounted.current) restore(text);
-      else setFirstMessage(projectId, text, model);
+      if (mounted.current) {
+        restore(text);
+        restoreImages(images);
+      } else setFirstMessage(projectId, text, model, images);
     });
-  }, [projectId, cwd, send, restore]);
+  }, [projectId, cwd, send, restore, restoreImages]);
 }

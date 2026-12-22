@@ -1,7 +1,7 @@
 import { ArrowUpRight, CircleAlert, Plus, RotateCw } from 'lucide-react';
 
 import { Button, IconButton, Panel } from '../../components/index.ts';
-import type { CommandRequest, Turn } from '../../lib/session-state.ts';
+import type { CommandRequest, Turn, TurnAttachment } from '../../lib/session-state.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
 import {
   type ChatSegment,
@@ -11,6 +11,7 @@ import {
   useOpenSet,
   useStickToBottom,
 } from './AgentPanel.hooks.ts';
+import { useAttachments } from '../attachments/Attachments.hooks.ts';
 import { useReturnedStartPrompt } from './StartPrompt.hooks.ts';
 import { useFirstMessage } from './FirstMessage.hooks.ts';
 import { announcementFor } from './announce.ts';
@@ -140,7 +141,10 @@ export function AgentPanel({
     proposals.notes,
   );
   const { draft, setDraft, fieldRef, fill } = useComposerDraft();
-  useFirstMessage(projectId, cwd, chat.send, setDraft);
+  const attach = useAttachments();
+  const { restore: restoreAttachments } = attach;
+  // A first message Home sent that the agent refused comes back with its pictures.
+  useFirstMessage(projectId, cwd, chat.send, setDraft, restoreAttachments);
   const { isOpen, toggle } = useOpenSet();
   const scrollRef = useStickToBottom(chat.segments);
   // A proposal note (an Apply directly, say) counts as conversation, so it is never hidden.
@@ -150,22 +154,32 @@ export function AgentPanel({
   const latestTurn = chat.lastTurn;
   const lastCall = useLastCall(chat.openPermission?.deadline ?? null);
 
-  useReturnedStartPrompt(chat, draft, setDraft);
+  useReturnedStartPrompt(chat, draft, setDraft, restoreAttachments);
 
   const submit = (text: string) => {
     const prompt = text.trim();
     if (prompt.length === 0) return;
+    const pictures = attach.items;
     setDraft('');
-    void chat.send(prompt).then((accepted) => {
+    attach.clear();
+    void chat.send(prompt, undefined, undefined, pictures).then((accepted) => {
       // A refused prompt comes back to the composer so nothing typed is lost.
-      if (!accepted) setDraft(prompt);
+      if (accepted) return;
+      setDraft(prompt);
+      attach.restore(pictures);
     });
   };
 
   // Try again sends a command about a selection with that selection; the composer stays as it is.
-  const retry = (text: string, request: CommandRequest | null) => {
-    if (request === null) submit(text);
-    else void chat.send(text, resendable(request));
+  const retry = (
+    text: string,
+    request: CommandRequest | null,
+    attachments: readonly TurnAttachment[],
+  ) => {
+    // The pictures of the turn that failed go again; without any, it is the plain prompt again.
+    const again = attachments.filter((attachment) => attachment.image !== null);
+    if (request === null && again.length === 0) submit(text);
+    else void chat.send(text, request === null ? undefined : resendable(request), undefined, again);
   };
 
   const switches = switchedModels(chat.segments, chat.models);
@@ -307,9 +321,11 @@ export function AgentPanel({
             submit(draft);
           }}
           onStop={chat.interrupt}
-          running={chat.running}
-          blocked={cwd === null || chat.sending || waiting}
-          sending={chat.sending}
+          status={{
+            running: chat.running,
+            blocked: cwd === null || chat.sending || waiting,
+            sending: chat.sending,
+          }}
           placeholder={
             waiting
               ? 'Apply or discard the proposal to send'
@@ -325,6 +341,7 @@ export function AgentPanel({
             onChange: chat.setModel,
           }}
           modeChoice={chat.permissions}
+          attach={attach}
           {...describedBy}
         />
       </div>

@@ -17,6 +17,7 @@ const TURN: Turn = {
   turnId: 1,
   prompt: `Use these ${URLS}`,
   request: null,
+  attachments: [],
   model: null,
   status: 'failed',
   blocks: [{ kind: 'text', text: `Looking at ${URLS}` }],

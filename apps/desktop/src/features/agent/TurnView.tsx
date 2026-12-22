@@ -3,7 +3,13 @@ import { ArrowUpRight, LoaderCircle, RotateCcw, Square, TriangleAlert, Unplug } 
 import type { PermissionDecision } from '@frisket/contracts';
 
 import { Button, StatusPill } from '../../components/index.ts';
-import { type CommandRequest, isCommentsRequest, type Turn } from '../../lib/session-state.ts';
+import {
+  type CommandRequest,
+  isCommentsRequest,
+  type Turn,
+  type TurnAttachment,
+} from '../../lib/session-state.ts';
+import { SentImages } from '../attachments/SentImages.tsx';
 import { failureText } from './announce.ts';
 import { ChangesPill } from './ChangesPill.tsx';
 import { PermissionCard } from './PermissionCard.tsx';
@@ -27,8 +33,12 @@ export interface TurnViewProps {
   readonly isOpen: (key: string) => boolean;
   readonly onToggle: (key: string) => void;
   readonly onSuggest: (prompt: string) => void;
-  /** Sends the prompt again, with the selection it was about. */
-  readonly onRetry: (prompt: string, request: CommandRequest | null) => void;
+  /** Sends the prompt again, with the selection and the pictures it carried. */
+  readonly onRetry: (
+    prompt: string,
+    request: CommandRequest | null,
+    attachments: readonly TurnAttachment[],
+  ) => void;
   readonly retryDisabled: boolean;
   readonly permission: PermissionControls;
 }
@@ -73,7 +83,7 @@ function Ending({
               icon={<RotateCcw />}
               disabled={retryDisabled}
               onClick={() => {
-                onRetry(prompt, turn.request);
+                onRetry(prompt, turn.request, turn.attachments);
               }}
             >
               Try again
@@ -171,6 +181,7 @@ export function TurnView({
           ) : (
             <SelectionChip context={turn.request.selection} />
           )}
+          <SentImages attachments={turn.attachments} />
           <p className="max-w-[72ch] wrap-anywhere whitespace-pre-wrap text-md text-ink">
             {turn.prompt}
           </p>

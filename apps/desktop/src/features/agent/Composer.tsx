@@ -2,8 +2,22 @@ import { ArrowUp, LoaderCircle, Square } from 'lucide-react';
 import type { KeyboardEvent, RefObject } from 'react';
 
 import { IconButton } from '../../components/index.ts';
+import { AttachButton } from '../attachments/AttachButton.tsx';
+import { AttachmentNotice } from '../attachments/AttachmentNotice.tsx';
+import { AttachmentRow } from '../attachments/AttachmentRow.tsx';
+import type { AttachmentControls } from '../attachments/Attachments.hooks.ts';
 import { type ModelPickerProps, ModelPicker } from './ModelPicker.tsx';
 import { ModeMenu, type ModeChoice } from './ModeMenu.tsx';
+
+/** What the conversation is doing, as far as the composer cares. */
+export interface ComposerStatus {
+  /** A turn runs: Stop replaces Send and Enter does not send. */
+  readonly running: boolean;
+  /** Sending is not possible at all (no project folder yet, or a prompt on its way). */
+  readonly blocked: boolean;
+  /** A prompt is on its way (a session start or a send in flight): Send shows a spinner. */
+  readonly sending: boolean;
+}
 
 export interface ComposerProps {
   readonly draft: string;
@@ -11,15 +25,12 @@ export interface ComposerProps {
   readonly fieldRef: RefObject<HTMLTextAreaElement | null>;
   readonly onSend: () => void;
   readonly onStop: () => void;
-  /** A turn runs: Stop replaces Send and Enter does not send. */
-  readonly running: boolean;
-  /** Sending is not possible at all (no project folder yet, or a prompt on its way). */
-  readonly blocked: boolean;
-  /** A prompt is on its way (a session start or a send in flight): Send shows a spinner. */
-  readonly sending: boolean;
+  readonly status: ComposerStatus;
   readonly placeholder: string;
   readonly modelChoice: ModelPickerProps;
   readonly modeChoice: ModeChoice;
+  /** Pictures attached to the message: paste, drop and the paperclip. */
+  readonly attach: AttachmentControls;
   readonly describedBy?: string;
 }
 
@@ -39,22 +50,31 @@ export function Composer({
   fieldRef,
   onSend,
   onStop,
-  running,
-  blocked,
-  sending,
+  status,
   placeholder,
   modelChoice,
   modeChoice,
+  attach,
   describedBy,
 }: ComposerProps) {
-  const canSend = !running && !blocked && draft.trim().length > 0;
+  const { running, blocked, sending } = status;
+  const canSend = !running && !blocked && !attach.busy && draft.trim().length > 0;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (canSend) onSend();
   };
   return (
-    <div className="rounded-node border border-ctl bg-surface focus-within:border-ink">
+    <div
+      {...attach.dropTarget}
+      className={`rounded-node border bg-surface focus-within:border-ink ${attach.dragging ? 'border-ink bg-surface-2' : 'border-ctl'}`}
+    >
+      <AttachmentRow
+        items={attach.items}
+        busy={attach.busy}
+        onRemove={attach.remove}
+        className="px-2.5 pt-2.5"
+      />
       <label htmlFor="agent-composer" className="sr-only">
         Message the agent
       </label>
@@ -72,11 +92,14 @@ export function Composer({
           onDraft(event.target.value);
         }}
         onKeyDown={onKeyDown}
+        {...attach.pasteTarget}
         className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 text-md text-ink outline-none placeholder:text-ink-3"
       />
+      <AttachmentNotice message={attach.notice} className="px-3.5 pb-2" />
       <div className="flex items-end gap-2 px-2.5 pb-2.5">
         {/* The chips wrap among themselves; Send stays at the end of the row. */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <AttachButton onFiles={attach.add} room={attach.room} />
           <ModelPicker {...modelChoice} className="min-w-0 truncate [field-sizing:content]" />
           <ModeMenu choice={modeChoice} />
         </div>
