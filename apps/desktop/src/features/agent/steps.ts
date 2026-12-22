@@ -19,18 +19,27 @@ export function stepTarget(input: unknown, cwd: string | null): string {
   return line.length > MAX_TARGET ? `${line.slice(0, MAX_TARGET - 1)}…` : line;
 }
 
-/** The most of a failed step's error text the row shows. */
+/** The most characters of a failed step's error text the row shows. */
 export const MAX_STEP_ERROR = 2048;
 
+/** Bidirectional controls (they can reorder text to mislead) and control codes other than newline and tab. */
+const HIDDEN_CONTROLS =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u0008\u000B-\u001F\u007F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
 /**
- * Why a step failed: the tool's own error text, trimmed and cut to 2 KB, or null when the step
- * did not fail or said nothing. Shown as plain text, never as markup.
+ * Why a step failed: the tool's own error text with hidden controls removed, trimmed and cut to
+ * 2048 characters (never inside a character), or null when the step did not fail or said
+ * nothing. Shown as plain text, never as markup.
  */
 export function stepError(step: ToolBlock): string | null {
   if (step.result?.isError !== true) return null;
-  const text = step.result.content.trim();
+  const text = step.result.content.replace(HIDDEN_CONTROLS, '').trim();
   if (text.length === 0) return null;
-  return text.length > MAX_STEP_ERROR ? `${text.slice(0, MAX_STEP_ERROR)}\n[more not shown]` : text;
+  const characters = Array.from(text);
+  return characters.length > MAX_STEP_ERROR
+    ? `${characters.slice(0, MAX_STEP_ERROR).join('')}\n[more not shown]`
+    : text;
 }
 
 /** A turn's blocks with consecutive tool calls grouped, so each run of steps collapses as one. */

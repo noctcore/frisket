@@ -67,7 +67,16 @@ describe('stepError', () => {
     result: { isError: true, content },
   });
 
-  it('gives the error text of a failed step, trimmed and cut to 2 KB, and nothing else', () => {
+  it('strips bidi controls and cuts on a character boundary', () => {
+    const emoji = '\u{1F600}'.repeat(MAX_STEP_ERROR + 5);
+    expect([
+      stepError(failed('a\u202Eb\u2066c\u0007d')),
+      Array.from(stepError(failed(emoji)) ?? '').length,
+      (stepError(failed(emoji)) ?? '').includes('\uFFFD'),
+    ]).toEqual(['abcd', MAX_STEP_ERROR + Array.from('\n[more not shown]').length, false]);
+  });
+
+  it('gives the error text of a failed step, trimmed and cut to 2048 characters, and nothing else', () => {
     const long = 'x'.repeat(MAX_STEP_ERROR + 500);
     expect([
       stepError(failed('  Unknown skill: taste\n')),
