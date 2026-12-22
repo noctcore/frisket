@@ -69,7 +69,7 @@ export function Composer({
   return (
     <div
       {...attach.dropTarget}
-      className={`rounded-node border bg-surface focus-within:border-ink ${attach.dragging ? 'border-ink bg-surface-2' : 'border-ctl'}`}
+      className={`rounded-node border bg-surface shadow-[0_1px_2px_var(--sh-1)] transition-colors duration-150 focus-within:border-ink ${attach.dragging ? 'border-ink bg-surface-2' : 'border-ctl'}`}
     >
       <AttachmentRow
         items={attach.items}
@@ -98,13 +98,14 @@ export function Composer({
         }}
         onKeyDown={onKeyDown}
         {...attach.pasteTarget}
-        className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 text-md text-ink outline-none placeholder:text-ink-3"
+        // Grows with what is typed, from three lines up to the cap, then scrolls.
+        className="block max-h-48 min-h-20 w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-md text-ink outline-none [field-sizing:content] placeholder:text-ink-3"
       />
       <AttachmentNotice
         message={tooLong ? tooLongNote(draft.length) : attach.notice}
         className="px-3.5 pb-2"
       />
-      <div className="flex items-end gap-2 px-2.5 pb-2.5">
+      <div className="flex items-end gap-2 px-2 pb-2">
         {/* The chips wrap among themselves; Send stays at the end of the row. */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
           <ModelPicker {...modelChoice} className="min-w-0 truncate [field-sizing:content]" />
