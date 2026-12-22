@@ -433,28 +433,3 @@ export function useOpenSet(): { isOpen: (key: string) => boolean; toggle: (key: 
   const isOpen = useCallback((key: string) => open.has(key), [open]);
   return { isOpen, toggle };
 }
-
-/**
- * Keeps a scrolling list pinned to its end while new content arrives, unless the person
- * scrolled up to read; then it stays where they are.
- */
-export function useStickToBottom(content: unknown): React.RefObject<HTMLDivElement | null> {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const pinned = useRef(true);
-  useEffect(() => {
-    const element = ref.current;
-    if (element === null) return undefined;
-    const onScroll = () => {
-      pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
-    };
-    element.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      element.removeEventListener('scroll', onScroll);
-    };
-  }, []);
-  useEffect(() => {
-    const element = ref.current;
-    if (element !== null && pinned.current) element.scrollTop = element.scrollHeight;
-  }, [content]);
-  return ref;
-}
