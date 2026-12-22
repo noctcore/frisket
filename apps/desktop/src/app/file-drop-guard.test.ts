@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FILE_DRAG_ATTRIBUTE, guardFileDrops } from './file-drop-guard.ts';
+import { FILE_DRAG_ATTRIBUTE, FILE_DRAG_IDLE_MS, guardFileDrops } from './file-drop-guard.ts';
 
 let stop: () => void;
 beforeEach(() => {
@@ -44,14 +44,11 @@ describe('guardFileDrops', () => {
     expect(drag('drop', document.body, ['Files']).defaultPrevented).toBe(true);
   });
 
-  it('leaves a drop zone alone and ignores drags that carry no file', () => {
+  it('leaves a drop zone alone and keeps the cursor of a drag it does not own', () => {
     const zone = document.createElement('div');
     document.body.append(zone);
     const taken = drag('dragover', zone, ['Files'], true);
     expect(taken.dataTransfer?.dropEffect).toBe('copy');
-    const text = drag('dragover', document.body, ['text/plain']);
-    expect(text.defaultPrevented).toBe(false);
-    expect(drag('drop', document.body, ['text/plain']).defaultPrevented).toBe(false);
   });
 
   it('marks the page while a file is over it, so frames let the drag through, and clears it', () => {
@@ -76,5 +73,41 @@ describe('guardFileDrops', () => {
     drag('dragover', document.body, ['Files']);
     drag('dragleave', document.body, ['Files'], false, { x: 0, y: 50 });
     expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+  });
+
+  it('cancels a dragged link or address dropped outside any zone, so the window never opens it', () => {
+    const over = drag('dragover', document.body, ['text/uri-list', 'text/plain']);
+    expect(over.defaultPrevented).toBe(true);
+    expect(over.dataTransfer?.dropEffect).toBe('none');
+    expect(drag('drop', document.body, ['text/uri-list']).defaultPrevented).toBe(true);
+    expect(document.documentElement.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+  });
+
+  it('leaves a drop into a text field or an editable element alone', () => {
+    const area = document.createElement('textarea');
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    const inner = document.createElement('span');
+    editable.append(inner);
+    document.body.append(area, editable);
+    expect(drag('drop', area, ['text/uri-list']).defaultPrevented).toBe(false);
+    expect(drag('drop', inner, ['text/plain']).defaultPrevented).toBe(false);
+    expect(drag('dragover', area, ['text/plain']).defaultPrevented).toBe(false);
+  });
+
+  it('clears the mark when a file drag stops sending dragover', () => {
+    vi.useFakeTimers();
+    try {
+      const root = document.documentElement;
+      drag('dragover', document.body, ['Files']);
+      vi.advanceTimersByTime(200);
+      drag('dragover', document.body, ['Files']);
+      vi.advanceTimersByTime(200);
+      expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(true);
+      vi.advanceTimersByTime(FILE_DRAG_IDLE_MS);
+      expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
