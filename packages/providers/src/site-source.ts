@@ -55,18 +55,86 @@ const LOADS_MODULE = /@[\s\\]*(?:plugin|config)/i;
 const STYLESHEET_URL =
   /lang\.css|index=\d*\.css|[?&][^\s'"`?&]*\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|sss)(?![a-z0-9])/i;
 
-/** CSS comments, one left open included. */
-const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
+/**
+ * An at-word cut by a comment or an escape (`@plu/**\/gin`, `@/**\/plugin`, `@p\lugin`): the
+ * CSS toolchain joins it, so it could read as `@plugin` while no text check sees the name whole.
+ * The two classes share no character, so the match cannot backtrack.
+ */
+const CUT_AT_WORD = /@[\s\\]*[a-z-]*(?:\\|\/\*)/i;
+
+/** Where a bad string (one not closed on its line) ends: the CSS tokenizer resumes at the line break. */
+function lineEnd(text: string, from: number): number {
+  for (let index = from; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (char === '\n' || char === '\r') return index;
+  }
+  return text.length;
+}
+
+/** Space, tab, line feed, carriage return or form feed (`NaN` past the end is none of them). */
+function isSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+}
+
+/**
+ * Where an unquoted `url(...)` that starts at `index` ends (just after its `)`), null when none
+ * starts there (a quoted one is read as a string), and -1 when it does not close or holds `/*`
+ * (the CSS toolchain and a comment scan read it differently, so it asks).
+ */
+function urlEnd(text: string, index: number): number | null {
+  if (text.slice(index, index + 4).toLowerCase() !== 'url(') return null;
+  let start = index + 4;
+  while (isSpace(text.charCodeAt(start))) start += 1;
+  if (text.charAt(start) === '"' || text.charAt(start) === "'") return null;
+  const end = text.indexOf(')', start);
+  return end === -1 || text.slice(start, end).includes('/*') ? -1 : end + 1;
+}
+
+/**
+ * The text with its CSS comments removed, read the way the toolchain reads it: a quoted string and
+ * an unquoted `url(...)` hide a `/*` from it. Null when a comment does not close or an unquoted
+ * `url(` holds `/*` or does not close (the edit asks). One pass over the text, so hostile input
+ * stays linear.
+ */
+export function withoutComments(text: string): string | null {
+  const kept: string[] = [];
+  let from = 0;
+  let index = 0;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === '/' && text.charAt(index + 1) === '*') {
+      const end = text.indexOf('*/', index + 2);
+      if (end === -1) return null;
+      kept.push(text.slice(from, index));
+      from = index = end + 2;
+    } else if (char === '"' || char === "'") {
+      const end = stringEnd(text, index);
+      index = end === -1 ? lineEnd(text, index) : end + 1;
+    } else if (char === '\\') {
+      index += 2;
+    } else if (char === 'u' || char === 'U') {
+      const end = urlEnd(text, index);
+      if (end === -1) return null;
+      index = end ?? index + 1;
+    } else {
+      index += 1;
+    }
+  }
+  kept.push(text.slice(from));
+  return kept.join('');
+}
 
 /**
  * True when the text an edit leaves in any file of the site's source, whatever its kind, names no
  * module for Tailwind to load and asks for no file as a stylesheet. The dev server compiles a file
  * of any kind as CSS when a URL asks for it so (`notes.md?x&lang.css`), so a Markdown file holding
  * `@plugin` and a script importing it that way would run code in Node. The language is not parsed:
- * text that only looks like either asks too.
+ * text that only looks like either asks too. An at-word cut by a comment asks whatever follows it
+ * (see {@link CUT_AT_WORD}), and so does a comment that does not close.
  */
 export function sourceTextIsPlain(text: string): boolean {
-  const bare = text.replace(CSS_COMMENT, '');
+  const bare = withoutComments(text);
+  if (bare === null || CUT_AT_WORD.test(text)) return false;
   return ![text, bare].some((each) => LOADS_MODULE.test(each) || STYLESHEET_URL.test(each));
 }
 
@@ -95,6 +163,19 @@ const PLAIN_AT_RULES: ReadonlySet<string> = new Set([
   'tailwind',
   'import',
   'reference',
+  'starting-style',
+  'scope',
+  'counter-style',
+  'font-feature-values',
+  'swash',
+  'annotation',
+  'ornaments',
+  'stylistic',
+  'styleset',
+  'character-variant',
+  'view-transition',
+  'font-palette-values',
+  'position-try',
 ]);
 
 /** Tailwind's own stylesheets, the only package an import may name. */
@@ -163,6 +244,10 @@ export function stylesheetIsPlain(
       const end = stringEnd(text, index);
       if (end === -1) return false;
       index = end + 1;
+    } else if (char === 'u' || char === 'U') {
+      const end = urlEnd(text, index);
+      if (end === -1) return false;
+      index = end ?? index + 1;
     } else if (char === '\\') {
       // An escaped character outside a string (`.md\:flex`, `.\@lg`) is part of a name.
       index += 2;
