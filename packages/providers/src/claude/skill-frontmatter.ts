@@ -29,6 +29,9 @@ const KEY_LINE = /^([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:(?:[ \t]+(.*))?$/;
 // eslint-disable-next-line no-control-regex
 const LINE_BREAKS_AND_CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029]/;
 
+/** A UTF-16 surrogate with no partner: not text a YAML reader accepts. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 /** The CLI's own patterns for inline shell in skill text (a fenced block and an inline one). */
 const SHELL_FENCE = /```!\s*\n?[\s\S]*?\n?```/g;
 const SHELL_INLINE = /(?<=^|\s)!`[^`]+`/gm;
@@ -96,23 +99,29 @@ function blockOf(header: string, lines: readonly string[]): string | undefined {
   return keep === '-' ? text : `${text}\n`;
 }
 
-/** A JSON string safe as a YAML double-quoted scalar on one line, with no raw line separators. */
+/**
+ * A JSON string safe as a YAML double-quoted scalar on one line. No raw line separators, and no
+ * dash is written as itself: the CLI ends the frontmatter at the first `---` anywhere in the
+ * text, so a value holding three dashes would cut the block short. `\u002d` is read back as `-`.
+ */
 function quoted(value: string): string {
   return JSON.stringify(value).replace(
-    /[\u0085\u2028\u2029]/g,
+    /[\u0085\u2028\u2029-]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
 }
 
 export type SanitizeResult =
-  { readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: string };
+  | { readonly ok: true; readonly text: string; readonly skipped: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
 
 /**
  * A skill file with its frontmatter rewritten: the block is parsed with a strict subset (top-level
  * `key: value` scalars, quoted or plain, and `|` or `>` blocks) and a fresh one is written that
  * holds only `name`, `description`, `when_to_use` and `argument-hint` (strings) and
  * `disable-model-invocation` and `user-invocable` (booleans), each as a JSON-quoted scalar on one
- * line. Every other key is dropped. Nothing of the original block text is copied, so nothing the
+ * line (see `quoted`). Every other key is dropped, and so is a value that is not well-formed text
+ * (a lone surrogate), reported in `skipped`. Nothing of the original block text is copied, so nothing the
  * CLI's reader could split differently survives. The file is first normalised to `\n` line ends
  * (and loses a BOM), and a frontmatter that still holds a carriage return, NEL, line or paragraph
  * separator or another control character is refused, as is one that is unterminated, oversized,
@@ -124,7 +133,7 @@ export function sanitizeSkill(source: string): SanitizeResult {
   if (!text.startsWith('---')) {
     return /^\s*---/.test(text)
       ? { ok: false, reason: 'text before the frontmatter marker' }
-      : { ok: true, text: stripInlineShell(text) };
+      : { ok: true, text: stripInlineShell(text), skipped: [] };
   }
   const lines = text.split('\n');
   if (lines[0] !== '---') return { ok: false, reason: 'the frontmatter marker line is not bare' };
@@ -144,6 +153,7 @@ export function sanitizeSkill(source: string): SanitizeResult {
     return { ok: false, reason: 'the frontmatter holds a line break or control character' };
   }
   const found = new Map<string, Value>();
+  const skipped: string[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < block.length; i += 1) {
     const line = block[i] ?? '';
@@ -175,6 +185,10 @@ export function sanitizeSkill(source: string): SanitizeResult {
         plain === undefined ? undefined : [plain, ...continued.map((l) => l.trim())].join(' ');
     }
     if (value === undefined || value.length > MAX_VALUE_CHARS) continue;
+    if (LONE_SURROGATE.test(value)) {
+      skipped.push(key);
+      continue;
+    }
     if (BOOLEAN_KEYS.has(key)) {
       if (value === 'true' || value === 'false') found.set(key, value === 'true');
     } else {
@@ -186,5 +200,9 @@ export function sanitizeSkill(source: string): SanitizeResult {
     out.push(`${key}: ${typeof value === 'boolean' ? String(value) : quoted(value)}`);
   }
   out.push('---');
-  return { ok: true, text: stripInlineShell([...out, ...lines.slice(end + 1)].join('\n')) };
+  return {
+    ok: true,
+    text: stripInlineShell([...out, ...lines.slice(end + 1)].join('\n')),
+    skipped,
+  };
 }

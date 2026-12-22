@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  statSync,
   rmSync,
   linkSync,
   symlinkSync,
@@ -88,6 +89,9 @@ const sanitized = (source: string): string => {
   return result.text;
 };
 
+/** The CLI splits a skill file with this pattern: the block ends at the first `---` anywhere. */
+const CLI_SPLIT = /^---\s*\n([\s\S]*?)---\s*\n?/;
+
 describe('sanitizeSkill', () => {
   it('writes a fresh block with only the kept keys, as quoted one-line scalars', () => {
     const source = [
@@ -156,6 +160,41 @@ describe('sanitizeSkill', () => {
     expect(text).toBe(
       '---\nname: "a"\n---\nrun [shell command removed] now\n[shell command removed]\nkeep `code`',
     );
+  });
+
+  it('never writes three dashes in a row, so the CLI split captures the whole block', () => {
+    const source = [
+      '---',
+      'name: a---b',
+      'description: "pre --- post"',
+      'when_to_use: |',
+      '  first',
+      '  ---',
+      '  last',
+      'user-invocable: false',
+      'disable-model-invocation: true',
+      '---',
+      'body --- text',
+    ].join('\n');
+    const text = sanitized(source);
+    const captured = CLI_SPLIT.exec(text)?.[1] ?? '';
+    const block = text.split('\n').slice(1, text.split('\n').indexOf('---', 1)).join('\n');
+    expect(captured.trimEnd()).toBe(block);
+    expect(frontmatterOf(text)).toEqual({
+      name: 'a---b',
+      description: 'pre --- post',
+      when_to_use: 'first\n---\nlast\n',
+      'user-invocable': false,
+      'disable-model-invocation': true,
+    });
+  });
+
+  it('leaves out a value with a lone surrogate and says so', () => {
+    const result = sanitizeSkill('---\nname: ok\ndescription: "bad \\ud800 value"\n---\n');
+    expect(result.ok ? [frontmatterOf(result.text), result.skipped] : null).toEqual([
+      { name: 'ok' },
+      ['description'],
+    ]);
   });
 
   it('writes line separators in values as escapes', () => {
@@ -230,6 +269,16 @@ describe('prepareUserSkills', () => {
       '!`keep`',
       true,
     ]);
+  });
+
+  it('touches a reused copy so a long session never leaves it looking stale', async () => {
+    skill('a');
+    const t0 = Date.now();
+    const plugin = await prepare({ now: () => t0 });
+    const old = new Date(t0 - 3 * 60 * 60 * 1000);
+    utimesSync(plugin ?? '', old, old);
+    await prepare({ now: () => t0 + 1000 });
+    expect(Math.abs(statSync(plugin ?? '').mtimeMs - (t0 + 1000)) < 2000).toBe(true);
   });
 
   it('drops a skill whose frontmatter cannot be reduced and keeps the others', async () => {
