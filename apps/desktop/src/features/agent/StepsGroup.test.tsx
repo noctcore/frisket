@@ -23,10 +23,12 @@ describe('StepsGroup', () => {
     view(failedSkill('Unknown skill: <b>taste</b> https://example.com/' + 'a'.repeat(300)));
     const reason = screen.getByText(/Unknown skill/);
     expect([
-      reason.tagName,
+      reason.getAttribute('role'),
+      reason.tabIndex,
+      reason.getAttribute('aria-label'),
       reason.classList.contains('wrap-anywhere'),
       reason.querySelector('b'),
-    ]).toEqual(['P', true, null]);
+    ]).toEqual(['region', 0, 'Why Skill failed', true, null]);
     expect(screen.getByText('failed')).toBeTruthy();
   });
 

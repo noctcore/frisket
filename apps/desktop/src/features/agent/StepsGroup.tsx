@@ -79,9 +79,14 @@ function StepRow({
           ) : null}
         </span>
         {reason === null ? null : (
-          <p className="mono mt-0.5 max-h-40 overflow-y-auto wrap-anywhere whitespace-pre-wrap text-xs text-ink-3">
+          <div
+            role="region"
+            aria-label={`Why ${step.toolName} failed`}
+            tabIndex={0}
+            className="focus-ring mono mt-0.5 max-h-40 overflow-y-auto wrap-anywhere whitespace-pre-wrap rounded-node text-xs text-ink-3"
+          >
             {reason}
-          </p>
+          </div>
         )}
       </div>
     </li>
