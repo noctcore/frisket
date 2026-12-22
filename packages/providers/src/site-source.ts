@@ -41,15 +41,19 @@ export const STYLED_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|htm
 /** Stylesheets: the only files an import or a stylesheet link may lead to, once links are followed. */
 export const STYLESHEET_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/i;
 
-/** `@plugin` or `@config`, also with comments, escapes or spaces after the `@`. */
-const LOADS_MODULE = /@(?:\s|\\|\/\*[\s\S]*?\*\/)*(?:plugin|config)/i;
+/**
+ * `@plugin` or `@config`, also with escapes or spaces after the `@`. Comments in between are
+ * caught by testing the text with its comments removed as well.
+ */
+const LOADS_MODULE = /@[\s\\]*(?:plugin|config)/i;
 
 /**
  * A URL that makes the dev server compile any file as a stylesheet: Tailwind's `&lang.css` and
- * `?index=N.css`, or a stylesheet extension anywhere in a query.
+ * `?index=N.css`, or a stylesheet extension in any part of a query. A part stops at the next `?`
+ * or `&`, so the scan stays linear on hostile text.
  */
 const STYLESHEET_URL =
-  /lang\.css|index=\d*\.css|[?&][^\s'"`]*\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|sss)(?![a-z0-9])/i;
+  /lang\.css|index=\d*\.css|[?&][^\s'"`?&]*\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|sss)(?![a-z0-9])/i;
 
 /** CSS comments, one left open included. */
 const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
