@@ -8,7 +8,18 @@ export function themeFromSearch(search: string): ThemeMode {
   return theme === 'light' || theme === 'dark' ? theme : 'system';
 }
 
+/** With `view=agent` the kit shows the agent panel preview instead of the component sheets. */
+export function viewFromSearch(search: string): 'sheets' | 'agent' {
+  return new URLSearchParams(search).get('view') === 'agent' ? 'agent' : 'sheets';
+}
+
+function hashQuery(): string {
+  const hash = window.location.hash;
+  return hash.includes('?') ? hash.slice(hash.indexOf('?')) : '';
+}
+
 export interface KitShell {
+  readonly view: 'sheets' | 'agent';
   readonly theme: ThemeMode;
   readonly setTheme: (theme: ThemeMode) => void;
   readonly railItem: string;
@@ -18,11 +29,8 @@ export interface KitShell {
 /** The kit's shell state: the page theme (pinned on the root element) and the rail selection. */
 export function useKitShell(): KitShell {
   // The app routes on the hash, so the kit's query string sits after the `?` inside it.
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    const hash = window.location.hash;
-    const query = hash.includes('?') ? hash.slice(hash.indexOf('?')) : '';
-    return themeFromSearch(query);
-  });
+  const [theme, setTheme] = useState<ThemeMode>(() => themeFromSearch(hashQuery()));
+  const [view] = useState(() => viewFromSearch(hashQuery()));
   const [railItem, setRailItem] = useState('tokens');
   useEffect(() => {
     const root = document.documentElement;
@@ -32,7 +40,7 @@ export function useKitShell(): KitShell {
       root.removeAttribute('data-theme');
     };
   }, [theme]);
-  return { theme, setTheme, railItem, setRailItem };
+  return { view, theme, setTheme, railItem, setRailItem };
 }
 
 export type ViewMode = 'preview' | 'code';
