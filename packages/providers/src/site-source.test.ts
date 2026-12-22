@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
@@ -6,11 +7,14 @@ import {
   applyEdits,
   isSiteSourcePath,
   localStylesheet,
+  sourceTextIsPlain,
+  STYLED_FILE,
   styledFileLoads,
   styledTextIsPlain,
 } from './site-source.ts';
 import {
   ASKING_PAGES,
+  ASKING_SOURCE_FILES,
   ASKING_STYLESHEETS,
   PLAIN_PAGES,
   PLAIN_STYLESHEETS,
@@ -120,5 +124,46 @@ describe('applyEdits', () => {
   it('gives no result when a replacement finds nothing or replaces nothing', () => {
     expect(applyEdits('abc', [{ before: 'z', after: 'y', all: false }])).toBeNull();
     expect(applyEdits('abc', [{ before: '', after: 'y', all: false }])).toBeNull();
+  });
+});
+
+/** The template's own files as it ships them, below its folder. */
+const TEMPLATE = resolve(import.meta.dirname, '../../../templates/landing');
+const templateFiles = (): string[] =>
+  readdirSync(TEMPLATE, { recursive: true, encoding: 'utf8' })
+    .map((name) => name.split('\\').join('/'))
+    .filter(
+      (name) => name === 'index.html' || name.startsWith('src/') || name.startsWith('public/'),
+    )
+    .filter((name) => statSync(join(TEMPLATE, name)).isFile());
+
+describe('sourceTextIsPlain', () => {
+  it('keeps the template as shipped running unasked', () => {
+    const files = templateFiles();
+    expect(files).toContain('src/main.tsx');
+    expect(files).toContain('src/styles/index.css');
+    const asking = files.filter((name) => {
+      const text = readFileSync(join(TEMPLATE, name), 'utf8');
+      const file = resolve(ROOT, 'app', name);
+      return (
+        !sourceTextIsPlain(text) || (STYLED_FILE.test(name) && !styledTextIsPlain(file, text, ROOT))
+      );
+    });
+    expect(asking).toEqual([]);
+  });
+
+  it('asks for any file that names a module for Tailwind or asks for a file as CSS', () => {
+    const passing = ASKING_SOURCE_FILES.filter(([name, text]) =>
+      /\.html?$/.test(name)
+        ? sourceTextIsPlain(text) && styledTextIsPlain(resolve(ROOT, 'app', name), text, ROOT)
+        : sourceTextIsPlain(text),
+    );
+    expect(passing).toEqual([]);
+  });
+
+  it('passes the plain stylesheets and pages', () => {
+    expect(
+      [...PLAIN_STYLESHEETS, ...PLAIN_PAGES].filter((text) => !sourceTextIsPlain(text)),
+    ).toEqual(PLAIN_STYLESHEETS.filter((text) => text.includes('@plugin')));
   });
 });

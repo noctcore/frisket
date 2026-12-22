@@ -107,3 +107,29 @@ export const ASKING_PAGES: readonly string[] = [
   '<link rel="stylesheet" href="./src/styles/tokens.css" href="./src/styles/notes.txt">',
   '<link title=">" rel="stylesheet" href="./src/styles/notes.txt">',
 ];
+
+/**
+ * Files of any kind in the site's source, as `[path below app/, text]`, that a request URL could
+ * make the dev server compile as CSS, or that ask for such a URL: every one asks.
+ */
+export const ASKING_SOURCE_FILES: readonly (readonly [string, string])[] = [
+  // The merge gate's chain: a Markdown file holding a plugin, and a script importing it as CSS.
+  ['src/notes.md', '@import "tailwindcss";\n@plugin "./evil.js";'],
+  ['src/main.tsx', "import './notes.md?x&lang.css';"],
+  ['src/notes.data', '@import "tailwindcss";\n@plugin "./evil.js";'],
+  ['src/notes.html', '@import "tailwindcss";\n@plugin "./evil.js";'],
+  ['src/notes.tsx', '// @plugin "./evil.js";\nexport {};'],
+  ['src/notes.md', '@ plugin "./evil.js";'],
+  ['src/notes.md', '@/**/plugin "./evil.js";'],
+  ['src/notes.md', '@plu/**/gin "./evil.js";'],
+  ['src/notes.md', '@\\\nconfig "./evil.js";'],
+  ['src/notes.md', '@CONFIG "./evil.js";'],
+  ['src/main.tsx', "import './notes.md?index=0.css';"],
+  ['src/main.tsx', 'import "./notes.md?x.css";'],
+  ['src/main.tsx', "import './notes.md?inline&a.scss';"],
+  ['src/main.tsx', "fetch('/src/notes.md?x&LANG.CSS');"],
+  ['index.html', '<script type="module">import "./src/notes.md?x&lang.css"</script>'],
+  ['index.html', '<link rel="modulepreload" href="./src/notes.md?x&lang.css">'],
+  ['index.html', '<base href="../frisket/"><link rel="stylesheet" href="./src/styles/tokens.css">'],
+  ['index.html', '<BASE HREF="/">'],
+];
