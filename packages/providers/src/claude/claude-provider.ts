@@ -172,6 +172,7 @@ export class ClaudeProvider extends AgentProvider {
       query: this.queryFn,
       env: this.subprocessEnv(),
       userSkills: () => this.userSkillsPlugin(),
+      canSwitchModel: this.capabilities().switchModel,
     });
   }
 

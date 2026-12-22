@@ -56,6 +56,7 @@ export class CodexProvider extends AgentProvider {
       costReporting: false,
       images: false,
       permissions: true,
+      switchModel: false,
     };
   }
 
@@ -69,7 +70,15 @@ export class CodexProvider extends AgentProvider {
 }
 ```
 
-Capabilities are honest flags; the UI hides what a provider cannot do. `startSession` is inherited:
+Capabilities are honest flags; the UI hides what a provider cannot do.
+
+`switchModel` says the provider can change the model of an open chat (`session.setModel`). Declare
+it only if `runTurn` reads `context.model`, the model the turn was started with, and never
+`this.options.model`: the base class fixes `context.model` when a turn starts, so a change made
+during a turn reaches only the next one. Pass the flag to the session as
+`canSwitchModel: this.capabilities().switchModel` in `createSession` (the capability is the one
+source of truth). `setModel` throws `unsupported` for a session built without it (the default), and
+the composer then keeps the model fixed once the chat starts and says so beside the picker. `startSession` is inherited:
 it runs `detect` and refuses with `not-installed` or `not-authenticated` before your session exists.
 
 ## 4. The session class

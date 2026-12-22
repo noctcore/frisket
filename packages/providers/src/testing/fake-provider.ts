@@ -261,7 +261,7 @@ export class FakeProvider extends AgentProvider {
       stepDelayMs: this.options.stepDelayMs ?? 1,
       ignoreAbort: this.options.ignoreAbort ?? false,
       work: this.work,
-      canSwitchModel: this.options.switchModel ?? true,
+      canSwitchModel: this.capabilities().switchModel,
       ...(this.options.timeouts === undefined ? {} : { timeouts: this.options.timeouts }),
     });
   }
