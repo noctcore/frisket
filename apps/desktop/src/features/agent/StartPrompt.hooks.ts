@@ -11,11 +11,15 @@ export function useReturnedStartPrompt(
   chat: Pick<AgentChat, 'startFailedPrompt' | 'takeStartPrompt'>,
   draft: string,
   setDraft: (text: string) => void,
+  /** Called after the prompt came back, so the pictures it carried can come back with it. */
+  onTaken?: () => void,
 ): void {
   const { startFailedPrompt, takeStartPrompt } = chat;
   useEffect(() => {
     if (startFailedPrompt === null || draft !== '') return;
     const prompt = takeStartPrompt();
-    if (prompt !== null) setDraft(prompt);
-  }, [startFailedPrompt, takeStartPrompt, draft, setDraft]);
+    if (prompt === null) return;
+    setDraft(prompt);
+    onTaken?.();
+  }, [startFailedPrompt, takeStartPrompt, draft, setDraft, onTaken]);
 }

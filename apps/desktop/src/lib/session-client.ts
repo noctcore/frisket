@@ -5,7 +5,7 @@ import type {
   SessionEvent,
 } from '@frisket/contracts';
 
-import { type CommandRequest, isCommentsRequest } from './session-state.ts';
+import { type CommandRequest, isCommentsRequest, type TurnAttachment } from './session-state.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 import type { SidecarStatus } from './sidecar-status.ts';
 
@@ -40,7 +40,14 @@ export class SessionClient {
    * Start a turn; resolves with its 1-based turn id once the sidecar accepted it. A command about
    * a selected element carries its context and crop; the sidecar builds the prompt from them.
    */
-  async send(sessionId: string, text: string, request?: CommandRequest | null): Promise<number> {
+  async send(
+    sessionId: string,
+    text: string,
+    request?: CommandRequest | null,
+    attachments: readonly TurnAttachment[] = [],
+  ): Promise<number> {
+    // The selection's crop comes first (its `image` number counts from 1), then the pictures.
+    const attached = attachments.flatMap(({ image }) => (image === null ? [] : [image]));
     const { turnId } = await this.sidecar.request('session.send', {
       sessionId,
       text,
@@ -65,6 +72,9 @@ export class SessionClient {
               },
               ...(request.images.length === 0 ? {} : { images: [...request.images] }),
             }),
+      ...(attached.length === 0 || (request != null && isCommentsRequest(request))
+        ? {}
+        : { images: [...(request?.images ?? []), ...attached] }),
     });
     return turnId;
   }

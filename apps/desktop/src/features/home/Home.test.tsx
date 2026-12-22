@@ -1,16 +1,22 @@
 // @vitest-environment happy-dom
 import type { ProjectEntry } from '@frisket/contracts';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAppRouter } from '../../app/router.tsx';
 import { ToastProvider } from '../../components/index.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarTransport } from '../../lib/transport.ts';
 import { SidecarRequestError } from '../../lib/transport.ts';
-import { peekFirstMessage, peekFirstModel } from '../agent/first-message.ts';
+import { peekFirstImages, peekFirstMessage, peekFirstModel } from '../agent/first-message.ts';
+import { fileOf, PNG_1X1, pngBytes, SIGNATURES, SVG } from '../attachments/fixtures.ts';
+
+vi.mock('../attachments/raster.ts', () => ({
+  rasterizeImage: () =>
+    Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+}));
 
 const NOW = new Date().toISOString();
 const CLAUDE = {
@@ -163,6 +169,55 @@ describe('Home', () => {
     expect(peekFirstMessage('new-1')).toBe('I want to make a landing page. a bakery site');
   });
 
+  it('takes a pasted, a dropped and a picked picture and keeps them with the first message', async () => {
+    const user = userEvent.setup();
+    const { router } = await setup({ projects: [] });
+    const box = await screen.findByRole('textbox', { name: 'What do you want to make?' });
+    fireEvent.paste(box, {
+      clipboardData: {
+        files: [fileOf(SIGNATURES.png, 'pasted.png', 'image/png')],
+        getData: () => '',
+      },
+    });
+    fireEvent.drop(screen.getByRole('form', { name: 'Start a project' }), {
+      dataTransfer: {
+        types: ['Files'],
+        files: [fileOf(SIGNATURES.gif, 'dropped.gif', 'image/gif')],
+      },
+    });
+    await user.upload(
+      screen.getByTestId('attach-input'),
+      fileOf(SIGNATURES.webp, 'picked.webp', 'image/webp'),
+    );
+    const row = await screen.findByRole('list', { name: 'Attached images' });
+    await waitFor(() => {
+      expect(within(row).getAllByRole('listitem')).toHaveLength(3);
+    });
+    await user.click(screen.getByRole('button', { name: 'Remove dropped.gif' }));
+    await user.type(box, 'match these');
+    await user.click(screen.getByRole('button', { name: 'Start the project' }));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/projects/new-1/references');
+    });
+    expect(peekFirstImages('new-1').map((item) => [item.name, item.image.data])).toEqual([
+      ['pasted.png', PNG_1X1],
+      ['picked.webp', PNG_1X1],
+    ]);
+  });
+
+  it('refuses an SVG and a fake PNG on Home with a message', async () => {
+    await setup({ projects: [] });
+    const box = await screen.findByRole('textbox', { name: 'What do you want to make?' });
+    fireEvent.paste(box, {
+      clipboardData: {
+        files: [fileOf(SVG, 'logo.svg', 'image/svg+xml'), fileOf('text', 'fake.png', 'image/png')],
+        getData: () => '',
+      },
+    });
+    expect(await screen.findByText(/is not a PNG, JPEG, WebP or GIF image\./)).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Attached images' })).toBeNull();
+  });
+
   it('preselects the settings default model and starts the project on the one picked', async () => {
     const user = userEvent.setup();
     const { router } = await setup({ projects: [], models: MODELS, defaultModel: 'opus' });
@@ -285,7 +340,7 @@ describe('Home', () => {
     const user = userEvent.setup();
     await setup({ projects: [summary('a', 'Bakery', 'design')] });
     const link = await screen.findByRole('link', { name: /Bakery/ });
-    for (let presses = 0; presses < 13 && document.activeElement !== link; presses += 1) {
+    for (let presses = 0; presses < 14 && document.activeElement !== link; presses += 1) {
       await user.tab();
     }
     expect(document.activeElement).toBe(link);

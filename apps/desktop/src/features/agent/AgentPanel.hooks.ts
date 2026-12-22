@@ -7,6 +7,7 @@ import {
   type PermissionBlock,
   type SessionView,
   type Turn,
+  type TurnAttachment,
 } from '../../lib/session-state.ts';
 import { segmentsFromTranscript, type StoredSegment } from '../../lib/transcript-history.ts';
 import type { SidecarClient } from '../../lib/sidecar-client.ts';
@@ -94,7 +95,12 @@ export interface AgentChat {
    * about a selected element carries its request; it is never handed to the agent composer.
    */
   /** `startModel` is the model a session started by this send uses (a prompt from Home). */
-  send: (text: string, request?: CommandRequest, startModel?: string) => Promise<boolean>;
+  send: (
+    text: string,
+    request?: CommandRequest,
+    startModel?: string,
+    attachments?: readonly TurnAttachment[],
+  ) => Promise<boolean>;
   interrupt: () => void;
   resume: () => void;
   newChat: () => void;
@@ -246,7 +252,12 @@ export function useAgentChat(
     (settings.status === 'ready' ? settings.settings.permissionMode : null);
 
   const send = useCallback(
-    async (text: string, request?: CommandRequest, startModel?: string): Promise<boolean> => {
+    async (
+      text: string,
+      request?: CommandRequest,
+      startModel?: string,
+      attachments?: readonly TurnAttachment[],
+    ): Promise<boolean> => {
       if (cwd === null) return false;
       setStartError(null);
       let id = current !== null && current.status !== 'closed' ? current.sessionId : null;
@@ -282,7 +293,7 @@ export function useAgentChat(
         }
       }
       try {
-        await store.send(id, text, request);
+        await store.send(id, text, request, attachments);
         return true;
       } catch {
         // The store keeps the reason on the session as sendError.

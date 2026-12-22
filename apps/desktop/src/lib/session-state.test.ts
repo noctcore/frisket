@@ -167,6 +167,39 @@ describe('sending a prompt', () => {
     expect(session(state).turns[0]).toMatchObject({ status: 'failed', prompt: 'Read the tokens' });
   });
 
+  it('keeps the attached pictures for retry while a turn runs or failed, and only their previews once it ended', () => {
+    const attachments = [
+      {
+        name: 'a.png',
+        thumbnail: 'data:image/png;base64,AAAA',
+        image: { mediaType: 'image/png' as const, data: 'x' },
+      },
+    ];
+    const send: SessionAction = {
+      type: 'send-accepted',
+      sessionId: RECORDED_SESSION,
+      turnId: 1,
+      text: 'Hi',
+      attachments,
+    };
+    const running = run([opened, { type: 'send-requested', sessionId: RECORDED_SESSION }, send]);
+    expect(session(running).turns[0]?.attachments).toEqual(attachments);
+    const failed = run([
+      opened,
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      ...events(RECORDINGS.errored),
+      send,
+    ]);
+    expect(session(failed).turns[0]?.attachments).toEqual(attachments);
+    const done = run([
+      opened,
+      { type: 'send-requested', sessionId: RECORDED_SESSION },
+      send,
+      ...events(RECORDINGS.completed),
+    ]);
+    expect(session(done).turns[0]?.attachments).toEqual([{ ...attachments[0], image: null }]);
+  });
+
   it('shows a refused prompt and clears it on the next send', () => {
     const refused = run([
       opened,

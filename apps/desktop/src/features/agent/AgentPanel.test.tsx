@@ -5,16 +5,27 @@ import {
   type SessionEvent,
   type Settings,
 } from '@frisket/contracts';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { RECORDED_SESSION, RECORDINGS } from '../../lib/fixtures/session-recordings.ts';
 import { SidecarClient } from '../../lib/sidecar-client.ts';
 import type { SidecarSignal, SidecarTransport } from '../../lib/transport.ts';
-import { peekFirstMessage, peekFirstModel, setFirstMessage } from './first-message.ts';
+import { fileOf, PNG_1X1, SIGNATURES, SVG, pngBytes } from '../attachments/fixtures.ts';
+import {
+  peekFirstImages,
+  peekFirstMessage,
+  peekFirstModel,
+  setFirstMessage,
+} from './first-message.ts';
 import { AgentPanel } from './AgentPanel.tsx';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
+
+vi.mock('../attachments/raster.ts', () => ({
+  rasterizeImage: () =>
+    Promise.resolve({ png: pngBytes(), thumbnail: 'data:image/png;base64,AAAA' }),
+}));
 
 const CWD = '/Users/ada/ledgerly';
 
@@ -944,5 +955,117 @@ describe('AgentPanel permission prompt', () => {
     await user.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(within(card).getByRole('region', { name: 'Changes' }).tabIndex).toBe(0);
+  });
+});
+
+describe('AgentPanel attachments', () => {
+  const shot = () => fileOf(SIGNATURES.jpeg, 'shot.jpg', 'image/jpeg');
+  const IMAGE = { mediaType: 'image/png', data: PNG_1X1 };
+  const composerBox = () => field().closest('div') as HTMLElement;
+  const field = (): HTMLTextAreaElement =>
+    screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' });
+
+  it('takes a pasted picture, shows it with a named remove button, and sends it with the message', async () => {
+    const { user, sent } = setup();
+    const clipboardData = { files: [shot()], getData: () => '' };
+    const notPrevented = fireEvent.paste(field(), { clipboardData });
+    expect(notPrevented).toBe(false);
+    const row = await screen.findByRole('list', { name: 'Attached images' });
+    expect(within(row).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Remove shot.jpg' })).toBeTruthy();
+    await user.type(field(), 'Match this look');
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(sent('session.send')).toEqual([
+        ['session.send', { sessionId: RECORDED_SESSION, text: 'Match this look', images: [IMAGE] }],
+      ]);
+    });
+    // The row is empty again, and the sent message shows its picture in the transcript.
+    expect(screen.queryByRole('button', { name: 'Remove shot.jpg' })).toBeNull();
+    const turnView = await screen.findByRole('article', { name: 'Turn 1' });
+    expect(within(turnView).getByRole('img', { name: 'Attached image: shot.jpg' })).toBeTruthy();
+  });
+
+  it('leaves a paste of plain text alone', () => {
+    setup();
+    const notPrevented = fireEvent.paste(field(), {
+      clipboardData: { files: [], getData: () => 'https://example.com/a.png' },
+    });
+    expect(notPrevented).toBe(true);
+    expect(screen.queryByRole('list', { name: 'Attached images' })).toBeNull();
+  });
+
+  it('takes a dropped file and a picked file, and each can be removed from the keyboard', async () => {
+    const { user } = setup();
+    fireEvent.dragOver(composerBox(), { dataTransfer: { types: ['Files'], files: [] } });
+    fireEvent.drop(composerBox(), {
+      dataTransfer: {
+        types: ['Files'],
+        files: [fileOf(SIGNATURES.png, 'dropped.png', 'image/png')],
+      },
+    });
+    await screen.findByRole('button', { name: 'Remove dropped.png' });
+    await user.upload(
+      screen.getByTestId('attach-input'),
+      fileOf(SIGNATURES.webp, 'picked.webp', 'image/webp'),
+    );
+    const remove = await screen.findByRole('button', { name: 'Remove picked.webp' });
+    remove.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: 'Remove picked.webp' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove dropped.png' })).toBeTruthy();
+  });
+
+  it('refuses an SVG and a fake PNG with a message, and takes nothing', async () => {
+    setup();
+    fireEvent.paste(field(), {
+      clipboardData: {
+        files: [
+          fileOf(SVG, 'logo.svg', 'image/svg+xml'),
+          fileOf('just text', 'fake.png', 'image/png'),
+        ],
+        getData: () => '',
+      },
+    });
+    const note = await screen.findByRole('status');
+    await waitFor(() => {
+      expect(note.textContent).toContain('is not a PNG, JPEG, WebP or GIF image.');
+    });
+    expect(screen.queryByRole('list', { name: 'Attached images' })).toBeNull();
+  });
+
+  it('holds at most three pictures a message and says so', async () => {
+    const { user } = setup();
+    const four = ['a', 'b', 'c', 'd'].map((name) =>
+      fileOf(SIGNATURES.png, `${name}.png`, 'image/png'),
+    );
+    await user.upload(screen.getByTestId('attach-input'), four);
+    const row = await screen.findByRole('list', { name: 'Attached images' });
+    await waitFor(() => {
+      expect(within(row).getAllByRole('listitem')).toHaveLength(3);
+    });
+    expect(screen.getByRole('status').textContent).toBe(
+      'A message holds up to 3 images, so 1 image was left out.',
+    );
+    const clip = screen.getByRole('button', { name: 'Attach images (the message is full)' });
+    expect((clip as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('sends the pictures attached on Home with the first message, once', async () => {
+    const attachment = {
+      id: 'a1',
+      name: 'home.png',
+      thumbnail: 'data:image/png;base64,AAAA',
+      image: IMAGE,
+    } as const;
+    setFirstMessage('with-images', 'A bakery site', null, [attachment]);
+    const { sent } = setup(CWD, null, null, false, [], 'with-images');
+    await waitFor(() => {
+      expect(sent('session.send')).toEqual([
+        ['session.send', { sessionId: RECORDED_SESSION, text: 'A bakery site', images: [IMAGE] }],
+      ]);
+    });
+    expect(peekFirstImages('with-images')).toEqual([]);
+    expect(await screen.findByRole('img', { name: 'Attached image: home.png' })).toBeTruthy();
   });
 });

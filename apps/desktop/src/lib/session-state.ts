@@ -103,12 +103,25 @@ export type CommandRequest = SelectionRequest | CommentsRequest;
 export const isCommentsRequest = (request: CommandRequest): request is CommentsRequest =>
   'comments' in request;
 
+/**
+ * A picture the person attached to a message. The small preview stays with the turn for the
+ * transcript; the full image is kept only while the turn runs or after it failed (so Try again
+ * can send it again) and is let go when the turn ends, so a long chat holds no pictures.
+ */
+export interface TurnAttachment {
+  readonly name: string;
+  readonly thumbnail: string;
+  readonly image: TurnImage | null;
+}
+
 export interface Turn {
   readonly turnId: number;
   /** What the user sent, when this store sent it. */
   readonly prompt: string | null;
   /** The selected element a command from the inspector was about, shown as a chip. */
   readonly request: CommandRequest | null;
+  /** The pictures attached to the message. */
+  readonly attachments: readonly TurnAttachment[];
   readonly model: string | null;
   readonly status: TurnStatus;
   /** Text and tool calls in the order they happened. */
@@ -207,6 +220,7 @@ export type SessionAction =
       readonly turnId: number;
       readonly text: string;
       readonly request?: CommandRequest | null;
+      readonly attachments?: readonly TurnAttachment[];
     }
   | { readonly type: 'send-failed'; readonly sessionId: string; readonly message: string }
   | {
@@ -277,6 +291,7 @@ function newTurn(turnId: number): Turn {
     turnId,
     prompt: null,
     request: null,
+    attachments: [],
     model: null,
     status: 'running',
     blocks: [],
@@ -404,6 +419,7 @@ function foldTurn(turn: Turn, event: SessionEvent, receivedAt?: number): Turn {
         ...closeOpenRequests(turn, 'cancelled'),
         // Only a failed turn offers Try again, so an ended turn lets its crop go.
         request: turn.request === null ? null : { ...turn.request, images: [] },
+        attachments: turn.attachments.map((attachment) => ({ ...attachment, image: null })),
         status: event.reason,
         result: event.result ?? null,
         durationMs: event.durationMs,
@@ -524,6 +540,7 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
             ...turn,
             prompt: action.text,
             request: action.request ?? null,
+            attachments: action.attachments ?? [],
           })),
           true,
         ),

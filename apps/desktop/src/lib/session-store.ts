@@ -9,6 +9,7 @@ import {
   type SessionAction,
   sessionsReducer,
   type SessionsState,
+  type TurnAttachment,
 } from './session-state.ts';
 import type { SidecarClient } from './sidecar-client.ts';
 
@@ -73,11 +74,23 @@ export class SessionStore {
    * Send a prompt; resolves with the turn id. A refused prompt shows on the session as
    * `sendError` and also rejects, so the caller can keep the draft.
    */
-  async send(sessionId: string, text: string, request?: CommandRequest | null): Promise<number> {
+  async send(
+    sessionId: string,
+    text: string,
+    request?: CommandRequest | null,
+    attachments: readonly TurnAttachment[] = [],
+  ): Promise<number> {
     this.dispatch({ type: 'send-requested', sessionId });
     try {
-      const turnId = await this.client.send(sessionId, text, request);
-      this.dispatch({ type: 'send-accepted', sessionId, turnId, text, request: request ?? null });
+      const turnId = await this.client.send(sessionId, text, request, attachments);
+      this.dispatch({
+        type: 'send-accepted',
+        sessionId,
+        turnId,
+        text,
+        request: request ?? null,
+        attachments,
+      });
       return turnId;
     } catch (error) {
       this.dispatch({ type: 'send-failed', sessionId, message: messageOf(error) });

@@ -22,7 +22,7 @@ export function Home({ client }: { readonly client: SidecarClient }) {
         busy={project.busy}
         error={project.startError}
         modelChoice={model}
-        onStart={(p, t) => void project.start(p, t, model.model)}
+        onStart={(p, t, images) => void project.start(p, t, model.model, images)}
       />
       <RecentProjects
         recent={recent}
