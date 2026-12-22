@@ -4,31 +4,48 @@ export const FILE_DRAG_ATTRIBUTE = 'data-file-drag';
 const carriesFiles = (event: DragEvent): boolean =>
   event.dataTransfer?.types.includes('Files') === true;
 
+/** An editable field takes a dropped text or link itself, so the guard leaves it alone. */
+const inEditable = (event: DragEvent): boolean =>
+  event.target instanceof Element &&
+  event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') !==
+    null;
+
+/** A file drag that stops sending dragover (it left the window) clears the mark after this. */
+export const FILE_DRAG_IDLE_MS = 300;
+
 /**
- * Keeps a dragged file from doing what the webview does by default (opening it in the window,
- * which leaves the app). A drop zone says it takes the drag by cancelling the event, and the
- * React handlers run before these listeners on the page, so a cancelled event is left alone;
- * every other file drag is refused (the cursor shows it) and its drop is cancelled.
+ * Keeps a drag from doing what the webview does by default: opening a dropped file or a dragged
+ * link in the window, which leaves the app. A drop zone says it takes the drag by cancelling the
+ * event, and the React handlers run before these listeners on the page, so a cancelled event is
+ * left alone, and so is a drop into an editable field; every other drag (a file, a link, an
+ * address) is refused (the cursor shows it) and its drop is cancelled.
  *
  * While a file is over the window the page also carries `data-file-drag`, and its CSS stops
  * frames from taking pointer events: a drop inside a frame goes to the page shown in it, not to
- * the app, so for the length of the drag the frames let the drag through to the app.
+ * the app, so for the length of the drag the frames let the drag through to the app. The mark
+ * ends on drop, dragend, a leave past the window's edge, or 300 ms with no dragover.
  */
 export function guardFileDrops(target: Document = document): () => void {
   const root = target.documentElement;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const end = () => {
+    clearTimeout(idle);
+    idle = undefined;
+    root.removeAttribute(FILE_DRAG_ATTRIBUTE);
+  };
   const over = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    root.setAttribute(FILE_DRAG_ATTRIBUTE, '');
-    if (event.defaultPrevented) return;
+    if (carriesFiles(event)) {
+      root.setAttribute(FILE_DRAG_ATTRIBUTE, '');
+      clearTimeout(idle);
+      idle = setTimeout(end, FILE_DRAG_IDLE_MS);
+    }
+    if (event.defaultPrevented || inEditable(event)) return;
     event.preventDefault();
     if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'none';
   };
-  const end = () => {
-    root.removeAttribute(FILE_DRAG_ATTRIBUTE);
-  };
   const drop = (event: DragEvent) => {
     end();
-    if (carriesFiles(event)) event.preventDefault();
+    if (!event.defaultPrevented && !inEditable(event)) event.preventDefault();
   };
   const leave = (event: DragEvent) => {
     // Only a drag that has left the window ends here: a leave inside it (onto a frame, which
