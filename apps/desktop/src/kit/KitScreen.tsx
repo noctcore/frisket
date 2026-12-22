@@ -21,6 +21,7 @@ import {
   ToastProvider,
 } from '../components/index.ts';
 import { type ThemeMode, useKitShell } from './KitScreen.hooks.ts';
+import { KitAgent } from './KitAgent.tsx';
 import { KitSheet } from './KitSheet.tsx';
 
 const CORE: readonly RailItem[] = [
@@ -45,7 +46,7 @@ const THEMES = [
  * dev server (add `?theme=dark` to pin the page theme).
  */
 export function KitScreen() {
-  const { theme, setTheme, railItem, setRailItem } = useKitShell();
+  const { view, theme, setTheme, railItem, setRailItem } = useKitShell();
   return (
     <ToastProvider>
       <SkipLink />
@@ -79,10 +80,14 @@ export function KitScreen() {
               />
             </div>
           </Panel>
-          <div className="grid gap-4 xl:grid-cols-2">
-            <KitSheet theme="light" />
-            <KitSheet theme="dark" />
-          </div>
+          {view === 'agent' ? (
+            <KitAgent />
+          ) : (
+            <div className="grid gap-4 xl:grid-cols-2">
+              <KitSheet theme="light" />
+              <KitSheet theme="dark" />
+            </div>
+          )}
         </main>
       </DotTable>
     </ToastProvider>
