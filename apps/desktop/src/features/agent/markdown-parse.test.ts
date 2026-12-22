@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Block, inlineText, parseInline, parseMarkdown, safeHref } from './markdown-parse.ts';
+import {
+  type Block,
+  inlineText,
+  MAX_CELLS,
+  parseInline,
+  parseMarkdown,
+  parseMarkdownCached,
+  safeHref,
+  splitSections,
+} from './markdown-parse.ts';
 
 const kinds = (blocks: readonly Block[]) => blocks.map((block) => block.kind);
 
@@ -16,9 +25,13 @@ describe('safeHref', () => {
       safeHref('file:///etc/passwd'),
       safeHref('src/App.tsx'),
       safeHref('//example.com'),
+      safeHref('https://user@example.com'),
+      safeHref('https://example.com:pass@evil.example'),
     ]).toEqual([
       'https://example.com/a%20b',
       'https://example.com/',
+      null,
+      null,
       null,
       null,
       null,
@@ -136,10 +149,81 @@ describe('parseMarkdown', () => {
     expect(block).toEqual({ kind: 'code', lang: 'html', text: body, closed: true });
   });
 
-  it('stays quick on hostile input', () => {
+  it('caps a table at 32 columns and 2,000 cells, quickly', () => {
     const started = performance.now();
-    parseMarkdown(`${'>'.repeat(5000)} deep\n${'['.repeat(20_000)}\n${'*a '.repeat(20_000)}`);
-    parseMarkdown('`'.repeat(30_000));
-    expect(performance.now() - started).toBeLessThan(1500);
+    const wide = parseMarkdown(`${'a|'.repeat(1000)}\n${'-|'.repeat(1000)}\n${'|\n'.repeat(5000)}`);
+    const tall = parseMarkdown(`a|b|c\n-|-|-\n${'1|2|3\n'.repeat(5000)}`);
+    const cells = (blocks: readonly Block[]) =>
+      blocks.reduce(
+        (sum, block) =>
+          block.kind === 'table' ? sum + block.header.length * (block.rows.length + 1) : sum,
+        0,
+      );
+    expect([
+      wide.some((block) => block.kind === 'table'),
+      cells(tall) <= MAX_CELLS,
+      tall[0]?.kind,
+      tall.at(-1)?.kind,
+      performance.now() - started < 1500,
+    ]).toEqual([false, true, 'table', 'paragraph', true]);
+  });
+
+  it('reads hostile input in time that grows linearly', () => {
+    // Paragraphs of 10,000 characters, under the plain-text cut, so inline reading runs on all.
+    const units = ['[', '[a](', '`a ', '<a:', '*a ', '](', '(('];
+    const hostile = (size: number) =>
+      Array.from({ length: size / 10_000 }, (_, index) => {
+        const unit = units[index % units.length] ?? '[';
+        return unit.repeat(Math.floor(10_000 / unit.length));
+      }).join('\n\n');
+    const time = (size: number) => {
+      const started = performance.now();
+      parseMarkdown(hostile(size));
+      return performance.now() - started;
+    };
+    time(100_000);
+    const small = Math.max(time(100_000), 5);
+    const big = time(1_000_000);
+    expect([big < 5000, big < small * 25]).toEqual([true, true]);
+    parseMarkdown(`${'>'.repeat(5000)} deep\n${'`'.repeat(30_000)}`);
+  });
+});
+
+describe('parseMarkdownCached', () => {
+  const reply = [
+    '# Plan',
+    '',
+    'First paragraph.',
+    '',
+    '1. one',
+    '',
+    '2. two',
+    '   still two',
+    '',
+    '```ts',
+    'a',
+    '',
+    'b',
+    '```',
+    '',
+    '> quote',
+    '',
+    'Last words',
+  ].join('\n');
+
+  it('cuts only where no block runs on, and reads to the same blocks as the whole', () => {
+    expect([splitSections(reply).length, parseMarkdownCached(reply)]).toEqual([
+      5,
+      parseMarkdown(reply),
+    ]);
+  });
+
+  it('gives back the same block objects for sections already read while a reply grows', () => {
+    const first = parseMarkdownCached(`${reply} and`);
+    const next = parseMarkdownCached(`${reply} and more`);
+    expect([
+      first.slice(0, -1).every((block, index) => block === next[index]),
+      first.at(-1) === next.at(-1),
+    ]).toEqual([true, false]);
   });
 });

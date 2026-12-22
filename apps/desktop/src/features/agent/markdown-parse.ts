@@ -52,10 +52,14 @@ const MAX_DEPTH = 6;
 /** A paragraph longer than this is shown as plain text, so inline reading stays cheap. */
 const MAX_INLINE = 20_000;
 
-/** An absolute https URL, normalised, or null for every other scheme and for relative paths. */
+/**
+ * An absolute https URL, normalised, or null for every other scheme, for relative paths and for
+ * an address that carries a user name or password (it can disguise where it really goes).
+ */
 export function safeHref(raw: string): string | null {
   try {
     const url = new URL(raw.trim());
+    if (url.username !== '' || url.password !== '') return null;
     return url.protocol === 'https:' ? url.href : null;
   } catch {
     return null;
@@ -84,50 +88,44 @@ function pushText(out: Inline[], text: string): void {
   else out.push({ kind: 'text', text });
 }
 
-/** How far a link's label may run; a longer bracket is read as text, which keeps reading linear. */
-const MAX_LABEL = 1000;
-
-/** The index of the bracket that closes the one at `open`, or -1. Escapes are skipped. */
-function closingBracket(text: string, open: number): number {
-  let depth = 0;
-  const stop = Math.min(text.length, open + MAX_LABEL);
-  for (let index = open; index < stop; index += 1) {
+/**
+ * For each `[` and `(`, the index of the bracket that closes it, or -1, found in one pass so
+ * that no bracket is ever scanned twice. Escaped brackets do not count, and a `(` never closes
+ * on a later line (a link's target sits on one line).
+ */
+function bracketPairs(text: string): Int32Array {
+  const pairs = new Int32Array(text.length).fill(-1);
+  const squares: number[] = [];
+  let rounds: number[] = [];
+  for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
     if (char === '\\') index += 1;
-    else if (char === '[') depth += 1;
+    else if (char === '[') squares.push(index);
+    else if (char === '(') rounds.push(index);
+    else if (char === '\n') rounds = [];
     else if (char === ']') {
-      depth -= 1;
-      if (depth === 0) return index;
+      const open = squares.pop();
+      if (open !== undefined) pairs[open] = index;
+    } else if (char === ')') {
+      const open = rounds.pop();
+      if (open !== undefined) pairs[open] = index;
     }
   }
-  return -1;
+  return pairs;
 }
 
-/** Reads `(target "title")` at `open`; returns the target and where it ends, or null. */
-function linkTarget(text: string, open: number): { target: string; end: number } | null {
-  if (text[open] !== '(') return null;
-  let depth = 0;
-  const stop = Math.min(text.length, open + MAX_LABEL * 2);
-  for (let index = open; index < stop; index += 1) {
-    const char = text[index];
-    if (char === '\\') index += 1;
-    else if (char === '(') depth += 1;
-    else if (char === ')') {
-      depth -= 1;
-      if (depth === 0) {
-        const inner = text.slice(open + 1, index).trim();
-        // A title after the target is dropped; only the address matters here.
-        const target = inner.replace(/\s+("[^"]*"|'[^']*')$/, '');
-        const bare = target.startsWith('<') && target.endsWith('>') ? target.slice(1, -1) : target;
-        return { target: bare, end: index + 1 };
-      }
-    } else if (char === '\n') return null;
-  }
-  return null;
+/** The target inside `(target "title")`: the title is dropped, `<...>` unwrapped. */
+function targetOf(inner: string): string {
+  const target = inner.trim().replace(/\s+("[^"]*"|'[^']*')$/, '');
+  return target.startsWith('<') && target.endsWith('>') ? target.slice(1, -1) : target;
 }
+
+/** The longest autolink (`<https://...>`) read; a longer one stays text. */
+const MAX_AUTOLINK = 2048;
 
 class InlineReader {
   private readonly missing = new Set<string>();
+  private pairs: Int32Array | null = null;
   private readonly text: string;
   private readonly depth: number;
   constructor(text: string, depth: number) {
@@ -183,7 +181,9 @@ class InlineReader {
         continue;
       }
       if (char === '`') {
-        const run = /^`+/.exec(text.slice(index))?.[0] ?? '`';
+        let width = 1;
+        while (text[index + width] === '`') width += 1;
+        const run = '`'.repeat(width);
         const end = this.codeEnd(run, index + run.length);
         if (end === -1) {
           plain += run;
@@ -233,37 +233,49 @@ class InlineReader {
     return -1;
   }
 
+  /** The closing bracket for the one at `open`, from the one-pass table. */
+  private pairOf(open: number): number {
+    this.pairs ??= bracketPairs(this.text);
+    return this.pairs[open] ?? -1;
+  }
+
+  private autolink(index: number): { node: Inline; end: number } | null {
+    const { text } = this;
+    // A target holds no space, `<` or `>`, so a scan stops at the next `<`: reading stays linear.
+    let end = index + 1;
+    const stop = Math.min(text.length, index + MAX_AUTOLINK);
+    while (end < stop && !/[\s<>]/.test(text.charAt(end))) end += 1;
+    if (text[end] !== '>') return null;
+    const target = text.slice(index + 1, end);
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]{1,31}:/.test(target)) return null;
+    return {
+      node: {
+        kind: 'link',
+        href: safeHref(target),
+        target,
+        children: [{ kind: 'text', text: target }],
+      },
+      end: end + 1,
+    };
+  }
+
   private link(index: number): { node: Inline; end: number } | null {
     const { text } = this;
-    if (text[index] === '<') {
-      const match = /^<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]*)>/.exec(
-        text.slice(index, index + 2048),
-      );
-      const target = match?.[1];
-      if (match === null || target === undefined) return null;
-      return {
-        node: {
-          kind: 'link',
-          href: safeHref(target),
-          target,
-          children: [{ kind: 'text', text: target }],
-        },
-        end: index + match[0].length,
-      };
-    }
+    if (text[index] === '<') return this.autolink(index);
     const image = text[index] === '!' && text[index + 1] === '[';
     const open = image ? index + 1 : index;
     if (text[open] !== '[') return null;
-    const close = closingBracket(text, open);
-    if (close === -1) return null;
-    const parsed = linkTarget(text, close + 1);
-    if (parsed === null) return null;
+    const close = this.pairOf(open);
+    if (close === -1 || text[close + 1] !== '(') return null;
+    const shut = this.pairOf(close + 1);
+    if (shut === -1) return null;
+    const target = targetOf(text.slice(close + 2, shut));
     const label = text.slice(open + 1, close);
     // Pictures are never loaded from a reply; one shows as a link to where it lives.
-    const children = this.nested(label.length === 0 ? parsed.target : label);
+    const children = this.nested(label.length === 0 ? target : label);
     return {
-      node: { kind: 'link', href: safeHref(parsed.target), target: parsed.target, children },
-      end: parsed.end,
+      node: { kind: 'link', href: safeHref(target), target, children },
+      end: shut + 1,
     };
   }
 
@@ -302,6 +314,10 @@ const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+/** A wider table reads as a paragraph. */
+export const MAX_COLUMNS = 32;
+/** The most cells (the header row included) one table holds. */
+export const MAX_CELLS = 2000;
 const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 const isBlank = (line: string): boolean => line.trim().length === 0;
@@ -474,11 +490,19 @@ class BlockReader {
     const divider = this.lines[this.index + 1];
     if (!line.includes('|') || divider === undefined || !TABLE_DIVIDER.test(divider)) return null;
     const header = tableCells(line);
+    if (header.length < 2 || header.length > MAX_COLUMNS) return null;
     const align = tableCells(divider).map(alignOf);
-    if (header.length < 2 || align.length !== header.length) return null;
+    if (align.length !== header.length) return null;
     this.index += 2;
     const rows: (readonly Inline[])[][] = [];
-    while (this.line !== undefined && !isBlank(this.line) && this.line.includes('|')) {
+    // Past the cell budget the remaining rows read on as text, so a table cannot balloon.
+    const maxRows = Math.floor(MAX_CELLS / header.length) - 1;
+    while (
+      this.line !== undefined &&
+      !isBlank(this.line) &&
+      this.line.includes('|') &&
+      rows.length < maxRows
+    ) {
       const cells = tableCells(this.line);
       rows.push(header.map((_, column) => parseInline(cells[column] ?? '')));
       this.index += 1;
@@ -525,4 +549,67 @@ export function inlineText(nodes: readonly Inline[]): string {
       }
     })
     .join('');
+}
+
+/**
+ * A reply cut where no block can run on: at a blank line outside a fence when the next line
+ * starts at the margin and is no list item (a list may go on after a blank line). Each section
+ * parses alone to the same blocks as the whole, so a streamed reply only reads its last section
+ * again as it grows.
+ */
+export function splitSections(text: string): string[] {
+  const lines = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+  const sections: string[] = [];
+  let start = 0;
+  let fence: string | null = null;
+  lines.forEach((line, index) => {
+    if (fence !== null) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith(fence) && trimmed.replaceAll(fence.charAt(0), '').length === 0) {
+        fence = null;
+      }
+      return;
+    }
+    const open = FENCE.exec(line);
+    if (open !== null) {
+      fence = open[1] ?? '```';
+      return;
+    }
+    const next = lines[index + 1];
+    if (!isBlank(line) || next === undefined || isBlank(next)) return;
+    if (/^\s/.test(next) || ITEM.test(next)) return;
+    sections.push(lines.slice(start, index + 1).join('\n'));
+    start = index + 1;
+  });
+  sections.push(lines.slice(start).join('\n'));
+  return sections;
+}
+
+/** Sections already read, newest last; old ones fall out so memory stays bounded. */
+const SECTION_CACHE = new Map<string, readonly Block[]>();
+const CACHE_SECTIONS = 256;
+const CACHE_LARGEST = 200_000;
+
+/**
+ * `parseMarkdown`, reading only sections it has not seen. A section seen before gives back the
+ * very same block objects, so the renderer can skip every block that did not change.
+ */
+export function parseMarkdownCached(text: string): readonly Block[] {
+  return splitSections(text).flatMap((section) => {
+    const known = SECTION_CACHE.get(section);
+    if (known !== undefined) {
+      SECTION_CACHE.delete(section);
+      SECTION_CACHE.set(section, known);
+      return known;
+    }
+    const blocks = parseMarkdown(section);
+    if (section.length <= CACHE_LARGEST) {
+      SECTION_CACHE.set(section, blocks);
+      const oldest = SECTION_CACHE.keys().next();
+      if (SECTION_CACHE.size > CACHE_SECTIONS && oldest.done !== true) {
+        SECTION_CACHE.delete(oldest.value);
+      }
+    }
+    return blocks;
+  });
 }
