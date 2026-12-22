@@ -19,18 +19,30 @@ export interface StickToBottom {
 export function useStickToBottom(content: unknown): StickToBottom {
   const ref = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
+  // True while the list glides to its end after Jump to latest: the scroll events of that glide
+  // say "not at the end yet" and must not unpin it, or text streaming in would be left behind.
+  const landing = useRef(false);
   const [atEnd, setAtEnd] = useState(true);
   useEffect(() => {
     const element = ref.current;
     if (element === null) return undefined;
     const onScroll = () => {
       const end = element.scrollHeight - element.scrollTop - element.clientHeight < PIN_SLACK;
+      if (landing.current) {
+        if (end) landing.current = false;
+        return;
+      }
       pinned.current = end;
       setAtEnd(end);
     };
+    const onScrollEnd = () => {
+      landing.current = false;
+    };
     element.addEventListener('scroll', onScroll, { passive: true });
+    element.addEventListener('scrollend', onScrollEnd);
     return () => {
       element.removeEventListener('scroll', onScroll);
+      element.removeEventListener('scrollend', onScrollEnd);
     };
   }, []);
   useEffect(() => {
@@ -41,6 +53,7 @@ export function useStickToBottom(content: unknown): StickToBottom {
     const element = ref.current;
     if (element === null) return;
     pinned.current = true;
+    landing.current = true;
     setAtEnd(true);
     const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     element.scrollTo({ top: element.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });

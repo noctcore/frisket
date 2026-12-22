@@ -40,4 +40,23 @@ describe('ScrollToLatest', () => {
       document.activeElement,
     ]).toEqual([null, 1000, list]);
   });
+
+  it('stays pinned while it glides to the end, and keeps up with text streaming in', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<List items={3} />);
+    const list = screen.getByRole('region', { name: 'List' });
+    size(list, 1000, 200);
+    list.scrollTop = 100;
+    list.dispatchEvent(new Event('scroll'));
+    await user.click(await screen.findByRole('button', { name: 'Jump to latest' }));
+    // A step of the smooth scroll, not at the end yet, while a new row streams in.
+    list.scrollTop = 500;
+    list.dispatchEvent(new Event('scroll'));
+    size(list, 1400, 200);
+    rerender(<List items={4} />);
+    expect([screen.queryByRole('button', { name: 'Jump to latest' }), list.scrollTop]).toEqual([
+      null,
+      1400,
+    ]);
+  });
 });
