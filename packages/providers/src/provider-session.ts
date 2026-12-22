@@ -38,6 +38,11 @@ export interface TurnInput {
 /** What a provider's `runTurn` gets: the turn id, an abort signal and the event sink. */
 export interface TurnContext {
   readonly turnId: number;
+  /**
+   * The model this turn runs on, fixed when the turn starts: a {@link ProviderSession.setModel}
+   * call during the turn applies to the next one. Undefined is the provider's default.
+   */
+  readonly model: string | undefined;
   readonly signal: AbortSignal;
   emit(event: TurnEventDraft): void;
   /**
@@ -112,6 +117,8 @@ export interface SessionInit {
   readonly timeouts?: SessionTimeouts;
   /** Receives what an event listener threw. A throwing listener never affects the turn. */
   readonly onListenerError?: (error: unknown) => void;
+  /** False for a provider that cannot change model mid-chat: `setModel` then refuses. Default true. */
+  readonly canSwitchModel?: boolean;
 }
 
 /** The running turn. `end` settles it once; later calls are ignored. */
@@ -157,12 +164,16 @@ export abstract class ProviderSession {
   private closed = false;
   private readonly permissions: PermissionBroker;
   private savedProviderId: string | null = null;
+  private nextModel: string | undefined;
+  private readonly canSwitchModel: boolean;
   private readonly providerIdListeners = new Set<(id: string) => void>();
 
   constructor(init: SessionInit) {
     this.id = init.id;
     this.providerId = init.providerId;
     this.options = init.options;
+    this.nextModel = init.options.model;
+    this.canSwitchModel = init.canSwitchModel ?? true;
     this.now = init.now ?? (() => performance.now());
     this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...init.timeouts };
     this.permissions = new PermissionBroker(
@@ -269,6 +280,31 @@ export abstract class ProviderSession {
     this.permissions.reply(requestId, decision, reason);
   }
 
+  /** The model the next turn starts with; undefined is the provider's default. */
+  get model(): string | undefined {
+    return this.nextModel;
+  }
+
+  /**
+   * Change the model from the next turn on. A running turn keeps the model it started with (each
+   * turn reads the model once, when it starts), so this is safe to call at any time. `undefined`
+   * goes back to the provider's default. Throws `session-closed` after close and `unsupported`
+   * for a provider that cannot switch.
+   */
+  setModel(model: string | undefined): void {
+    if (this.closed) {
+      throw new ProviderError('session-closed', `session ${this.id} is closed`, this.errorMeta());
+    }
+    if (!this.canSwitchModel) {
+      throw new ProviderError(
+        'unsupported',
+        `${this.providerId} cannot change the model of a running chat`,
+        this.errorMeta(),
+      );
+    }
+    this.nextModel = model;
+  }
+
   /** The permission mode the session's next tool call is judged by. */
   get permissionMode(): PermissionMode {
     return this.permissions.mode;
@@ -362,14 +398,17 @@ export abstract class ProviderSession {
 
   private async drive(turn: ActiveTurn, input: TurnInput): Promise<void> {
     const { ids, controller } = turn;
+    // Read once: a model change during this turn waits for the next one.
+    const model = this.nextModel;
     this.channel.push({
       type: 'started',
       ...ids,
       providerId: this.providerId,
-      ...(this.options.model === undefined ? {} : { model: this.options.model }),
+      ...(model === undefined ? {} : { model }),
     });
     const context: TurnContext = {
       turnId: ids.turnId,
+      model,
       signal: controller.signal,
       emit: (draft) => {
         if (!controller.signal.aborted) this.channel.push({ ...draft, ...ids });

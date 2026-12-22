@@ -177,6 +177,12 @@ export function createHandlers(
       return Promise.resolve({});
     },
 
+    // Applies from the chat's next turn; a running turn keeps its model.
+    'session.setModel': ({ sessionId, model }) => {
+      sessionOf(host, sessionId).setModel(model ?? undefined);
+      return Promise.resolve({});
+    },
+
     'session.close': async ({ sessionId }) => {
       const session = sessionOf(host, sessionId);
       host.sessions.delete(sessionId);

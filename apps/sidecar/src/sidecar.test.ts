@@ -375,6 +375,59 @@ describe('sidecar protocol', () => {
     ).toMatchObject({ kind: 'error', error: { code: 'invalid-params' } });
   });
 
+  it('changes a chat model from its next turn and refuses a provider that cannot switch', async () => {
+    const registry = new ProviderRegistry()
+      .register(new FakeProvider({ id: 'fake' }))
+      .register(new FakeProvider({ id: 'fixed', switchModel: false }));
+    const { request, out } = harness(registry);
+    const startedModels = () =>
+      out.flatMap((message) =>
+        message.kind === 'event' &&
+        message.event.type === 'session.event' &&
+        message.event.event.type === 'started'
+          ? [message.event.event.model]
+          : [],
+      );
+    const started = await request('s1', 'session.start', {
+      providerId: 'fake',
+      cwd: '/tmp',
+      model: 'a',
+    });
+    const sessionId =
+      started?.kind === 'response' ? (started.result as { sessionId: string }).sessionId : '';
+    await request('t1', 'session.send', { sessionId, text: 'one' });
+    await expect.poll(startedModels).toEqual(['a']);
+    expect(await request('m1', 'session.setModel', { sessionId, model: 'b' })).toMatchObject({
+      kind: 'response',
+      result: {},
+    });
+    await expect.poll(() => out.filter((m) => m.kind === 'event').length).toBeGreaterThan(2);
+    await request('t2', 'session.send', { sessionId, text: 'two' });
+    await expect.poll(startedModels).toEqual(['a', 'b']);
+    expect(await request('m2', 'session.setModel', { sessionId, model: null })).toMatchObject({
+      kind: 'response',
+    });
+    expect(
+      await request('m3', 'session.setModel', { sessionId: 'nope', model: 'b' }),
+    ).toMatchObject({
+      kind: 'error',
+      error: { providerCode: 'unknown-session' },
+    });
+    expect(await request('m4', 'session.setModel', { sessionId, model: '' })).toMatchObject({
+      kind: 'error',
+      error: { code: 'invalid-params' },
+    });
+    const fixed = await request('s2', 'session.start', { providerId: 'fixed', cwd: '/tmp' });
+    const fixedId =
+      fixed?.kind === 'response' ? (fixed.result as { sessionId: string }).sessionId : '';
+    expect(
+      await request('m5', 'session.setModel', { sessionId: fixedId, model: 'b' }),
+    ).toMatchObject({
+      kind: 'error',
+      error: { providerCode: 'unsupported' },
+    });
+  });
+
   it('closes open sessions on shutdown', async () => {
     const { sidecar, request } = harness();
     await request('s1', 'session.start', { providerId: 'fake', cwd: '/tmp' });

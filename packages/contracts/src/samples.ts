@@ -160,6 +160,20 @@ export const WIRE_SAMPLES: {
     {
       v: 1,
       kind: 'request',
+      id: 'r12',
+      method: 'session.setModel',
+      params: { sessionId: 's1', model: 'claude-sonnet-4-5' },
+    },
+    {
+      v: 1,
+      kind: 'request',
+      id: 'r13',
+      method: 'session.setModel',
+      params: { sessionId: 's1', model: null },
+    },
+    {
+      v: 1,
+      kind: 'request',
       id: 'r7',
       method: 'projects.create',
       params: {

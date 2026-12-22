@@ -174,6 +174,15 @@ export const SessionSetPermissionModeParamsSchema = z.object({
   sessionId: z.string(),
   mode: PermissionModeSchema,
 });
+/**
+ * Changes the model of one open session (the composer's model picker). It applies from the
+ * session's next turn; a running turn keeps the model it started with. `null` goes back to the
+ * provider's default model. Fails with `unsupported` when the provider cannot switch.
+ */
+export const SessionSetModelParamsSchema = z.object({
+  sessionId: z.string(),
+  model: z.string().min(1).nullable(),
+});
 export const AckResultSchema = EmptySchema;
 
 /**
@@ -192,6 +201,7 @@ export const METHODS = {
     params: SessionSetPermissionModeParamsSchema,
     result: AckResultSchema,
   },
+  'session.setModel': { params: SessionSetModelParamsSchema, result: AckResultSchema },
   'toolchain.detect': {
     params: ToolchainDetectParamsSchema,
     result: ToolchainDetectResultSchema,
