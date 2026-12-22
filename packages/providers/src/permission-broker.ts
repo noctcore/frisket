@@ -20,6 +20,7 @@ import { shellPaths } from './shell-scope.ts';
 import {
   applyEdits,
   isSiteSourcePath,
+  sourceTextIsPlain,
   STYLED_FILE,
   styledFileLoads,
   STYLESHEET_FILE,
@@ -376,19 +377,18 @@ async function textAfter(real: string, edit: EditText): Promise<string | null> {
 }
 
 /**
- * True when the styled file an edit leaves behind loads no code on the host: its text passes
+ * True when the styled file holding `text` loads no code on the host: the text passes
  * `styledFileLoads`, and every local stylesheet it imports or links is, once followed through
  * links, still a stylesheet in the site's source (a link to a text file would hand Tailwind that
  * text as CSS).
  */
 async function styleStaysPlain(
   real: string,
-  edit: EditText,
+  text: string,
   root: string,
   realPath: RealPath,
 ): Promise<boolean> {
-  const text = await textAfter(real, edit);
-  const loads = text === null ? null : styledFileLoads(real, text, root);
+  const loads = styledFileLoads(real, text, root);
   if (loads === null) return false;
   for (const path of loads) {
     const target = await realTarget(path, realPath);
@@ -409,8 +409,12 @@ async function editsInSource(
   if (placed === null) return false;
   for (const real of placed.reals) {
     if (!isSiteSourcePath(real, placed.root) || (await isFolder(real))) return false;
-    if (STYLED_FILE.test(real) && !(await styleStaysPlain(real, edit, placed.root, realPath)))
+    // Every file is read for code the dev server would run in Node, whatever its kind.
+    const text = await textAfter(real, edit);
+    if (text === null || !sourceTextIsPlain(text)) return false;
+    if (STYLED_FILE.test(real) && !(await styleStaysPlain(real, text, placed.root, realPath))) {
       return false;
+    }
   }
   return true;
 }

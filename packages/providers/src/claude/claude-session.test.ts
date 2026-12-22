@@ -222,9 +222,7 @@ describe('ClaudeSession', () => {
         if (ask === undefined || running === null) throw new Error('canUseTool is not set');
         const call = { signal: new AbortController().signal, toolUseID: 't', requestId: 'q' };
         // ask-before-shell: the edit runs unasked, the command asks (and is allowed below).
-        answers.push(
-          await ask('Edit', { file_path: 'app/src/a.tsx', old_string: 'a', new_string: 'b' }, call),
-        );
+        answers.push(await ask('Write', { file_path: 'app/src/a.tsx', content: 'b' }, call));
         answers.push(await ask('Bash', { command: 'pnpm build' }, call));
         running.setPermissionMode('dont-ask');
         // dont-ask: a command and a path outside the project run unasked.

@@ -41,6 +41,31 @@ export const STYLED_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|htm
 /** Stylesheets: the only files an import or a stylesheet link may lead to, once links are followed. */
 export const STYLESHEET_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/i;
 
+/** `@plugin` or `@config`, also with comments, escapes or spaces after the `@`. */
+const LOADS_MODULE = /@(?:\s|\\|\/\*[\s\S]*?\*\/)*(?:plugin|config)/i;
+
+/**
+ * A URL that makes the dev server compile any file as a stylesheet: Tailwind's `&lang.css` and
+ * `?index=N.css`, or a stylesheet extension anywhere in a query.
+ */
+const STYLESHEET_URL =
+  /lang\.css|index=\d*\.css|[?&][^\s'"`]*\.(?:css|pcss|postcss|scss|sass|less|styl|stylus|sss)(?![a-z0-9])/i;
+
+/** CSS comments, one left open included. */
+const CSS_COMMENT = /\/\*[\s\S]*?(?:\*\/|$)/g;
+
+/**
+ * True when the text an edit leaves in any file of the site's source, whatever its kind, names no
+ * module for Tailwind to load and asks for no file as a stylesheet. The dev server compiles a file
+ * of any kind as CSS when a URL asks for it so (`notes.md?x&lang.css`), so a Markdown file holding
+ * `@plugin` and a script importing it that way would run code in Node. The language is not parsed:
+ * text that only looks like either asks too.
+ */
+export function sourceTextIsPlain(text: string): boolean {
+  const bare = text.replace(CSS_COMMENT, '');
+  return ![text, bare].some((each) => LOADS_MODULE.test(each) || STYLESHEET_URL.test(each));
+}
+
 /**
  * The at-rules a stylesheet in the site's source may hold without asking. None of them makes the
  * CSS toolchain load a module; `@import` and `@reference` are also judged by their target. Every
@@ -193,14 +218,15 @@ function linkIsPlain(tag: string, hrefAllowed: (href: string) => boolean): boole
 
 /**
  * True when a page loads no code through its styles, judged on the text without parsing it. Site
- * styles belong in stylesheets, so the page asks when it has any `<style>` (inside `<svg>`,
+ * styles belong in stylesheets, so the page asks when it has a `<base>`, any `<style>` (inside `<svg>`,
  * `<math>`, `<template>` or anywhere else), a `style` attribute whose value holds `@`, `&` or a
  * backslash, or a `<link>` that is not written plainly. A plain link that loads a stylesheet
  * (`rel` or `as` naming a style) must have one `href` that `hrefAllowed` accepts.
  */
 export function pageIsPlain(html: string, hrefAllowed: (href: string) => boolean): boolean {
   const lower = html.toLowerCase();
-  if (lower.includes('<style')) return false;
+  // `<base>` moves where every link in the page resolves.
+  if (lower.includes('<style') || lower.includes('<base')) return false;
   for (const match of html.matchAll(STYLE_ATTRIBUTE)) {
     const value = attributeValue(html, match.index + match[0].length);
     if (value === null || /[@&\\]/.test(value)) return false;

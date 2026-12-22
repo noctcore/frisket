@@ -50,6 +50,7 @@ const edit = (path: string): FakePermissionStep => ({
   input: { file_path: path },
   paths: [path],
   preview: { kind: 'file-write', path, before: 'a', after: 'b', truncated: false },
+  edits: [{ before: 'a', after: 'b', all: false }],
   grantScope: 'project-files',
   action: 'edit-file',
 });
@@ -108,7 +109,7 @@ const splitPlugin: FakePermissionStep = {
   edits: [{ before: 'X', after: '', all: false }],
 };
 
-/** The second step of a chain: a plain text file, then an import that makes Tailwind read it. */
+/** The second step of a chain: a text file holding a plugin, then an import that reads it as CSS. */
 const importNotes: FakePermissionStep = {
   ...edit('app/src/styles/index.css'),
   preview: {
@@ -131,7 +132,7 @@ const importNotes: FakePermissionStep = {
 const CALLS: readonly FakePermissionStep[] = [
   edit('app/src/a.tsx'),
   write('app/index.html', '<div id="root"></div>'),
-  edit('app/public/logo.svg'),
+  write('app/public/logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
   write('app/src/styles/plain.css', '@import "./tokens.css";\n.a { color: red; }'),
   write('app/src/notes.txt', '@plugin "./styles/evil.js";'),
   shell('cat app/src/a.tsx'),
@@ -155,6 +156,10 @@ const CALLS: readonly FakePermissionStep[] = [
   splitPlugin,
   write('app/src/styles/hidden.css', '@/**/plugin "./evil.js";'),
   importNotes,
+  // Any file in the source: a module for Tailwind, or a URL that compiles a file as CSS.
+  write('app/src/notes.md', '@import "tailwindcss";\n@plugin "./evil.js";'),
+  write('app/src/main.tsx', "import './notes.md?x&lang.css';"),
+  write('app/src/page.html', '<base href="../frisket/"><link rel="stylesheet" href="./a.css">'),
   write('app/src/page.html', '<style>@import "./notes.txt";</style>'),
   // Links: out of the project, and onto the dev server's plugins.
   edit('app/src/out/x.ts'),
@@ -171,9 +176,8 @@ const CALLS: readonly FakePermissionStep[] = [
 const EDITS_RUN = [
   'Edit app/src/a.tsx',
   'Write app/index.html',
-  'Edit app/public/logo.svg',
+  'Write app/public/logo.svg',
   'Write app/src/styles/plain.css',
-  'Write app/src/notes.txt',
 ];
 
 /** The read-only calls that run without asking in trust-project. */
