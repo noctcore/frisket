@@ -615,32 +615,31 @@ function endsOpen(blocks: readonly Block[]): boolean {
  * `parseMarkdown`, reading only sections it has not seen. A section seen before gives back the
  * very same block objects, so the renderer can skip every block that did not change. Only
  * sections followed by another are kept: the last one is still growing while a reply streams.
- * A section that ends inside an open fence (the cut misread a fence the parser reads otherwise)
- * is read again together with the next one, so the result always equals `parseMarkdown`.
+ * From a section that ends inside an open fence (the cut misread a fence the parser reads
+ * otherwise), the rest of the reply is read once as a whole, so the result always equals
+ * `parseMarkdown`.
  */
 export function parseMarkdownCached(text: string): readonly Block[] {
   const sections = splitSections(text);
   const out: Block[] = [];
-  let pending = '';
-  sections.forEach((section, index) => {
-    const chunk = pending === '' ? section : `${pending}\n${section}`;
+  for (const [index, section] of sections.entries()) {
     const last = index === sections.length - 1;
-    const known = last ? undefined : SECTION_CACHE.get(chunk);
+    const known = last ? undefined : SECTION_CACHE.get(section);
     if (known !== undefined) {
-      SECTION_CACHE.delete(chunk);
-      SECTION_CACHE.set(chunk, known);
+      SECTION_CACHE.delete(section);
+      SECTION_CACHE.set(section, known);
       out.push(...known);
-      pending = '';
-      return;
+      continue;
     }
-    const blocks = parseMarkdown(chunk);
+    const blocks = parseMarkdown(section);
     if (!last && endsOpen(blocks)) {
-      pending = chunk;
-      return;
+      // The cut misread a fence: read everything from here on once, as a whole, and keep none of
+      // it, so a reply full of cuts after such a fence still reads in linear time.
+      out.push(...parseMarkdown(sections.slice(index).join('\n')));
+      break;
     }
-    if (!last) remember(chunk, blocks);
+    if (!last) remember(section, blocks);
     out.push(...blocks);
-    pending = '';
-  });
+  }
   return out;
 }

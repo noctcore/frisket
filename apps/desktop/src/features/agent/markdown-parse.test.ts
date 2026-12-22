@@ -238,6 +238,18 @@ describe('parseMarkdownCached', () => {
     );
   });
 
+  it('reads a reply with thousands of cuts after a misread fence in linear time', () => {
+    const text = `a|b\n-|-\n\`\`\`x|y\n\nP\n\`\`\`\n${'code\n\n'.repeat(5000)}`;
+    const started = performance.now();
+    const cached = parseMarkdownCached(text);
+    const elapsed = performance.now() - started;
+    expect([splitSections(text).length >= 5000, cached, elapsed < 1000]).toEqual([
+      true,
+      parseMarkdown(text),
+      true,
+    ]);
+  });
+
   it('keeps no copy of the section still streaming, so the cache stays small', () => {
     const before = cachedSections();
     const paragraph = 'word '.repeat(40_000);
