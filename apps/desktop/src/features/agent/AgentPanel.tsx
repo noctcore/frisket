@@ -9,9 +9,10 @@ import {
   useAgentChat,
   useComposerDraft,
   useOpenSet,
-  useStickToBottom,
 } from './AgentPanel.hooks.ts';
 import { useAttachments } from '../attachments/Attachments.hooks.ts';
+import { useStickToBottom } from './ScrollToLatest.hooks.ts';
+import { ScrollToLatest } from './ScrollToLatest.tsx';
 import { useReturnedStartPrompt } from './StartPrompt.hooks.ts';
 import { useFirstMessage } from './FirstMessage.hooks.ts';
 import { announcementFor } from './announce.ts';
@@ -146,7 +147,7 @@ export function AgentPanel({
   // A first message Home sent that the agent refused comes back with its pictures.
   useFirstMessage(projectId, cwd, chat.send, setDraft, restoreAttachments, attach.remember);
   const { isOpen, toggle } = useOpenSet();
-  const scrollRef = useStickToBottom(chat.segments);
+  const { ref: scrollRef, atEnd, toEnd } = useStickToBottom(chat.segments);
   // A proposal note (an Apply directly, say) counts as conversation, so it is never hidden.
   const empty =
     chat.segments.every((segment) => segment.turns.length === 0) &&
@@ -285,6 +286,7 @@ export function AgentPanel({
           <div className="flex flex-col gap-6">
             {conversation}
             <ProposalNotes notes={placedNotes.trailing} />
+            <ScrollToLatest atEnd={atEnd} onClick={toEnd} />
           </div>
         )}
       </div>
