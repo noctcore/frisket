@@ -28,14 +28,19 @@ export class InvalidParamsError extends Error {
 /** Said in the prompt and the chip when the session's agent cannot take images. */
 export const NO_IMAGES_NOTE = 'This agent cannot take images.';
 
+/** Added to the text of a turn whose pictures an agent that cannot take images never sees. */
+export function noAttachmentsNote(count: number): string {
+  return `The person attached ${String(count)} ${count === 1 ? 'image' : 'images'}, but ${NO_IMAGES_NOTE.charAt(0).toLowerCase()}${NO_IMAGES_NOTE.slice(1)}`;
+}
+
 /**
  * Builds the turn for a command. Without a selection the text goes as it is. With one, its file,
  * line and column must be exactly what its stamp names (the stamp comes from the page, so a
  * request where they differ is refused, never trusted). Then the
  * context's caps are applied again (the shell applied them, but the sidecar does not rely on it)
- * and the prompt is built around the command; the crop goes along as the image it names, and an
- * image without a crop is dropped. An agent that cannot take images gets the request without
- * the crop, and the prompt says so.
+ * and the prompt is built around the command. The images go along as they came (the crop is one
+ * of them, and the pictures the person attached are the rest). An agent that cannot take images
+ * gets the request without them, and the prompt says so.
  */
 export function selectionTurn(
   text: string,
@@ -45,7 +50,17 @@ export function selectionTurn(
   comments?: readonly CommentRequestWire[],
 ): SelectionTurn {
   if (comments !== undefined) return commentsTurn(text, comments);
-  if (selection === undefined) return { input: { text }, selection: null, comments: null };
+  const sent = images ?? [];
+  if (selection === undefined) {
+    if (sent.length === 0) return { input: { text }, selection: null, comments: null };
+    return {
+      input: canTakeImages
+        ? { text, images: sent }
+        : { text: `${text}\n\n${noAttachmentsNote(sent.length)}` },
+      selection: null,
+      comments: null,
+    };
+  }
   if (!selectionSourceMatches(selection)) {
     throw new InvalidParamsError('the selection file, line and column must match its stamp');
   }
@@ -53,11 +68,12 @@ export function selectionTurn(
   if (context.crop !== null && !canTakeImages) {
     context = { ...context, crop: null, cropNote: NO_IMAGES_NOTE };
   }
-  const image = context.crop === null ? undefined : images?.[context.crop.image - 1];
+  const prompt = buildSelectionPrompt(text, context);
+  const extras = sent.length - (selection.crop === null ? 0 : 1);
   return {
     input: {
-      text: buildSelectionPrompt(text, context),
-      ...(image === undefined ? {} : { images: [image] }),
+      text: !canTakeImages && extras > 0 ? `${prompt}\n\n${noAttachmentsNote(extras)}` : prompt,
+      ...(canTakeImages && sent.length > 0 ? { images: sent } : {}),
     },
     selection: context,
     comments: null,

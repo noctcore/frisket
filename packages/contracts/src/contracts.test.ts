@@ -10,6 +10,8 @@ import {
   type SessionEvent,
   SessionEventSchema,
   SidecarOutboundSchema,
+  TURN_IMAGE_MAX_CHARS,
+  TURN_IMAGES_MAX,
 } from './index.ts';
 import { WIRE_SAMPLES } from './samples.ts';
 
@@ -65,6 +67,26 @@ describe('wire samples', () => {
         selection: { ...params.selection, crop: null },
       }).success,
     ).toBe(true);
+  });
+
+  it('takes pictures with a plain message, up to the turn limit shared with a crop, and only real PNGs', () => {
+    const schema = METHODS['session.send'].params;
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const image = { mediaType: 'image/png', data: png };
+    const send = (images: unknown[]) => schema.safeParse({ sessionId: 's1', text: 'hi', images });
+    const outcomes = [
+      send(Array.from({ length: TURN_IMAGES_MAX }, () => image)).success,
+      send(Array.from({ length: TURN_IMAGES_MAX + 1 }, () => image)).success,
+      send([{ mediaType: 'image/png', data: Buffer.from('<svg xmlns="x"/>').toString('base64') }])
+        .success,
+      send([{ mediaType: 'image/svg+xml', data: png }]).success,
+      send([{ mediaType: 'image/jpeg', data: png }]).success,
+      send([
+        { mediaType: 'image/png', data: `${png.slice(0, 40)}${'A'.repeat(TURN_IMAGE_MAX_CHARS)}` },
+      ]).success,
+    ];
+    expect(outcomes).toEqual([true, false, false, false, false, false]);
   });
 
   it('validates every sample response against its method result schema', () => {
