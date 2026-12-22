@@ -236,6 +236,11 @@ export type SessionAction =
   | { readonly type: 'start-failure-cleared'; readonly key: string }
   /** New chat was pressed for a place. */
   | { readonly type: 'started-over'; readonly key: string }
+  /**
+   * A session's model changed (the composer's picker): from its next turn on, and in the params a
+   * restarted session resumes with.
+   */
+  | { readonly type: 'session-model-set'; readonly sessionId: string; readonly model: string }
   /** The model chosen for a place's next conversation. */
   | { readonly type: 'model-chosen'; readonly key: string; readonly model: string }
   /** The permission mode chosen for a place's chat; null forgets it (New chat). */
@@ -566,6 +571,12 @@ export function sessionsReducer(state: SessionsState, action: SessionAction): Se
       return state.startedOver[action.key] === true
         ? state
         : { ...state, startedOver: { ...state.startedOver, [action.key]: true } };
+    case 'session-model-set':
+      return updateSession(state, action.sessionId, (session) =>
+        session.startParams.model === action.model
+          ? session
+          : { ...session, startParams: { ...session.startParams, model: action.model } },
+      );
     case 'model-chosen':
       return state.modelChoices[action.key] === action.model
         ? state

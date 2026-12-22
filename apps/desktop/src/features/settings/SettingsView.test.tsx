@@ -96,6 +96,7 @@ function fakeSidecar({
                   costReporting: true,
                   images: false,
                   permissions: true,
+                  switchModel: true,
                 },
               },
             ],

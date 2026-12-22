@@ -34,6 +34,31 @@ export function useModelList(client: SidecarClient, enabled = true): ModelList {
   return list;
 }
 
+/**
+ * Whether the provider takes a model change in a running chat, from its capabilities. True until
+ * the answer says otherwise (a failed lookup must not lock the picker for no reason).
+ */
+export function useCanSwitchModel(client: SidecarClient, enabled = true): boolean {
+  const [can, setCan] = useState(true);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let live = true;
+    client
+      .request('providers.list', {})
+      .then(({ providers }) => {
+        const provider = providers.find((entry) => entry.providerId === AGENT_PROVIDER);
+        if (live && provider !== undefined) setCan(provider.capabilities.switchModel);
+      })
+      .catch(() => {
+        // Keep the picker usable; a provider that refuses says so when the change is made.
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, enabled]);
+  return can;
+}
+
 /** The model a new conversation starts with: the settings default, else the provider's own. */
 export function defaultModelId(
   settingsDefault: string | null,

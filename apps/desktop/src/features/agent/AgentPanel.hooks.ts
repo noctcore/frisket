@@ -14,8 +14,18 @@ import type { SidecarStatus } from '../../lib/sidecar-status.ts';
 import { useSessions } from '../../lib/use-sessions.ts';
 import { useSettings } from '../../lib/use-settings.ts';
 import { waitingRequests } from './announce.ts';
-import { AGENT_PROVIDER, defaultModelId, useModelList } from './ModelPicker.hooks.ts';
+import {
+  AGENT_PROVIDER,
+  defaultModelId,
+  useCanSwitchModel,
+  useModelList,
+} from './ModelPicker.hooks.ts';
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
+
+/** Shown next to a picker that cannot change in a started chat. */
+export const MODEL_FIXED_NOTE = 'Fixed for this chat';
+/** Shown while a turn runs on the model it started with and another one is picked. */
+export const MODEL_NEXT_NOTE = 'Used from your next message';
 
 const NO_MODELS: readonly ModelDescriptor[] = [];
 
@@ -62,8 +72,13 @@ export interface AgentChat {
   takeStartPrompt: () => string | null;
   readonly models: readonly ModelDescriptor[];
   readonly model: string | null;
-  /** The model is fixed once a conversation starts; New chat frees it. */
-  readonly modelLocked: boolean;
+  /**
+   * The picker's state: `locked` when the provider cannot switch a running conversation (the
+   * model is fixed once it starts and New chat frees it), and the `note` that says why, or when
+   * a change applies; null when there is nothing to say.
+   */
+  readonly modelState: { readonly locked: boolean; readonly note: string | null };
+  /** Change the model: a running chat uses it from its next message. Failures show as `error`. */
   setModel: (model: string) => void;
   /** The open request that is denied first, if any. */
   readonly openPermission: PermissionBlock | null;
@@ -166,9 +181,14 @@ export function useAgentChat(
   const [startError, setStartError] = useState<string | null>(null);
   // Kept in the store per folder, so the inspector's first command starts with the same model.
   const chosenModel = cwd === null ? null : (state.modelChoices[cwd] ?? null);
+  const canSwitchModel = useCanSwitchModel(client, full);
   const setChosenModel = useCallback(
     (chosen: string) => {
-      if (cwd !== null) store.chooseModel(cwd, chosen);
+      if (cwd === null) return;
+      setStartError(null);
+      store.chooseModel(cwd, chosen).catch((error: unknown) => {
+        setStartError(messageOf(error));
+      });
     },
     [cwd, store],
   );
@@ -203,6 +223,17 @@ export function useAgentChat(
     models,
   );
   const model = current?.startParams.model ?? chosenModel ?? defaultModel;
+  const modelLocked = current !== null && !canSwitchModel;
+  const runningModel = current?.status === 'running' ? current.turns.at(-1)?.model : null;
+  const modelNote = modelLocked
+    ? MODEL_FIXED_NOTE
+    : runningModel != null && model !== null && runningModel !== model
+      ? MODEL_NEXT_NOTE
+      : null;
+  const modelState = useMemo(
+    () => ({ locked: modelLocked, note: modelNote }),
+    [modelLocked, modelNote],
+  );
   const permissionMode =
     (cwd === null ? undefined : state.modeChoices[cwd]) ??
     current?.startParams.permissionMode ??
@@ -216,7 +247,7 @@ export function useAgentChat(
       if (id === null) {
         const useModel = startModel ?? model;
         // A model picked before the project existed is the folder's choice from here on.
-        if (startModel !== undefined) store.chooseModel(cwd, startModel);
+        if (startModel !== undefined) void store.chooseModel(cwd, startModel);
         try {
           // After a restart the next prompt continues the same conversation on a new session.
           // A failure keeps the prompt in the store; it goes back to the composer only when that
@@ -343,7 +374,7 @@ export function useAgentChat(
     takeStartPrompt,
     models,
     model,
-    modelLocked: current !== null,
+    modelState,
     setModel: setChosenModel,
     openPermission,
     permissions,

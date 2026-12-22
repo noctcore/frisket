@@ -68,6 +68,7 @@ export function createFixtureTransport({ theme, proposalWaiting }: ShowcaseMode)
                 costReporting: true,
                 images: true,
                 permissions: true,
+                switchModel: true,
               },
             },
           ],
@@ -119,6 +120,7 @@ export function createFixtureTransport({ theme, proposalWaiting }: ShowcaseMode)
       case 'session.start':
         return { sessionId: 'showcase-session' };
       case 'session.setPermissionMode':
+      case 'session.setModel':
         return {};
       case 'proposals.list':
         return { proposals };

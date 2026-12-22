@@ -15,7 +15,11 @@ export interface ModelPickerProps {
   readonly className?: string;
   /** Id of a visible label for the chip; without one it is named "Model". */
   readonly labelledBy?: string;
+  /** Text beside the chip that says why it is held still or when a change applies. */
+  readonly note?: string | null;
 }
+
+const NOTE_ID = 'model-note';
 
 /**
  * The model chip, shared by the composer and the Home prompt. With no list (still loading, or it
@@ -30,6 +34,7 @@ export function ModelPicker({
   lockedHint = 'Start a new chat to change the model',
   className = '',
   labelledBy,
+  note = null,
 }: ModelPickerProps) {
   const options =
     models.length > 0
@@ -46,25 +51,33 @@ export function ModelPicker({
   ));
   const disabled = locked || loading;
   return (
-    <label className="relative inline-flex">
-      {labelledBy === undefined ? <span className="sr-only">Model</span> : null}
-      <select
-        value={model ?? options[0]?.id}
-        disabled={disabled}
-        aria-busy={loading || undefined}
-        aria-labelledby={labelledBy}
-        title={locked ? lockedHint : undefined}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-        className={`press focus-ring h-7 max-w-full appearance-none rounded-pill border border-line-2 bg-surface pl-3 pr-7 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink disabled:cursor-default disabled:text-ink-3 disabled:hover:bg-surface disabled:hover:text-ink-3 ${className}`}
-      >
-        {optionList}
-      </select>
-      <ChevronDown
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-ink-3"
-      />
-    </label>
+    <>
+      <label className="relative inline-flex">
+        {labelledBy === undefined ? <span className="sr-only">Model</span> : null}
+        <select
+          value={model ?? options[0]?.id}
+          disabled={disabled}
+          aria-busy={loading || undefined}
+          aria-labelledby={labelledBy}
+          aria-describedby={note === null ? undefined : NOTE_ID}
+          title={locked ? lockedHint : undefined}
+          onChange={(event) => {
+            onChange(event.target.value);
+          }}
+          className={`press focus-ring h-7 max-w-full appearance-none rounded-pill border border-line-2 bg-surface pl-3 pr-7 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink disabled:cursor-default disabled:text-ink-3 disabled:hover:bg-surface disabled:hover:text-ink-3 ${className}`}
+        >
+          {optionList}
+        </select>
+        <ChevronDown
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-ink-3"
+        />
+      </label>
+      {note === null ? null : (
+        <span id={NOTE_ID} className="text-xs text-ink-3">
+          {note}
+        </span>
+      )}
+    </>
   );
 }

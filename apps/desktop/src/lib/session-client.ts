@@ -86,6 +86,11 @@ export class SessionClient {
     await this.sidecar.request('session.setPermissionMode', { sessionId, mode });
   }
 
+  /** Change the model of an open session from its next turn; null is the provider's default. */
+  async setModel(sessionId: string, model: string | null): Promise<void> {
+    await this.sidecar.request('session.setModel', { sessionId, model });
+  }
+
   async close(sessionId: string): Promise<void> {
     await this.sidecar.request('session.close', { sessionId });
   }

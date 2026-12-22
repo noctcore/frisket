@@ -253,6 +253,69 @@ describe('SessionStore', () => {
     expect(store.getSnapshot().modeChoices).toEqual({});
   });
 
+  it("switches an open chat's model, keeps it through a restart and for the next chat", async () => {
+    const { store, push, calls } = fakeSidecar({ 'session.setModel': () => ({}) });
+    const id = await store.start({ ...START, model: 'sonnet' });
+    store.setConversation(START.cwd, id);
+    await store.chooseModel(START.cwd, 'opus');
+    expect(calls.filter(([method]) => method === 'session.setModel')).toEqual([
+      ['session.setModel', { sessionId: id, model: 'opus' }],
+    ]);
+    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
+    expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'opus' });
+    push('status', { state: 'restarting', attempt: 1 });
+    await store.resume(id);
+    expect(calls.filter(([method]) => method === 'session.start').at(-1)?.[1]).toEqual({
+      ...START,
+      model: 'opus',
+    });
+  });
+
+  it('keeps the old model when the open session refused the change', async () => {
+    const { store } = fakeSidecar({
+      'session.setModel': () => {
+        throw new Error('cannot change the model');
+      },
+    });
+    const id = await store.start({ ...START, model: 'sonnet' });
+    store.setConversation(START.cwd, id);
+    await expect(store.chooseModel(START.cwd, 'opus')).rejects.toThrow(/cannot change/);
+    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('sonnet');
+    expect(store.getSnapshot().modelChoices).toEqual({});
+  });
+
+  it('only records a model chosen for a closed session, for its resume', async () => {
+    const { store, calls } = fakeSidecar({ 'session.setModel': () => ({}) });
+    const id = await store.start({ ...START, model: 'sonnet' });
+    store.setConversation(START.cwd, id);
+    await store.close(id);
+    await store.chooseModel(START.cwd, 'opus');
+    expect(calls.some(([method]) => method === 'session.setModel')).toBe(false);
+    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
+  });
+
+  it('sends a model chosen while the chat was starting once the session is there', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { store, calls } = fakeSidecar({
+      'session.start': () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      'session.setModel': () => ({}),
+    });
+    const starting = store.startConversation(START.cwd, () =>
+      store.start({ ...START, model: 'sonnet' }),
+    );
+    await store.chooseModel(START.cwd, 'opus');
+    expect(calls.some(([method]) => method === 'session.setModel')).toBe(false);
+    answer({ sessionId: 's-new' });
+    const id = await starting;
+    expect(calls.filter(([method]) => method === 'session.setModel')).toEqual([
+      ['session.setModel', { sessionId: id, model: 'opus' }],
+    ]);
+    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
+  });
+
   it('starts one session when resume is called twice in a row', async () => {
     const { store, push, calls } = fakeSidecar();
     const id = await store.start(START);

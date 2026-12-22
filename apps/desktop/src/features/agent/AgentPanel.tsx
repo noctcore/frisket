@@ -1,3 +1,4 @@
+import type { ModelDescriptor } from '@frisket/contracts';
 import { ArrowUpRight, CircleAlert, Plus, RotateCw } from 'lucide-react';
 
 import { Button, IconButton, Panel } from '../../components/index.ts';
@@ -52,13 +53,26 @@ interface SegmentTurnProps extends Omit<TurnViewProps, 'turn' | 'turnKey' | 'lat
   readonly latestTurn: Turn | null;
 }
 
+/** A quiet line across the transcript, such as where the chat started again. */
+function Divider({ text }: { readonly text: string }) {
+  return (
+    <p className="flex items-center gap-3 text-xs text-ink-3">
+      <span aria-hidden="true" className="h-px flex-1 bg-line" />
+      {text}
+      <span aria-hidden="true" className="h-px flex-1 bg-line" />
+    </p>
+  );
+}
+
 /** The turns of one session; a resumed session opens with a divider saying it started fresh. */
 function SegmentView({
   segment,
   index,
   turnProps,
   notes,
+  models,
 }: {
+  readonly models: readonly ModelDescriptor[];
   readonly segment: ChatSegment;
   readonly index: number;
   readonly turnProps: SegmentTurnProps;
@@ -72,10 +86,16 @@ function SegmentView({
         ? 'Started again'
         : 'Started again, without the earlier messages'
       : null);
-  const turns = segment.turns.map((turn) => {
+  const turns = segment.turns.map((turn, position) => {
     const turnKey = `${String(index)}:${String(turn.turnId)}`;
+    const before = segment.turns[position - 1]?.model;
+    const switched =
+      before != null && turn.model !== null && turn.model !== before
+        ? (models.find((entry) => entry.id === turn.model)?.displayName ?? turn.model)
+        : null;
     return (
       <div key={turn.turnId} className="flex flex-col gap-3">
+        {switched === null ? null : <Divider text={`Switched to ${switched}`} />}
         <TurnView {...shared} turn={turn} turnKey={turnKey} latest={turn === latestTurn} />
         <ProposalNotes notes={notes.get(turnKey) ?? []} />
       </div>
@@ -83,13 +103,7 @@ function SegmentView({
   });
   return (
     <div className="flex flex-col gap-6">
-      {dividerText === null ? null : (
-        <p className="flex items-center gap-3 text-xs text-ink-3">
-          <span aria-hidden="true" className="h-px flex-1 bg-line" />
-          {dividerText}
-          <span aria-hidden="true" className="h-px flex-1 bg-line" />
-        </p>
-      )}
+      {dividerText === null ? null : <Divider text={dividerText} />}
       {turns}
     </div>
   );
@@ -163,6 +177,7 @@ export function AgentPanel({
       segment={segment}
       index={segmentIndex}
       notes={placedNotes.byTurn}
+      models={chat.models}
       turnProps={{
         cwd,
         latestTurn,
@@ -302,7 +317,8 @@ export function AgentPanel({
           modelChoice={{
             models: chat.models,
             model: chat.model,
-            locked: chat.modelLocked,
+            locked: chat.modelState.locked,
+            note: chat.modelState.note,
             onChange: chat.setModel,
           }}
           modeChoice={chat.permissions}
