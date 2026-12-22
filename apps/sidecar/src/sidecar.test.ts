@@ -401,7 +401,17 @@ describe('sidecar protocol', () => {
       kind: 'response',
       result: {},
     });
-    await expect.poll(() => out.filter((m) => m.kind === 'event').length).toBeGreaterThan(2);
+    await expect
+      .poll(
+        () =>
+          out.filter(
+            (m) =>
+              m.kind === 'event' &&
+              m.event.type === 'session.event' &&
+              m.event.event.type === 'done',
+          ).length,
+      )
+      .toBe(1);
     await request('t2', 'session.send', { sessionId, text: 'two' });
     await expect.poll(startedModels).toEqual(['a', 'b']);
     expect(await request('m2', 'session.setModel', { sessionId, model: null })).toMatchObject({
