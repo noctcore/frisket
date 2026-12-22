@@ -271,24 +271,85 @@ describe('SessionStore', () => {
     });
   });
 
-  it('shows the pending choice at once and rolls it back when the session refuses', async () => {
-    let refuse: (error: Error) => void = () => undefined;
-    const { store } = fakeSidecar({
-      'session.setModel': () =>
-        new Promise((_resolve, reject) => {
-          refuse = reject;
-        }),
+  describe('two quick model picks, sonnet then A then B', () => {
+    type Outcome = 'accept' | 'refuse';
+    /** Settles pick A and pick B in `order`; resolves with the model the chat ends on. */
+    async function burst(first: Outcome, second: Outcome, order: 'A first' | 'B first') {
+      const settle: ((outcome: Outcome) => void)[] = [];
+      const { store } = fakeSidecar({
+        'session.setModel': () =>
+          new Promise((resolve, reject) => {
+            settle.push((outcome) => {
+              if (outcome === 'accept') resolve({});
+              else reject(new Error('cannot change the model'));
+            });
+          }),
+      });
+      const id = await store.start({ ...START, model: 'sonnet' });
+      store.setConversation(START.cwd, id);
+      const picks = [store.chooseModel(START.cwd, 'haiku'), store.chooseModel(START.cwd, 'opus')];
+      const results = picks.map((pick) =>
+        pick.then(
+          () => 'ok',
+          () => 'refused',
+        ),
+      );
+      // Both picks show at once: the last one is on screen while they are in flight.
+      expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
+      expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'opus' });
+      const outcomes = { A: first, B: second };
+      let settled = 0;
+      let between: string | undefined;
+      for (const name of order === 'A first' ? (['A', 'B'] as const) : (['B', 'A'] as const)) {
+        settle[name === 'A' ? 0 : 1]?.(outcomes[name]);
+        await Promise.resolve();
+        // While the other pick is still in flight the screen keeps showing the last pick.
+        if (settled === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          between = store.getSnapshot().sessions[id]?.startParams.model;
+        }
+        settled += 1;
+      }
+      expect(await Promise.all(results)).toEqual([
+        first === 'accept' ? 'ok' : 'refused',
+        second === 'accept' ? 'ok' : 'refused',
+      ]);
+      return {
+        between,
+        model: store.getSnapshot().sessions[id]?.startParams.model,
+        choice: store.getSnapshot().modelChoices[START.cwd],
+      };
+    }
+
+    it('ends on the confirmed model when both are refused, in either order', async () => {
+      for (const order of ['A first', 'B first'] as const) {
+        expect(await burst('refuse', 'refuse', order)).toEqual({
+          between: 'opus',
+          model: 'sonnet',
+          choice: undefined,
+        });
+      }
     });
-    const id = await store.start({ ...START, model: 'sonnet' });
-    store.setConversation(START.cwd, id);
-    store.chooseModel(START.cwd, 'haiku').catch(() => undefined);
-    const pending = store.chooseModel(START.cwd, 'opus');
-    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('opus');
-    expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'opus' });
-    refuse(new Error('cannot change the model'));
-    await expect(pending).rejects.toThrow(/cannot change/);
-    expect(store.getSnapshot().sessions[id]?.startParams.model).toBe('haiku');
-    expect(store.getSnapshot().modelChoices).toEqual({ [START.cwd]: 'haiku' });
+
+    it('ends on B when A is refused and B accepted, in either order', async () => {
+      for (const order of ['A first', 'B first'] as const) {
+        expect(await burst('refuse', 'accept', order)).toEqual({
+          between: 'opus',
+          model: 'opus',
+          choice: 'opus',
+        });
+      }
+    });
+
+    it('ends on A when A is accepted and B refused, in either order', async () => {
+      for (const order of ['A first', 'B first'] as const) {
+        expect(await burst('accept', 'refuse', order)).toEqual({
+          between: 'opus',
+          model: 'haiku',
+          choice: 'haiku',
+        });
+      }
+    });
   });
 
   it('keeps the old model when the open session refused the change', async () => {

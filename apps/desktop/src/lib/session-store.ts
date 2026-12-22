@@ -30,6 +30,14 @@ export class SessionStore {
   private readonly resuming = new Map<string, Promise<string>>();
   /** Conversation starts in flight, by place, so a second prompt joins the first. */
   private readonly starting = new Map<string, Promise<string>>();
+  /** Model picks in flight per place, with the model and choice the sidecar last confirmed. */
+  private readonly modelBursts = new Map<
+    string,
+    {
+      pending: number;
+      confirmed: { model: string | null; choice: string | null };
+    }
+  >();
   /** Bumped each time the sidecar process goes away, to spot a start that raced a restart. */
   private generation = 0;
 
@@ -106,30 +114,46 @@ export class SessionStore {
   /**
    * Choose the model of the chat at `key`: the next conversation starts with it, and an open
    * session switches to it from its next turn (a running turn keeps its model). The picker shows
-   * the choice at once; when the open session refuses, both the choice and the session's model go
-   * back to what they were and the error reaches the caller. A closed session only takes it as
-   * its resume params.
+   * the choice at once. The sidecar takes the picks in the order they were sent, so what the
+   * session really runs is the last accepted one: the first pick of a burst remembers what was
+   * confirmed before it, every accepted pick moves that mark, and once no pick is in flight any
+   * more the choice and the session's model are set to the mark. A refused pick therefore never
+   * undoes a later accepted one, and a burst that is all refused ends on the confirmed model.
+   * The error of a refused pick reaches its caller. A closed session only takes the model as its
+   * resume params.
    */
   async chooseModel(key: string, model: string): Promise<void> {
     const sessionId = this.state.conversations[key];
     const session = sessionId === undefined ? undefined : this.state.sessions[sessionId];
-    const previousChoice = this.state.modelChoices[key] ?? null;
-    const previousModel = session?.startParams.model ?? null;
+    const open = session !== undefined && session.status !== 'closed';
+    const burst = this.modelBursts.get(key) ?? {
+      pending: 0,
+      confirmed: {
+        model: session?.startParams.model ?? null,
+        choice: this.state.modelChoices[key] ?? null,
+      },
+    };
     if (session !== undefined) {
       this.dispatch({ type: 'session-model-set', sessionId: session.sessionId, model });
     }
     this.dispatch({ type: 'model-chosen', key, model });
-    if (session === undefined || session.status === 'closed') return;
+    if (!open) return;
+    burst.pending += 1;
+    this.modelBursts.set(key, burst);
     try {
       await this.client.setModel(session.sessionId, model);
-    } catch (error) {
-      this.dispatch({
-        type: 'session-model-set',
-        sessionId: session.sessionId,
-        model: previousModel,
-      });
-      this.dispatch({ type: 'model-chosen', key, model: previousChoice });
-      throw error;
+      burst.confirmed = { model, choice: model };
+    } finally {
+      burst.pending -= 1;
+      if (burst.pending === 0) {
+        this.modelBursts.delete(key);
+        this.dispatch({
+          type: 'session-model-set',
+          sessionId: session.sessionId,
+          model: burst.confirmed.model,
+        });
+        this.dispatch({ type: 'model-chosen', key, model: burst.confirmed.choice });
+      }
     }
   }
 
