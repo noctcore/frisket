@@ -38,7 +38,7 @@ describe('Markdown', () => {
       <Markdown text="[run](javascript:alert(1)) [data](data:text/html,x) [file](src/App.tsx) <javascript:alert(1)>" />,
     );
     expect([
-      container.querySelectorAll('a, button, [href]').length,
+      container.querySelectorAll('a, button, [href], [role="link"]').length,
       screen.getByText('run').tagName,
     ]).toEqual([0, 'SPAN']);
   });
@@ -48,17 +48,18 @@ describe('Markdown', () => {
     const { container } = render(
       <Markdown text="See [the notes](https://example.com/notes) and <https://example.org/a>." />,
     );
-    const link = screen.getByRole('button', {
+    const link = screen.getByRole('link', {
       name: 'the notes example.com (opens in your browser)',
     });
-    const auto = screen.getByRole('button', {
+    const auto = screen.getByRole('link', {
       name: 'https://example.org/a (opens in your browser)',
     });
     expect([
-      container.querySelectorAll('a, [href]').length,
+      container.querySelectorAll('a, button, [href]').length,
+      [link.tagName, link.tabIndex],
       link.getAttribute('title'),
       auto.textContent.includes('example.org/aexample.org'),
-    ]).toEqual([0, 'https://example.com/notes', false]);
+    ]).toEqual([0, ['SPAN', 0], 'https://example.com/notes', false]);
     await user.click(link);
     link.focus();
     await user.keyboard('{Enter}');
