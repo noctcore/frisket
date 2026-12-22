@@ -37,23 +37,29 @@ describe('Markdown', () => {
     const { container } = render(
       <Markdown text="[run](javascript:alert(1)) [data](data:text/html,x) [file](src/App.tsx) <javascript:alert(1)>" />,
     );
-    expect([container.querySelectorAll('a').length, screen.getByText('run').tagName]).toEqual([
-      0,
-      'SPAN',
-    ]);
+    expect([
+      container.querySelectorAll('a, button, [href]').length,
+      screen.getByText('run').tagName,
+    ]).toEqual([0, 'SPAN']);
   });
 
-  it('opens an https link in the system browser on a click, never in the page', async () => {
+  it('opens an https link in the system browser on a click or Enter, with no address in the page', async () => {
     const user = userEvent.setup();
-    render(<Markdown text="See [the notes](https://example.com/notes)." />);
-    const link = screen.getByRole('link', { name: 'the notes' });
-    expect([link.getAttribute('href'), link.getAttribute('title')]).toEqual([
-      'https://example.com/notes',
-      'https://example.com/notes',
-    ]);
-    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
-    link.dispatchEvent(click);
-    expect(click.defaultPrevented).toBe(true);
+    const { container } = render(
+      <Markdown text="See [the notes](https://example.com/notes) and <https://example.org/a>." />,
+    );
+    const link = screen.getByRole('button', {
+      name: 'the notes example.com (opens in your browser)',
+    });
+    const auto = screen.getByRole('button', {
+      name: 'https://example.org/a (opens in your browser)',
+    });
+    expect([
+      container.querySelectorAll('a, [href]').length,
+      link.getAttribute('title'),
+      auto.textContent.includes('example.org/aexample.org'),
+    ]).toEqual([0, 'https://example.com/notes', false]);
+    await user.click(link);
     link.focus();
     await user.keyboard('{Enter}');
     expect(openUrl.mock.calls).toEqual([
