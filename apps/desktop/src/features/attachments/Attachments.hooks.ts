@@ -49,6 +49,11 @@ export interface AttachmentControls {
   readonly dropTarget: DropTarget;
 }
 
+/** Ids are unique across every prompt box, so pictures moved between them never collide. */
+let lastId = 0;
+const ID_PREFIX = 'attachment-';
+const orderOf = (item: Attachment): number => Number(item.id.slice(ID_PREFIX.length));
+
 const hasFiles = (event: DragEvent<HTMLElement>): boolean =>
   event.dataTransfer.types.includes('Files');
 
@@ -65,7 +70,6 @@ export function useAttachments(reserved = 0): AttachmentControls {
   // What is attached or being read, kept in a ref so several files in one go count together.
   const taken = useRef(0);
   const last = useRef<readonly Attachment[]>([]);
-  const nextId = useRef(0);
 
   const add = useCallback(
     (files: readonly File[]) => {
@@ -77,11 +81,14 @@ export function useAttachments(reserved = 0): AttachmentControls {
       setNotice(skipped > 0 ? tooManyNote(skipped, reserved) : null);
       setPending((count) => count + accepted.length);
       for (const file of accepted) {
+        // The id is taken now, so pictures show in the order they came, whichever is read first.
+        lastId += 1;
+        const id = `${ID_PREFIX}${String(lastId)}`;
         convertImageFile(file)
           .then((converted) => {
-            nextId.current += 1;
-            const id = `attachment-${String(nextId.current)}`;
-            setItems((current) => [...current, { id, ...converted }]);
+            setItems((current) =>
+              [...current, { id, ...converted }].sort((a, b) => orderOf(a) - orderOf(b)),
+            );
           })
           .catch((error: unknown) => {
             taken.current -= 1;

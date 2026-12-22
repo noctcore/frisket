@@ -960,7 +960,7 @@ describe('AgentPanel permission prompt', () => {
 
 describe('AgentPanel attachments', () => {
   const shot = () => fileOf(SIGNATURES.jpeg, 'shot.jpg', 'image/jpeg');
-  const IMAGE = { mediaType: 'image/png', data: PNG_1X1 };
+  const IMAGE = { mediaType: 'image/png' as const, data: PNG_1X1 };
   const composerBox = () => field().closest('div') as HTMLElement;
   const field = (): HTMLTextAreaElement =>
     screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the agent' });

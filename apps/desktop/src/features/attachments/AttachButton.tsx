@@ -1,6 +1,6 @@
 import { Paperclip } from 'lucide-react';
 
-import { IconButton } from '../../components/index.ts';
+import { Button, IconButton } from '../../components/index.ts';
 import { useFilePicker } from './AttachButton.hooks.ts';
 import { IMAGE_ACCEPT } from './limits.ts';
 
@@ -9,20 +9,41 @@ export interface AttachButtonProps {
   /** How many more pictures fit; the button is off at 0. */
   readonly room: number;
   readonly disabled?: boolean;
+  /** Shows the name beside the icon (Home, where nothing else says what the clip is for). */
+  readonly labelled?: boolean;
 }
 
 /** The paperclip: opens the file picker. The input itself is never shown or tabbed to. */
-export function AttachButton({ onFiles, room, disabled = false }: AttachButtonProps) {
+export function AttachButton({
+  onFiles,
+  room,
+  disabled = false,
+  labelled = false,
+}: AttachButtonProps) {
   const { bindInput, openPicker } = useFilePicker();
+  const label = room === 0 ? 'Attach images (the message is full)' : 'Attach images';
+  const trigger = labelled ? (
+    <Button
+      size="sm"
+      icon={<Paperclip />}
+      disabled={disabled || room === 0}
+      aria-label={label}
+      onClick={openPicker}
+    >
+      Attach images
+    </Button>
+  ) : (
+    <IconButton
+      label={label}
+      icon={<Paperclip />}
+      size="sm"
+      disabled={disabled || room === 0}
+      onClick={openPicker}
+    />
+  );
   return (
     <>
-      <IconButton
-        label={room === 0 ? 'Attach images (the message is full)' : 'Attach images'}
-        icon={<Paperclip />}
-        size="sm"
-        disabled={disabled || room === 0}
-        onClick={openPicker}
-      />
+      {trigger}
       <input
         ref={bindInput}
         type="file"
