@@ -6,6 +6,7 @@ import {
   MAX_STEP_DETAIL,
   MAX_STEP_ERROR,
   stepError,
+  stepHasDetails,
   stepInput,
   stepOutput,
   stepTarget,
@@ -129,5 +130,25 @@ describe('stepInput and stepOutput', () => {
       stepOutput(step('Read', {}, { isError: false, content: '  ' })),
       stepOutput(step('Read', {}, { isError: false, content: long }))?.endsWith('[more not shown]'),
     ]).toEqual([null, null, null, true]);
+  });
+
+  it('knows whether a step has details without reading them', () => {
+    expect([
+      stepHasDetails(step('Read', {}, null)),
+      stepHasDetails(step('Read', 'odd', { isError: true, content: 'no' })),
+      stepHasDetails(step('Bash', { command: ' ' }, null)),
+      stepHasDetails(step('Bash', { command: 'ls' }, null)),
+      stepHasDetails(step('Read', {}, { isError: false, content: 'ok' })),
+    ]).toEqual([false, false, false, true, true]);
+  });
+
+  it('reads only the head of a very long result', () => {
+    const huge = 'z'.repeat(20_000_000);
+    const started = performance.now();
+    const shown = stepOutput(step('Read', {}, { isError: false, content: huge }));
+    expect([shown?.length, performance.now() - started < 200]).toEqual([
+      MAX_STEP_DETAIL + '\n[more not shown]'.length,
+      true,
+    ]);
   });
 });
