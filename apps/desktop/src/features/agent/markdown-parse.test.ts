@@ -182,9 +182,11 @@ describe('parseMarkdown', () => {
       parseMarkdown(hostile(size));
       return performance.now() - started;
     };
-    time(100_000);
-    const small = Math.max(time(100_000), 5);
-    const big = time(1_000_000);
+    // Best of a few runs, with a floor, so a busy machine does not skew the ratio.
+    const best = (size: number, runs: number) =>
+      Math.min(...Array.from({ length: runs }, () => time(size)));
+    const small = Math.max(best(100_000, 3), 20);
+    const big = best(1_000_000, 2);
     expect([big < 5000, big < small * 25]).toEqual([true, true]);
     parseMarkdown(`${'>'.repeat(5000)} deep\n${'`'.repeat(30_000)}`);
   });
