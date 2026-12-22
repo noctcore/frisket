@@ -76,12 +76,14 @@ describe('convertImageFile', () => {
     const refused = await Promise.all([
       refusal(fileOf([...pngHeader(30000, 30000)], 'huge.png', 'image/png')),
       refusal(fileOf([...gifHeader(65535, 65535)], 'screen.gif', 'image/gif')),
+      refusal(fileOf([...gifHeader(1, 1, { w: 65535, h: 65535 })], 'frame.gif', 'image/gif')),
       refusal(fileOf([...pngHeader(8000, 8000)], 'area.png', 'image/png')),
       refusal(fileOf([...pngHeader(20000, 10)], 'wide.png', 'image/png')),
     ]);
     expect(refused).toEqual([
       'huge.png is 30000 by 30000 pixels. The limit is 16384 pixels a side and 40 megapixels in all.',
       'screen.gif is 65535 by 65535 pixels. The limit is 16384 pixels a side and 40 megapixels in all.',
+      'frame.gif is 65535 by 65535 pixels. The limit is 16384 pixels a side and 40 megapixels in all.',
       'area.png is 8000 by 8000 pixels. The limit is 16384 pixels a side and 40 megapixels in all.',
       'wide.png is 20000 by 10 pixels. The limit is 16384 pixels a side and 40 megapixels in all.',
     ]);
