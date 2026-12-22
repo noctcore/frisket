@@ -8,6 +8,7 @@ import {
   isSiteSourcePath,
   localStylesheet,
   sourceTextIsPlain,
+  withoutComments,
   STYLED_FILE,
   styledFileLoads,
   styledTextIsPlain,
@@ -165,5 +166,56 @@ describe('sourceTextIsPlain', () => {
     expect(
       [...PLAIN_STYLESHEETS, ...PLAIN_PAGES].filter((text) => !sourceTextIsPlain(text)),
     ).toEqual(PLAIN_STYLESHEETS.filter((text) => text.includes('@plugin')));
+  });
+
+  it('asks for a comment opener hidden in a string or an unquoted url, whatever follows', () => {
+    const hidden = ASKING_STYLESHEETS.filter((text) => /\/\*["')]|\\"\/\*/.test(text));
+    expect(hidden.length).toBeGreaterThan(5);
+    expect(hidden.filter((text) => sourceTextIsPlain(text))).toEqual([]);
+  });
+
+  it('keeps @plugin and @config out of the at-rules added to the plain list', () => {
+    const nested = [
+      '@font-feature-values X { @plugin "./evil.js"; }',
+      '@scope (.a) { @config "./x.js"; }',
+    ];
+    expect(nested.filter((text) => styledTextIsPlain(SHEET, text, ROOT))).toEqual([]);
+    expect(nested.filter((text) => sourceTextIsPlain(text))).toEqual([]);
+  });
+
+  it('stays linear on hostile text of a megabyte', () => {
+    const size = 1_000_000;
+    const hostile = [
+      '/*'.repeat(size / 2),
+      '"'.repeat(size),
+      '"\n'.repeat(size / 2),
+      'url('.repeat(size / 4),
+      "'\\".repeat(size / 2),
+      '@'.repeat(size),
+      `@${' '.repeat(size)}`,
+      '@ '.repeat(size / 2),
+      '@a'.repeat(size / 2),
+      `@${'a'.repeat(size)}`,
+      `/*${'*/'.repeat(size / 2)}`,
+    ];
+    const start = performance.now();
+    for (const text of hostile) {
+      sourceTextIsPlain(text);
+      styledTextIsPlain(SHEET, text, ROOT);
+    }
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it('removes comments the way the toolchain reads them, strings and urls kept whole', () => {
+    expect(withoutComments('a/* x */b')).toBe('ab');
+    expect(withoutComments('.a{content:"/*"} @/**/plugin "x"; .b{content:"*/"}')).toBe(
+      '.a{content:"/*"} @plugin "x"; .b{content:"*/"}',
+    );
+    expect(withoutComments(".a{content:'\\'/*'} /* c */ b")).toBe(".a{content:'\\'/*'}  b");
+    expect(withoutComments('url( ./a.png ) /* c */')).toBe('url( ./a.png ) ');
+    expect(withoutComments('"open\n/* c */ x')).toBe('"open\n x');
+    expect(withoutComments('a /* open')).toBeNull();
+    expect(withoutComments('url(/*) x url(*/)')).toBeNull();
+    expect(withoutComments('url(open')).toBeNull();
   });
 });

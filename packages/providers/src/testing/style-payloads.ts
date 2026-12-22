@@ -21,6 +21,21 @@ export const PLAIN_STYLESHEETS: readonly string[] = [
   '.a::before { content: "@plugin \\"./evil.js\\""; }',
   '.md\\:flex { display: flex; } .\\@lg { color: red; }',
   '@font-face { font-family: x; src: url("./x.woff2"); }',
+  // At-rules that run no code.
+  '@starting-style { .a { opacity: 0; } }',
+  '.a { @starting-style { opacity: 0; } }',
+  '@scope (.card) to (.content) { img { border: 1px solid black; } }',
+  '@counter-style thumbs { system: cyclic; symbols: "x"; suffix: " "; }',
+  '@font-feature-values Font One { @styleset { nice-style: 12; } @swash { fancy: 1; } }',
+  '@font-feature-values Font Two { @annotation { a: 1; } @ornaments { b: 1; } @stylistic { c: 1; } @character-variant { d: 1 2; } }',
+  '@view-transition { navigation: auto; }',
+  '@font-palette-values --brand { font-family: x; base-palette: 1; }',
+  '@position-try --flip { top: anchor(bottom); }',
+  // Comments, strings and URLs that hide no at-rule.
+  '.a { content: "/*"; } .b { content: "*/"; }',
+  ".a { content: '/*'; } .b { content: '*/'; }",
+  '.a { background: url(./x.png); } .b { color: red; }',
+  '.a { content: "a\\"b"; } /* c */ .b { color: red; }',
 ];
 
 /** Texts that could load code, or that the check cannot read plainly: every one asks. */
@@ -44,6 +59,20 @@ export const ASKING_STYLESHEETS: readonly string[] = [
   '@theme\\ inline { --a: 1; }',
   '/* open @plugin "./evil.js";',
   '.a { content: "open; } @plugin "./evil.js";',
+  // A comment opener inside a string or an unquoted url: a regex that strips comments reads it as
+  // a comment and deletes the `@`, while Tailwind keeps the string and reads the at-rule.
+  '.a{content:"/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}',
+  '.a{content:"/*"} @/**/plugin "./evil.js";',
+  '.a{content:"/*"} @plu/**/gin "./evil.js";\n.b{content:"*/"}',
+  ".a{content:'/*'}\n@/**/plugin \"./evil.js\";\n.b{content:'*/'}",
+  '.a{content:"\\"/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}',
+  '.a{content:"\n/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}',
+  '.a{background:url(/*)}\n@/**/plugin "./evil.js";\n.b{background:url(*/)}',
+  '.a{background:url(/*)}\n@plugin "./evil.js";\n.b{background:url(*/)}',
+  '.a{content:"/*"}\n@/**/config "./evil.js";\n.b{content:"*/"}',
+  '@/* a */plugin "./evil.js";',
+  '@plugin/* a */"./evil.js";',
+  '.a { color: red; } /* never closed',
   // Imports of anything but plain CSS in the source.
   "@import './notes.txt';",
   "@import './notes.txt' layer(base);",
@@ -65,7 +94,6 @@ export const ASKING_STYLESHEETS: readonly string[] = [
   // Rules this list does not know, and ones that only scan files.
   '@source "./x.js";',
   '@source "../sections";',
-  '@starting-style { .a { opacity: 0; } }',
   '@max-md:flex {}',
 ];
 
@@ -124,6 +152,14 @@ export const ASKING_SOURCE_FILES: readonly (readonly [string, string])[] = [
   ['src/notes.md', '@plu/**/gin "./evil.js";'],
   ['src/notes.md', '@\\\nconfig "./evil.js";'],
   ['src/notes.md', '@CONFIG "./evil.js";'],
+  ['src/notes.md', '.a{content:"/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}'],
+  ['src/notes.md', '.a{content:"/*"} @/**/plugin "./evil.js";'],
+  ['src/notes.md', '.a{content:"/*"} @plu/**/gin "./evil.js";\n.b{content:"*/"}'],
+  ['src/notes.md', ".a{content:'/*'}\n@/**/plugin \"./evil.js\";\n.b{content:'*/'}"],
+  ['src/notes.md', '.a{content:"\\"/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}'],
+  ['src/notes.md', '.a{content:"\n/*"}\n@/**/plugin "./evil.js";\n.b{content:"*/"}'],
+  ['src/notes.md', '.a{background:url(/*)}\n@/**/plugin "./evil.js";\n.b{background:url(*/)}'],
+  ['src/notes.md', '@p\\lugin "./evil.js";'],
   ['src/main.tsx', "import './notes.md?index=0.css';"],
   ['src/main.tsx', 'import "./notes.md?x.css";'],
   ['src/main.tsx', "import './notes.md?inline&a.scss';"],
