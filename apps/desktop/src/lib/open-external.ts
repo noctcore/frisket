@@ -13,7 +13,9 @@ export function isHttpsUrl(value: string): boolean {
  * Open a link in the system browser. The native capability allows https only, and so does this
  * guard. The plugin gets the parsed, normalised URL, not the input: the native scope is a
  * case-sensitive `https://*` glob, so `HTTPS://x` or ` https://x` would pass this guard and then
- * fail natively. Pass only constant, bundled URLs, never model or sidecar output.
+ * fail natively. Pass constant, bundled URLs, or a link the person clicked in an agent reply (the
+ * reply renderer shows the full address and calls this only on that click); never open model or
+ * sidecar output on its own.
  */
 export async function openExternal(url: string): Promise<void> {
   if (!isHttpsUrl(url)) {

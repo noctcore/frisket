@@ -73,6 +73,34 @@
     transform: translateY(0);
   }
 
+  /* The caret after text still streaming in: a thin bar that blinks, still under reduced motion. */
+  .stream-caret {
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -2px;
+    border-radius: 1px;
+    background: var(--ink-3);
+    animation: caret-blink 1.1s steps(1, end) infinite;
+  }
+
+  /* The working line: the word itself carries a slow sheen, so it reads as alive without a spinner. */
+  .working-sheen {
+    background: linear-gradient(
+        90deg,
+        var(--ink-3) 0%,
+        var(--ink-3) 40%,
+        var(--ink) 50%,
+        var(--ink-3) 60%,
+        var(--ink-3) 100%
+      )
+      0 0 / 250% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: working-sheen 2.4s linear infinite;
+  }
+
   .dot-table {
     background-color: var(--bg);
     background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.3px);
@@ -86,6 +114,21 @@
   }
   to {
     transform: translateX(250%);
+  }
+}
+
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes working-sheen {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
   }
 }
 
@@ -104,6 +147,14 @@
   }
   .pop-in {
     animation: none;
+  }
+  .stream-caret {
+    animation: none;
+  }
+  .working-sheen {
+    animation: none;
+    background: none;
+    color: var(--ink-3);
   }
 }
 
@@ -199,5 +250,18 @@
 
   .dot-table {
     background-image: none;
+  }
+
+  .stream-caret {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .working-sheen {
+    background: none;
+    color: CanvasText;
+  }
+  /* Code frames and step cards were told apart by a fill: give them a visible edge. */
+  .code-frame {
+    border-color: CanvasText;
   }
 }
