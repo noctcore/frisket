@@ -39,7 +39,7 @@
   }
 }
 
-/* While a file is dragged over the window, frames let it through to the app (file-drop-guard.ts). */
-html[data-file-drag] iframe {
+/* While anything is dragged over the window, frames let it through to the app (file-drop-guard.ts). */
+html[data-drag] iframe {
   pointer-events: none;
 }

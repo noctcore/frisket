@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FILE_DRAG_ATTRIBUTE, FILE_DRAG_IDLE_MS, guardFileDrops } from './file-drop-guard.ts';
+import { DRAG_ATTRIBUTE, DRAG_IDLE_MS, guardFileDrops } from './file-drop-guard.ts';
 
 let stop: () => void;
 beforeEach(() => {
@@ -54,25 +54,25 @@ describe('guardFileDrops', () => {
   it('marks the page while a file is over it, so frames let the drag through, and clears it', () => {
     const root = document.documentElement;
     drag('dragenter', document.body, ['Files']);
-    expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(true);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(true);
     drag('drop', document.body, ['Files']);
-    expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
     drag('dragenter', document.body, ['Files']);
     drag('dragend', document.body, ['Files']);
-    expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
   });
 
   it('keeps the frames out of the way while the drag is still inside the window', () => {
     const root = document.documentElement;
     drag('dragover', document.body, ['Files']);
     drag('dragleave', document.body, ['Files'], false, { x: 300, y: 200 });
-    expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(true);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(true);
     const { innerWidth } = window;
     drag('dragleave', document.body, ['Files'], false, { x: innerWidth + 1, y: 50 });
-    expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
     drag('dragover', document.body, ['Files']);
     drag('dragleave', document.body, ['Files'], false, { x: 0, y: 50 });
-    expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
   });
 
   it('cancels a dragged link or address dropped outside any zone, so the window never opens it', () => {
@@ -80,7 +80,34 @@ describe('guardFileDrops', () => {
     expect(over.defaultPrevented).toBe(true);
     expect(over.dataTransfer?.dropEffect).toBe('none');
     expect(drag('drop', document.body, ['text/uri-list']).defaultPrevented).toBe(true);
-    expect(document.documentElement.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+    expect(document.documentElement.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
+  });
+
+  it('marks the page for a dragged link too, so frames let it through to the app', () => {
+    const root = document.documentElement;
+    drag('dragover', document.body, ['text/uri-list']);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(true);
+    drag('dragend', document.body, ['text/uri-list']);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
+    drag('dragenter', document.body, ['text/uri-list']);
+    drag('drop', document.body, ['text/uri-list']);
+    expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
+  });
+
+  it('treats only a field that takes typed text as editable', () => {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    const locked = document.createElement('textarea');
+    locked.readOnly = true;
+    const off = document.createElement('input');
+    off.disabled = true;
+    const url = document.createElement('input');
+    url.type = 'url';
+    document.body.append(box, locked, off, url);
+    expect(drag('drop', box, ['text/uri-list']).defaultPrevented).toBe(true);
+    expect(drag('drop', locked, ['text/uri-list']).defaultPrevented).toBe(true);
+    expect(drag('drop', off, ['text/uri-list']).defaultPrevented).toBe(true);
+    expect(drag('drop', url, ['text/uri-list']).defaultPrevented).toBe(false);
   });
 
   it('leaves a drop into a text field or an editable element alone', () => {
@@ -103,9 +130,9 @@ describe('guardFileDrops', () => {
       vi.advanceTimersByTime(200);
       drag('dragover', document.body, ['Files']);
       vi.advanceTimersByTime(200);
-      expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(true);
-      vi.advanceTimersByTime(FILE_DRAG_IDLE_MS);
-      expect(root.hasAttribute(FILE_DRAG_ATTRIBUTE)).toBe(false);
+      expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(true);
+      vi.advanceTimersByTime(DRAG_IDLE_MS);
+      expect(root.hasAttribute(DRAG_ATTRIBUTE)).toBe(false);
     } finally {
       vi.useRealTimers();
     }
