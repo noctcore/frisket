@@ -15,7 +15,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { isNetworkShape } from '../process/check-executable.ts';
-import { sanitizeSkill } from './skill-frontmatter.ts';
+import { sanitizeSkill, stripInlineShell } from './skill-frontmatter.ts';
 
 /** What one load may take. Anything past a limit is left out, never an error. */
 export interface SkillLimits {
@@ -324,7 +324,10 @@ async function removeStale(cache: string, keep: string, now: number): Promise<vo
 
 const delay = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-/** Renames, trying again briefly where Windows holds a folder open (antivirus, indexers). */
+/** How long a rename waits between tries: about 5 s in all, for a folder Windows holds open. */
+const RENAME_BACKOFF_MS = [100, 200, 400, 800, 1500, 2000];
+
+/** Renames, backing off where Windows holds a folder open (antivirus, indexers). */
 async function renameWithRetry(from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -333,18 +336,26 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
     } catch (error) {
       const code = (error as { code?: unknown }).code;
       const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
-      if (!busy || attempt >= 4) throw error;
-      await delay(50 * (attempt + 1));
+      const wait = RENAME_BACKOFF_MS[attempt];
+      if (!busy || wait === undefined) throw error;
+      await delay(wait);
     }
   }
 }
 
+const isMarkdown = (path: string): boolean => path.toLowerCase().endsWith('.md');
+
+/**
+ * Builds the copy in a temp folder and moves it to `finalDir`. Returns the folder to use: that
+ * one, or the temp folder itself when the move keeps failing (it is then used in place for this
+ * turn), or null when no skill came through.
+ */
 async function build(
   files: Planned[],
   cache: string,
   finalDir: string,
   log: (m: string) => void,
-): Promise<boolean> {
+): Promise<string | null> {
   await mkdir(cache, { recursive: true });
   const temp = join(cache, `building-${randomBytes(6).toString('hex')}`);
   try {
@@ -354,41 +365,61 @@ async function build(
       `${JSON.stringify({ name: USER_SKILLS_PLUGIN, description: 'Skills installed for the person using Frisket' })}\n`,
     );
     const dropped = new Set<string>();
+    const kept = new Set<string>();
     for (const file of files) {
       const to = join(temp, file.to);
       if (!inside(temp, to)) continue;
-      const skillRoot = file.to.split(/[\\/]/).slice(0, 2).join('/');
-      if (dropped.has(skillRoot)) continue;
-      const content = await readPlanned(file).catch(() => null);
+      const parts = file.to.split(/[\\/]/);
+      const skillName = parts[1] ?? '';
+      if (dropped.has(skillName)) continue;
+      const isSkillFile = parts.length === 3 && parts[2] === 'SKILL.md';
+      let content: Buffer | null = null;
+      try {
+        content = await readPlanned(file);
+      } catch (error) {
+        log(
+          `skill file ${file.to} not copied: ${error instanceof Error ? error.message : 'unreadable'}`,
+        );
+      }
       if (content === null) {
-        if (file.to.endsWith('SKILL.md')) dropped.add(skillRoot);
+        if (isSkillFile) dropped.add(skillName);
+        else log(`skill file ${file.to} not copied: it changed since the scan`);
         continue;
       }
       let out: Buffer = content;
-      if (file.to.endsWith('SKILL.md') && file.to.split(/[\\/]/).length === 3) {
+      if (isSkillFile) {
         const clean = sanitizeSkill(content.toString('utf8'));
-        if (clean === null) {
-          // Frontmatter that cannot be reduced safely: leave this skill out, keep the others.
-          dropped.add(skillRoot);
-          log(
-            `skill ${skillRoot.split('/')[1] ?? ''} left out: its frontmatter could not be read safely`,
-          );
-          await rm(join(temp, skillRoot), { recursive: true, force: true });
+        if (!clean.ok) {
+          dropped.add(skillName);
+          log(`skill ${skillName} left out: ${clean.reason}`);
           continue;
         }
-        out = Buffer.from(clean, 'utf8');
+        out = Buffer.from(clean.text, 'utf8');
+      } else if (isMarkdown(file.to)) {
+        out = Buffer.from(stripInlineShell(content.toString('utf8')), 'utf8');
       }
+      kept.add(skillName);
       await mkdir(dirname(to), { recursive: true });
       await writeFile(to, out);
     }
+    if (kept.size === 0) {
+      await rm(temp, { recursive: true, force: true });
+      return null;
+    }
     try {
       await renameWithRetry(temp, finalDir);
+      return finalDir;
     } catch (error) {
-      // Another session built the same copy first; use it.
-      if (!(await statOrNull(finalDir))) throw error;
-      await rm(temp, { recursive: true, force: true });
+      if (await statOrNull(finalDir)) {
+        // Another session built the same copy first; use it.
+        await rm(temp, { recursive: true, force: true });
+        return finalDir;
+      }
+      log(
+        `skills copy could not be moved into place (${error instanceof Error ? error.message : 'unknown'}); using it where it was built`,
+      );
+      return temp;
     }
-    return true;
   } catch (error) {
     await rm(temp, { recursive: true, force: true }).catch(() => undefined);
     throw error;
@@ -447,14 +478,16 @@ async function load(input: UserSkillsInput): Promise<string | null> {
     .digest('hex')
     .slice(0, 16);
   const finalDir = join(cache, `plugin-${key}`);
+  let plugin: string | null = finalDir;
   if (await statOrNull(finalDir)) {
     await utimes(finalDir, new Date(now), new Date(now));
   } else {
-    await build(files, cache, finalDir, input.log ?? (() => undefined));
+    plugin = await build(files, cache, finalDir, input.log ?? (() => undefined));
   }
-  reuse.set(`${cache}\0${root}`, { fingerprint, plugin: finalDir, at: now });
+  if (plugin === null) return null;
+  reuse.set(`${cache}\0${root}`, { fingerprint, plugin, at: now });
   await removeStale(cache, `plugin-${key}`, now);
-  return finalDir;
+  return plugin;
 }
 
 /**
