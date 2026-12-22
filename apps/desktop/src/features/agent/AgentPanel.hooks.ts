@@ -23,7 +23,7 @@ import {
 import { AGENT_SYSTEM_PROMPT } from './next-prompts.ts';
 
 /** Shown next to a picker that cannot change in a started chat. */
-export const MODEL_FIXED_NOTE = 'Fixed for this chat';
+export const MODEL_FIXED_NOTE = 'This provider keeps one model per chat';
 /** Shown while a turn runs on the model it started with and another one is picked. */
 export const MODEL_NEXT_NOTE = 'Used from your next message';
 
